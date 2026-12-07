@@ -49,21 +49,53 @@
     moon: svgStroke('<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/>', 20)
   };
 
+  function phIcon(name, size) {
+    if (typeof window.hadaiqIcon === "function") {
+      return window.hadaiqIcon(name, size || 26);
+    }
+    return ICONS.star || "";
+  }
+
+  function playQuestChime() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      const ctx = new AC();
+      const notes = [523.25, 659.25, 783.99];
+      notes.forEach(function (freq, idx) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = freq;
+        const t = ctx.currentTime + idx * 0.075;
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.exponentialRampToValueAtTime(0.09, t + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(t);
+        osc.stop(t + 0.3);
+      });
+    } catch (_err) {
+      // ignore audio restrictions
+    }
+  }
+
   const TAB_META = {
-    watch: { icon: ICONS.watch, label: "المسرح" },
-    stories: { icon: ICONS.stories, label: "القراءة" },
-    games: { icon: ICONS.games, label: "الألعاب" },
-    seeds: { icon: ICONS.seeds, label: "المهام" }
+    watch: { icon: phIcon("television", 26), label: "المسرح" },
+    stories: { icon: phIcon("book-open-text", 26), label: "القراءة" },
+    games: { icon: phIcon("game-controller", 26), label: "الألعاب" },
+    seeds: { icon: phIcon("trophy", 26), label: "المهام" }
   };
 
-  const TASK_SVGS = {
-    pray: svgStroke('<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>', 26),
-    bed: svgStroke('<path d="M2 4v16"/><path d="M2 8h18a2 2 0 0 1 2 2v10"/><path d="M2 17h20"/><path d="M6 8v9"/>', 26),
-    book: svgStroke('<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>', 26),
-    tidy: svgStroke('<rect x="3" y="3" width="18" height="18" rx="3"/><path d="m9 12 2 2 4-4"/>', 26),
-    help: svgStroke('<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>', 26),
-    water: svgStroke('<path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/>', 26),
-    care: svgStroke('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>', 26)
+  const TASK_QUEST_META = {
+    pray: { icon: "moon-stars", tone: "q-emerald" },
+    bed: { icon: "bed", tone: "q-amber" },
+    book: { icon: "book-open-text", tone: "q-indigo" },
+    tidy: { icon: "broom", tone: "q-teal" },
+    help: { icon: "hand-heart", tone: "q-rose" },
+    water: { icon: "drop", tone: "q-sky" },
+    care: { icon: "sparkle", tone: "q-violet" }
   };
 
   const WEEKDAY_NAMES_AR = {
@@ -904,6 +936,10 @@
   }
 
   function renderActiveTabView() {
+    const shell = document.getElementById("app-shell");
+    if (shell) {
+      shell.setAttribute("data-room", state.activeTab || "watch");
+    }
     if (!state.activeTab || !isPlaceEnabled(state.activeTab)) {
       renderAllDisabledRest();
       return;
@@ -2329,25 +2365,59 @@
       }
     });
 
+    const totalPts = tasks.length * 10;
+    const earnedPts = completedCount * 10;
     const pct = tasks.length > 0 ? Math.round((completedCount / tasks.length) * 100) : 0;
+    const allDone = tasks.length > 0 && completedCount === tasks.length;
+    const rankLabel = allDone
+      ? "إنجاز اليوم الكامل"
+      : pct >= 60
+        ? "قريب من القمة"
+        : completedCount > 0
+          ? "انطلاقة رائعة"
+          : "بداية الرحلة";
+
+    let nodesHtml = "";
+    tasks.forEach(function (task, idx) {
+      const isConfirmed = confirmedToday.indexOf(task.id) !== -1;
+      const isDone = Boolean(doneMap[task.id]) || isConfirmed;
+      const isNext = !isDone && idx === completedCount;
+      nodesHtml +=
+        '<div class="quest-step ' +
+        (isDone ? "is-done" : isNext ? "is-next" : "") +
+        '" title="' + escapeHtml(task.title) + '">' +
+        '<span class="quest-step-node">' +
+        (isDone ? phIcon("check-circle", 20) : toAr(idx + 1)) +
+        "</span>" +
+        "</div>";
+    });
+    nodesHtml +=
+      '<div class="quest-step quest-step-trophy ' + (allDone ? "is-done" : "") + '">' +
+      '<span class="quest-step-node">' + phIcon("trophy", 22) + "</span>" +
+      "</div>";
 
     let html =
       '<div class="room-container">' +
-      '<section class="room-split-header">' +
-      '<div class="room-split-copy">' +
-      '<h1 class="room-hero-title">مهام اليوم · ' + weekdayAr + "</h1>" +
-      '<p class="room-hero-sub">اضغط على المهمة بعد إنجازها ليظهر تقدمك وتصلك موافقة أهلك.</p>' +
-      '<div class="tasks-progress-wrap">' +
-      '<span class="seeds-progress-text">' +
-      ICONS.check +
-      "<span>أنجزت " + toAr(completedCount) + " من " + toAr(tasks.length) + " مهام</span>" +
-      "</span>" +
-      '<div class="tasks-progress-bar" aria-hidden="true"><div class="tasks-progress-fill" style="width:' + pct + '%"></div></div>' +
+      '<section class="quest-hero-board ' + (allDone ? "is-complete" : "") + '">' +
+      '<div class="quest-hero-top">' +
+      '<div class="quest-hero-copy">' +
+      '<div class="quest-rank-row">' +
+      '<span class="quest-rank-badge">' + phIcon("star-four", 18) + "<span>" + rankLabel + "</span></span>" +
+      '<span class="quest-pts-chip">' + phIcon("flame", 18) + "<span>" + toAr(earnedPts) + " / " + toAr(totalPts) + " نقطة</span></span>" +
+      "</div>" +
+      '<h1 class="room-hero-title">رحلة مهام اليوم · ' + weekdayAr + "</h1>" +
+      '<p class="room-hero-sub">' +
+      (allDone
+        ? "أتممت جميع مهامك اليوم بنجاح! وقتك الآن حر وممتع."
+        : "كل مهمة تنجزها تضيء محطة جديدة على مسار اليوم وتضيف ١٠ نقاط إلى رصيدك.") +
+      "</p>" +
+      "</div>" +
+      '<div class="quest-trophy-orb ' + (allDone ? "is-lit" : "") + '" aria-hidden="true">' +
+      phIcon("trophy", 42) +
+      '<span class="quest-orb-pct">' + toAr(pct) + "٪</span>" +
       "</div>" +
       "</div>" +
-      '<div class="room-vignette-frame">' +
-      '<img class="room-vignette-img" src="/assets/art/hero.jpg" alt="مهام اليوم">' +
-      "</div>" +
+      (tasks.length > 0 ? '<div class="quest-trail" aria-label="مسار إنجاز اليوم">' + nodesHtml + "</div>" : "") +
       "</section>";
 
     if (tasks.length === 0) {
@@ -2362,16 +2432,17 @@
         const isConfirmed = confirmedToday.indexOf(task.id) !== -1;
         const isDone = Boolean(doneMap[task.id]) || isConfirmed;
         const iconKey = VALID_TASK_ICONS[task.icon] ? task.icon : "tidy";
-        const iconSvg = TASK_SVGS[iconKey] || TASK_SVGS.tidy;
+        const qMeta = TASK_QUEST_META[iconKey] || TASK_QUEST_META.tidy;
         const statusLabel = isConfirmed
           ? "مؤكدة من الأهل"
           : isDone
-            ? "أنجزتها اليوم"
-            : "بانتظار الإنجاز";
+            ? "أُنجزت بنجاح"
+            : "اضغط عند الإنجاز";
 
         html +=
           '<button type="button" class="seed-bed-card ' +
-          (isDone ? "is-done" : "") +
+          qMeta.tone +
+          (isDone ? " is-done" : "") +
           (isConfirmed ? " is-confirmed" : "") +
           '" data-seed-task="' +
           escapeHtml(task.id) +
@@ -2379,7 +2450,7 @@
           (isDone ? "true" : "false") +
           '">' +
           '<div class="seed-task-icon-box" aria-hidden="true">' +
-          iconSvg +
+          phIcon(qMeta.icon, 28) +
           "</div>" +
           '<div class="seed-bed-info">' +
           '<span class="seed-bed-title">' +
@@ -2388,16 +2459,16 @@
           '<span class="' +
           (isConfirmed ? "parent-confirmed-note" : isDone ? "seed-bed-status" : "seed-stage-label") +
           '">' +
-          (isConfirmed ? ICONS.star : isDone ? ICONS.check : "") +
+          (isConfirmed ? phIcon("seal-check", 16) : isDone ? phIcon("check-circle", 16) : "") +
           "<span>" +
           statusLabel +
           "</span>" +
           "</span>" +
           "</div>" +
-          '<span class="task-check-circle ' +
-          (isDone ? "is-checked" : "") +
-          '" aria-hidden="true">' +
-          (isDone ? ICONS.check : "") +
+          '<span class="quest-reward-pill ' +
+          (isDone ? "is-earned" : "") +
+          '">' +
+          (isDone ? phIcon("check-circle", 20) + "<span>+١٠</span>" : "+١٠ نقاط") +
           "</span>" +
           "</button>";
       });
@@ -2410,6 +2481,8 @@
     const bedBtns = stage.querySelectorAll("[data-seed-task]");
     for (let i = 0; i < bedBtns.length; i++) {
       bedBtns[i].addEventListener("click", function () {
+        const wasDone = this.classList.contains("is-done");
+        if (!wasDone) playQuestChime();
         toggleSeedTask(this.getAttribute("data-seed-task"));
       });
     }

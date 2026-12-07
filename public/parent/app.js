@@ -3,35 +3,21 @@
 
   const ALL_WEEKDAYS = ["sat", "sun", "mon", "tue", "wed", "thu", "fri"];
 
+  function phIcon(name, size = 22) {
+    if (typeof window.hadaiqIcon === "function") {
+      return window.hadaiqIcon(name, size);
+    }
+    return "";
+  }
+
   const TASK_ICONS = {
-    pray: {
-      label: "الصلاة والأذكار",
-      svg: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`,
-    },
-    bed: {
-      label: "ترتيب السرير",
-      svg: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4v16"/><path d="M2 8h18a2 2 0 0 1 2 2v10"/><path d="M2 17h20"/><path d="M6 8v9"/></svg>`,
-    },
-    book: {
-      label: "القراءة والمذاكرة",
-      svg: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>`,
-    },
-    tidy: {
-      label: "ترتيب الغرفة والمكتب",
-      svg: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m9 12 2 2 4-4"/></svg>`,
-    },
-    help: {
-      label: "مساعدة الأهل",
-      svg: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>`,
-    },
-    water: {
-      label: "العناية بالمنزل والنبات",
-      svg: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>`,
-    },
-    care: {
-      label: "العناية الشخصية",
-      svg: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>`,
-    },
+    pray: { label: "الصلاة والأذكار", icon: "moon-stars", tone: "tone-emerald" },
+    bed: { label: "ترتيب السرير", icon: "bed", tone: "tone-amber" },
+    book: { label: "القراءة والمذاكرة", icon: "book-open-text", tone: "tone-indigo" },
+    tidy: { label: "ترتيب الغرفة والمكتب", icon: "broom", tone: "tone-teal" },
+    help: { label: "مساعدة الأهل", icon: "hand-heart", tone: "tone-rose" },
+    water: { label: "العناية بالمنزل والنبات", icon: "drop", tone: "tone-sky" },
+    care: { label: "العناية الشخصية", icon: "sparkle", tone: "tone-violet" },
   };
 
   const EVENT_LABELS_AR = {
@@ -358,7 +344,7 @@
       }
     }
 
-    return `<svg viewBox="0 0 ${viewSize} ${viewSize}" xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges" role="img" aria-label="رمز المسح الضوئي لفتح شاشة الطفل"><rect width="${viewSize}" height="${viewSize}" fill="#FFF4E6"/><path d="${pathD}" fill="#17120F"/></svg>`;
+    return `<svg viewBox="0 0 ${viewSize} ${viewSize}" xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges" role="img" aria-label="رمز المسح الضوئي لفتح شاشة الطفل"><rect width="${viewSize}" height="${viewSize}" fill="#FFFFFF"/><path d="${pathD}" fill="#0F172A"/></svg>`;
   }
 
   /* -------------------- Telegram WebApp Lifecycle & API Layer -------------------- */
@@ -407,8 +393,8 @@
       try {
         tg.ready();
         tg.expand();
-        if (typeof tg.setHeaderColor === "function") tg.setHeaderColor("#17120F");
-        if (typeof tg.setBackgroundColor === "function") tg.setBackgroundColor("#17120F");
+        if (typeof tg.setHeaderColor === "function") tg.setHeaderColor("#F5F6F8");
+        if (typeof tg.setBackgroundColor === "function") tg.setBackgroundColor("#F5F6F8");
       } catch {
         // ignore WebApp UI setup issues
       }
@@ -926,7 +912,7 @@
 
             return `<div class="inset-row task-row">
               <button type="button" class="row-main-tap" data-action="edit-task" data-task-id="${escapeHtml(task.id)}">
-                <span class="row-task-svg${isConfirmed ? " is-done" : ""}" aria-hidden="true">${meta.svg}</span>
+                <span class="row-task-svg ${meta.tone || "tone-teal"}${isConfirmed ? " is-done" : ""}" aria-hidden="true">${phIcon(meta.icon, 22)}</span>
                 <span class="row-copy">
                   <span class="row-title">${escapeHtml(task.title)}</span>
                   <span class="row-meta ${statusClass}">${escapeHtml(statusText)}</span>

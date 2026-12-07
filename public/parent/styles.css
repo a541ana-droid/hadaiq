@@ -23,22 +23,24 @@
 }
 
 :root {
-  color-scheme: dark;
-  --bg-canvas: #17120F;
-  --bg-surface: #211A16;
-  --bg-elevated: #2A221D;
-  --bg-hover: #352B24;
-  --line: rgba(255, 244, 230, 0.09);
-  --line-strong: rgba(255, 244, 230, 0.16);
-  --text-primary: #FFF4E6;
-  --text-secondary: #D9C8B4;
-  --text-meta: #A5917E;
-  --accent: #FF9A3C;
-  --accent-ink: #231204;
-  --sage: #46D3B4;
-  --sage-ink: #062922;
-  --danger: #F26D6D;
-  --danger-ink: #2A0808;
+  color-scheme: light;
+  --bg-canvas: #F5F6F8;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #F1F5F9;
+  --bg-hover: #E2E8F0;
+  --line: rgba(15, 23, 42, 0.08);
+  --line-strong: rgba(15, 23, 42, 0.16);
+  --text-primary: #0F172A;
+  --text-secondary: #475569;
+  --text-meta: #64748B;
+  --accent: #0D9488;
+  --accent-ink: #FFFFFF;
+  --sage: #059669;
+  --sage-ink: #FFFFFF;
+  --amber: #D97706;
+  --danger: #DC2626;
+  --danger-ink: #FFFFFF;
+  --card-shadow: 0 1px 3px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
 
   --radius-sheet: 24px;
   --radius-group: 16px;
@@ -340,6 +342,7 @@ summary:focus-visible,
   background: var(--bg-surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-group);
+  box-shadow: var(--card-shadow);
   padding: 16px;
   display: flex;
   align-items: center;
@@ -524,26 +527,34 @@ summary:focus-visible,
 
 .row-task-svg,
 .task-icon-badge {
-  inline-size: 40px;
-  block-size: 40px;
-  border-radius: 10px;
+  inline-size: 42px;
+  block-size: 42px;
+  border-radius: 12px;
   background: var(--bg-elevated);
   border: 1px solid var(--line);
-  color: var(--text-secondary);
+  color: var(--accent);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
 }
 
+.row-task-svg.tone-emerald { background: #ECFDF5; color: #059669; border-color: rgba(5, 150, 105, 0.18); }
+.row-task-svg.tone-amber { background: #FFFBEB; color: #D97706; border-color: rgba(217, 119, 6, 0.18); }
+.row-task-svg.tone-indigo { background: #EEF2FF; color: #4F46E5; border-color: rgba(79, 70, 229, 0.18); }
+.row-task-svg.tone-teal { background: #F0FDFA; color: #0D9488; border-color: rgba(13, 148, 136, 0.18); }
+.row-task-svg.tone-rose { background: #FFF1F2; color: #E11D48; border-color: rgba(225, 29, 72, 0.18); }
+.row-task-svg.tone-sky { background: #F0F9FF; color: #0284C7; border-color: rgba(2, 132, 199, 0.18); }
+.row-task-svg.tone-violet { background: #F5F3FF; color: #7C3AED; border-color: rgba(124, 58, 237, 0.18); }
+
 .row-task-svg.is-done {
-  color: var(--sage);
-  border-color: rgba(70, 211, 180, 0.25);
+  box-shadow: inset 0 0 0 1.5px rgba(5, 150, 105, 0.35);
 }
 
 .task-icon-choice.is-selected .task-icon-badge {
   color: var(--accent);
   border-color: var(--accent);
+  background: #F0FDFA;
 }
 
 .row-copy {
@@ -626,9 +637,9 @@ summary:focus-visible,
 }
 
 .task-confirm-btn.is-confirmed {
-  background: rgba(70, 211, 180, 0.12);
-  color: var(--sage);
-  border: 1px solid rgba(70, 211, 180, 0.3);
+  background: #ECFDF5;
+  color: #047857;
+  border: 1px solid rgba(5, 150, 105, 0.28);
 }
 
 .empty-row {
@@ -692,8 +703,8 @@ summary:focus-visible,
   inline-size: 48px;
   block-size: 28px;
   border-radius: var(--radius-pill);
-  background: var(--bg-hover);
-  border: 1px solid var(--line-strong);
+  background: #CBD5E1;
+  border: 1px solid rgba(15, 23, 42, 0.08);
   transition: background-color 0.16s ease, border-color 0.16s ease;
 }
 
@@ -705,7 +716,8 @@ summary:focus-visible,
   inline-size: 22px;
   block-size: 22px;
   border-radius: 50%;
-  background: var(--text-primary);
+  background: #FFFFFF;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.22);
   transition: inset-inline-start 0.16s ease, background-color 0.16s ease;
 }
 
@@ -715,7 +727,7 @@ summary:focus-visible,
 }
 
 .toggle-switch:checked::after {
-  background: var(--sage-ink);
+  background: #FFFFFF;
   inset-inline-start: 25px;
 }
 
@@ -1027,7 +1039,8 @@ summary:focus-visible,
   inline-size: 112px;
   block-size: 112px;
   border-radius: 14px;
-  background: #FFF4E6;
+  background: #FFFFFF;
+  border: 1px solid var(--line);
   padding: 6px;
   flex: none;
 }
@@ -1075,7 +1088,7 @@ summary:focus-visible,
 }
 
 .btn-primary-full:hover:not(:disabled) {
-  background: #ffaa58;
+  background: #0F766E;
 }
 
 .btn-secondary-full {
@@ -1244,7 +1257,7 @@ dialog:modal {
 dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
-  background: rgba(10, 7, 5, 0.72);
+  background: rgba(15, 23, 42, 0.45);
 }
 
 .sheet-body {

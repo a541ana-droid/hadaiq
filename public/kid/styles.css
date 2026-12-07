@@ -1273,20 +1273,20 @@ input:focus-visible,
 }
 
 .seed-bed-card {
-  background: linear-gradient(180deg, #2E241E 0%, #241B16 100%);
-  border: 2px solid #5C4433;
+  background: var(--surface);
+  border: 1.5px solid var(--border-hi);
   border-radius: 22px;
   padding: 0.95rem 1.15rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.95rem;
-  min-height: 104px;
+  min-height: 100px;
   cursor: pointer;
   text-align: right;
   width: 100%;
   color: var(--text);
-  transition: border-color 0.14s ease, transform 0.12s ease;
+  transition: border-color 0.14s ease, transform 0.12s ease, background-color 0.14s ease;
 }
 
 .seed-bed-card:active {
@@ -1294,66 +1294,226 @@ input:focus-visible,
 }
 
 .seed-bed-card.is-done {
-  background: linear-gradient(180deg, #1E312A 0%, #172520 100%);
-  border-color: var(--done);
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.16) 0%, rgba(20, 42, 38, 0.96) 100%);
+  border-color: rgba(52, 211, 153, 0.55);
 }
 
-.tasks-progress-wrap {
+/* Room-Adaptive Living Atmosphere (Ages 4-16: Cinema Theater vs Library vs Games Studio vs Quest Arena) */
+#app-shell[data-room="stories"] {
+  --bg: #121B24;
+  --bg-raised: #1A2633;
+  --surface: #1A2633;
+  --surface-hi: #223244;
+  --border: rgba(226, 238, 250, 0.12);
+  --border-hi: rgba(226, 238, 250, 0.22);
+}
+
+#app-shell[data-room="games"] {
+  --bg: #14182B;
+  --bg-raised: #1D233D;
+  --surface: #1D233D;
+  --surface-hi: #262E50;
+  --border: rgba(224, 231, 255, 0.12);
+  --border-hi: rgba(224, 231, 255, 0.22);
+}
+
+#app-shell[data-room="seeds"] {
+  --bg: #0F1D1C;
+  --bg-raised: #162927;
+  --surface: #162927;
+  --surface-hi: #1E3734;
+  --border: rgba(204, 251, 241, 0.12);
+  --border-hi: rgba(204, 251, 241, 0.24);
+}
+
+#app-shell[data-room] .main-stage,
+#app-shell[data-room] .kid-rail,
+#app-shell[data-room] .family-ticker {
+  background-color: var(--bg);
+  transition: background-color 0.28s ease;
+}
+
+/* Interactive Daily Quest Journey Board */
+.quest-hero-board {
+  background: linear-gradient(135deg, rgba(22, 41, 39, 0.96) 0%, rgba(16, 33, 38, 0.96) 100%);
+  border: 1.5px solid rgba(70, 211, 180, 0.24);
+  border-radius: 26px;
+  padding: 1.25rem 1.45rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+}
+
+.quest-hero-board.is-complete {
+  border-color: rgba(255, 196, 74, 0.55);
+  background: linear-gradient(135deg, rgba(36, 46, 32, 0.96) 0%, rgba(20, 40, 36, 0.96) 100%);
+}
+
+.quest-hero-top {
   display: flex;
   align-items: center;
-  gap: 0.9rem;
+  justify-content: space-between;
+  gap: 1.2rem;
+}
+
+.quest-hero-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.quest-rank-row {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
   flex-wrap: wrap;
-  margin-top: 0.2rem;
 }
 
-.tasks-progress-bar {
-  width: min(260px, 100%);
-  height: 8px;
+.quest-rank-badge,
+.quest-pts-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.28rem 0.75rem;
   border-radius: 999px;
-  background: var(--surface-hi);
-  overflow: hidden;
+  font-size: 0.9rem;
+  font-weight: 600;
 }
 
-.tasks-progress-fill {
-  height: 100%;
+.quest-rank-badge {
+  background: rgba(70, 211, 180, 0.16);
+  color: #5EEAD4;
+  border: 1px solid rgba(70, 211, 180, 0.3);
+}
+
+.quest-pts-chip {
+  background: rgba(255, 179, 71, 0.16);
+  color: #FCD34D;
+  border: 1px solid rgba(255, 179, 71, 0.32);
+}
+
+.quest-trophy-orb {
+  width: 92px;
+  height: 92px;
+  border-radius: 24px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1.5px solid rgba(204, 251, 241, 0.18);
+  color: #5EEAD4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.15rem;
+  flex-shrink: 0;
+}
+
+.quest-trophy-orb.is-lit {
+  background: rgba(251, 191, 36, 0.18);
+  border-color: #FBBF24;
+  color: #FCD34D;
+}
+
+.quest-orb-pct {
+  font-size: 0.92rem;
+  font-weight: 700;
+}
+
+.quest-trail {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  position: relative;
+  padding-inline: 0.25rem;
+}
+
+.quest-trail::before {
+  content: "";
+  position: absolute;
+  inset-inline: 24px;
+  top: 50%;
+  height: 4px;
+  transform: translateY(-50%);
+  background: rgba(204, 251, 241, 0.14);
   border-radius: 999px;
-  background: var(--done);
-  transition: width 0.25s ease;
+  z-index: 0;
+}
+
+.quest-step {
+  position: relative;
+  z-index: 1;
+}
+
+.quest-step-node {
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  background: #142624;
+  border: 2px solid rgba(204, 251, 241, 0.24);
+  color: var(--text-2);
+  font-weight: 700;
+  font-size: 0.98rem;
+  display: grid;
+  place-items: center;
+}
+
+.quest-step.is-next .quest-step-node {
+  border-color: #FBBF24;
+  color: #FCD34D;
+  background: #242E22;
+}
+
+.quest-step.is-done .quest-step-node {
+  background: #10B981;
+  border-color: #34D399;
+  color: #052E24;
+}
+
+.quest-step-trophy.is-done .quest-step-node {
+  background: #F59E0B;
+  border-color: #FDE68A;
+  color: #291802;
 }
 
 .seed-task-icon-box {
-  width: 54px;
-  height: 54px;
+  width: 56px;
+  height: 56px;
   border-radius: 16px;
-  background: rgba(255, 244, 230, 0.06);
-  border: 1px solid var(--border-hi);
-  color: var(--accent);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #5EEAD4;
   display: grid;
   place-items: center;
   flex-shrink: 0;
 }
 
-.seed-bed-card.is-done .seed-task-icon-box {
-  background: rgba(70, 211, 180, 0.14);
-  border-color: rgba(70, 211, 180, 0.35);
-  color: var(--done);
-}
+.seed-bed-card.q-emerald .seed-task-icon-box { background: rgba(16, 185, 129, 0.16); color: #34D399; border-color: rgba(52, 211, 153, 0.28); }
+.seed-bed-card.q-amber .seed-task-icon-box { background: rgba(245, 158, 11, 0.16); color: #FBBF24; border-color: rgba(251, 191, 36, 0.28); }
+.seed-bed-card.q-indigo .seed-task-icon-box { background: rgba(99, 102, 241, 0.18); color: #A5B4FC; border-color: rgba(165, 180, 252, 0.28); }
+.seed-bed-card.q-teal .seed-task-icon-box { background: rgba(20, 184, 166, 0.16); color: #5EEAD4; border-color: rgba(94, 234, 212, 0.28); }
+.seed-bed-card.q-rose .seed-task-icon-box { background: rgba(244, 63, 94, 0.16); color: #FDA4AF; border-color: rgba(253, 164, 175, 0.28); }
+.seed-bed-card.q-sky .seed-task-icon-box { background: rgba(14, 165, 233, 0.16); color: #7DD3FC; border-color: rgba(125, 211, 252, 0.28); }
+.seed-bed-card.q-violet .seed-task-icon-box { background: rgba(139, 92, 246, 0.18); color: #C4B5FD; border-color: rgba(196, 181, 253, 0.28); }
 
-.task-check-circle {
-  width: 36px;
-  height: 36px;
+.quest-reward-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.45rem 0.85rem;
   border-radius: 999px;
-  border: 2px solid var(--border-hi);
-  background: transparent;
-  color: var(--done-ink);
-  display: grid;
-  place-items: center;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #FCD34D;
+  font-size: 0.92rem;
+  font-weight: 700;
   flex-shrink: 0;
 }
 
-.task-check-circle.is-checked {
-  background: var(--done);
-  border-color: var(--done);
+.quest-reward-pill.is-earned {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: rgba(52, 211, 153, 0.45);
+  color: #6EE7B7;
 }
 
 .seed-bed-info {
