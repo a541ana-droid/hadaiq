@@ -1,0 +1,25 @@
+name = "hadaiq"
+main = "dist/worker.js"
+compatibility_date = "2026-11-01"
+
+[observability]
+enabled = false
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*", "/tg/*", "/rpc", "/drive/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "hadaiq-db"
+database_id = "3bdd2876-876e-4e2b-9657-18c6b26116a6"
+
+[ai]
+binding = "AI"
+
+[vars]
+BOT_USERNAME = "hadaiq_home_bot"
+PLATFORM_OWNER_TELEGRAM_ID = "5538711083"
+OFFICIAL_STORE_VIDEOS_FOLDER_ID = "1tnEIdwhCGQ92TLJ9WmWTPk071p8Ssu7E"
+OFFICIAL_STORE_INDEX_FOLDER_ID = "14g4elXzxlOEa6GUcyIF655kk0I2nU1dn"

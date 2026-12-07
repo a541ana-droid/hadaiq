@@ -1,0 +1,2591 @@
+import {
+  CHILD_PROFILE_COLORS,
+  TASK_ICON_META,
+  type ChildConfigPayload,
+  type ChildMessage,
+  type ChildPlaces,
+  type ChildRules,
+  type ChildTaskDef,
+  type Env,
+  type TaskIconKey,
+  type WeekdayKey,
+} from "../types";
+import { buildDirectDriveMediaUrl } from "../drive/connector";
+import {
+  checkAndRecordRateLimit,
+  generateChildId,
+  generateDeviceToken43,
+  generatePairingCode6,
+  generateSettingsFileId,
+  normalizeDigits,
+  nowIso,
+  randomId,
+  resetRateLimit,
+  riyadhNow,
+  sha256Hex,
+} from "./crypto";
+import {
+  STARTER_STORE_ITEM_IDS,
+  ensureOfficialStoreSeeded,
+} from "./store-seed";
+
+export class FamilyServiceError extends Error {
+  readonly code: string;
+  readonly status: number;
+
+  constructor(code: string, message: string, status = 400) {
+    super(message);
+    this.name = "FamilyServiceError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
+export const ALL_WEEKDAYS: WeekdayKey[] = [
+  "sat",
+  "sun",
+  "mon",
+  "tue",
+  "wed",
+  "thu",
+  "fri",
+];
+
+export const DEFAULT_CHILD_PLACES: ChildPlaces = {
+  watch: true,
+  stories: true,
+  games: true,
+  seeds: true,
+  channels: true,
+};
+
+export const DEFAULT_CHILD_RULES: ChildRules = {
+  quota_min: { day: 90, week: 540 },
+  windows: {},
+};
+
+export function buildStarterDailyTasks(): ChildTaskDef[] {
+  return [
+    {
+      id: "bed",
+      title: TASK_ICON_META.bed.labelAr,
+      icon: "bed",
+      days: [...ALL_WEEKDAYS],
+    },
+    {
+      id: "pray",
+      title: TASK_ICON_META.pray.labelAr,
+      icon: "pray",
+      days: [...ALL_WEEKDAYS],
+    },
+    {
+      id: "book",
+      title: TASK_ICON_META.book.labelAr,
+      icon: "book",
+      days: [...ALL_WEEKDAYS],
+    },
+    {
+      id: "tidy",
+      title: TASK_ICON_META.tidy.labelAr,
+      icon: "tidy",
+      days: [...ALL_WEEKDAYS],
+    },
+  ];
+}
+
+export interface KidDeviceSummary {
+  deviceId: string;
+  deviceLabel: string;
+  linkedAt: string;
+  lastSeenAt: string;
+}
+
+export interface FamilyChildProfile {
+  id: string;
+  familyId: string;
+  settingsFileId: string;
+  name: string;
+  color: string;
+  places: ChildPlaces;
+  tasks: ChildTaskDef[];
+  confirmed: Record<string, string[]>;
+  rules: ChildRules;
+  messages: ChildMessage[];
+  paired: boolean;
+  devices: string[];
+  deviceDetails: KidDeviceSummary[];
+  todayCompletedTasks: string[];
+  todayConfirmedTasks: string[];
+  todayWatchedSec: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LibraryItemForChild {
+  id: string;
+  itemSource: "STORE" | "FAMILY";
+  itemKind: "GAME" | "STORY" | "VIDEO_CHANNEL" | "VIDEO" | "CHANNEL_LOGO";
+  title: string;
+  subtitle: string;
+  description: string;
+  category: string;
+  ageRange: string;
+  coverUrl: string;
+  channelId: string | null;
+  channelTitle: string;
+  sourceMode: string;
+  builtinSlug: string | null;
+  driveFileId: string | null;
+  driveFolderId: string | null;
+  telegramFileId: string | null;
+  enabled: boolean;
+}
+
+export interface ParentTaskNotification {
+  familyId: string;
+  parentTelegramIds: number[];
+  childId: string;
+  childName: string;
+  taskId: string;
+  taskTitle: string;
+}
+
+export type KidRpcResult =
+  | {
+      ok: true;
+      code: string;
+      expires_in: number;
+      expires_at: string;
+    }
+  | {
+      ok: true;
+      status: "waiting";
+      pending: true;
+      expires_at: string;
+    }
+  | {
+      ok: true;
+      status: "linked";
+      child_id: string;
+      token: string;
+      settings_file_id: string;
+    }
+  | {
+      ok: true;
+      config: ChildConfigPayload;
+      today_completed_tasks: string[];
+      today_watched_sec: number;
+    }
+  | {
+      ok: true;
+      ack: string[];
+      accepted: number;
+      duplicate: number;
+      rejected: string[];
+      notifyParents: ParentTaskNotification[];
+    }
+  | {
+      ok: false;
+      error: string;
+      message: string;
+    };
+
+interface ChildRow {
+  id: string;
+  family_id: string;
+  settings_file_id: string;
+  name: string;
+  color: string;
+  places_json: string;
+  tasks_json: string;
+  confirmed_json: string;
+  rules_json: string;
+  messages_json: string;
+  created_at: string;
+  updated_at: string;
+}
+
+interface StoreCatalogRow {
+  id: string;
+  item_kind: "GAME" | "STORY" | "VIDEO_CHANNEL" | "VIDEO";
+  title: string;
+  subtitle: string;
+  description: string;
+  category: string;
+  age_range: string;
+  cover_url: string;
+  drive_folder_id: string | null;
+  drive_file_id: string | null;
+  builtin_slug: string | null;
+  payload_json: string;
+  size_kb: number;
+}
+
+interface FamilyItemRow {
+  id: string;
+  family_id: string;
+  channel_id: string | null;
+  channel_title: string | null;
+  item_kind: "VIDEO" | "STORY" | "GAME" | "CHANNEL_LOGO";
+  title: string;
+  category: string;
+  cover_url: string;
+  source_mode: "GOOGLE_DRIVE" | "TELEGRAM_FILE" | "STORE_REF" | "BUILTIN";
+  drive_file_id: string | null;
+  telegram_file_id: string | null;
+  store_item_id: string | null;
+  mime_type: string;
+  duration_sec: number;
+  payload_json: string;
+}
+
+const VALID_ICONS = new Set<TaskIconKey>([
+  "bed",
+  "book",
+  "help",
+  "care",
+  "tidy",
+  "pray",
+  "water",
+]);
+const VALID_DAYS = new Set<WeekdayKey>(ALL_WEEKDAYS);
+const VALID_COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
+const VALID_DEVICE_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+const VALID_TOKEN_RE = /^[A-Za-z0-9_-]{32,128}$/;
+const VALID_EVENT_ID_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
+const VALID_TARGET_ID_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
+
+function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    const parsed = JSON.parse(raw) as T;
+    return parsed ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function normalizePlaces(raw: Partial<ChildPlaces> | null | undefined): ChildPlaces {
+  return {
+    watch: typeof raw?.watch === "boolean" ? raw.watch : DEFAULT_CHILD_PLACES.watch,
+    stories:
+      typeof raw?.stories === "boolean" ? raw.stories : DEFAULT_CHILD_PLACES.stories,
+    games: typeof raw?.games === "boolean" ? raw.games : DEFAULT_CHILD_PLACES.games,
+    seeds: typeof raw?.seeds === "boolean" ? raw.seeds : DEFAULT_CHILD_PLACES.seeds,
+    channels:
+      typeof raw?.channels === "boolean"
+        ? raw.channels
+        : DEFAULT_CHILD_PLACES.channels,
+  };
+}
+
+function normalizeRules(raw: Partial<ChildRules> | null | undefined): ChildRules {
+  const day = Math.max(
+    0,
+    Math.min(720, Math.round(Number(raw?.quota_min?.day ?? 90) || 90))
+  );
+  const week = Math.max(
+    0,
+    Math.min(5040, Math.round(Number(raw?.quota_min?.week ?? 540) || 540))
+  );
+  const windows: Partial<Record<WeekdayKey, Array<[string, string]>>> = {};
+  if (raw?.windows && typeof raw.windows === "object") {
+    for (const wd of ALL_WEEKDAYS) {
+      const slots = raw.windows[wd];
+      if (Array.isArray(slots)) {
+        const validSlots = slots.filter(
+          (pair): pair is [string, string] =>
+            Array.isArray(pair) &&
+            pair.length === 2 &&
+            typeof pair[0] === "string" &&
+            typeof pair[1] === "string" &&
+            /^([01]\d|2[0-3]):[0-5]\d$/.test(pair[0]) &&
+            /^([01]\d|2[0-3]):[0-5]\d$/.test(pair[1])
+        );
+        if (validSlots.length > 0) {
+          windows[wd] = validSlots;
+        }
+      }
+    }
+  }
+  return {
+    quota_min: { day, week },
+    windows,
+  };
+}
+
+function sanitizeTasks(tasks: ChildTaskDef[]): ChildTaskDef[] {
+  if (!Array.isArray(tasks)) {
+    throw new FamilyServiceError("bad_tasks", "قائمة المهام غير صالحة");
+  }
+  if (tasks.length > 24) {
+    throw new FamilyServiceError("bad_tasks", "الحد الأقصى ٢٤ مهمة للطفل");
+  }
+  const seen = new Set<string>();
+  return tasks.map((t) => {
+    const id =
+      typeof t.id === "string" && t.id.trim()
+        ? t.id.trim()
+        : randomId("task").slice(0, 24);
+    if (!/^[A-Za-z0-9_-]{1,32}$/.test(id) || seen.has(id)) {
+      throw new FamilyServiceError("bad_task_id", "معرّف المهمة غير صالح أو مكرر");
+    }
+    seen.add(id);
+    const title = typeof t.title === "string" ? t.title.trim() : "";
+    if (!title || title.length > 60) {
+      throw new FamilyServiceError("bad_task_title", "عنوان المهمة مطلوب");
+    }
+    const icon: TaskIconKey = VALID_ICONS.has(t.icon) ? t.icon : "book";
+    const days = Array.isArray(t.days)
+      ? ALL_WEEKDAYS.filter((d) => t.days.includes(d) && VALID_DAYS.has(d))
+      : [...ALL_WEEKDAYS];
+    return {
+      id,
+      title,
+      icon,
+      days: days.length > 0 ? days : [...ALL_WEEKDAYS],
+    };
+  });
+}
+
+async function assertChildInFamily(
+  db: D1Database,
+  familyId: string,
+  childId: string
+): Promise<ChildRow> {
+  const row = await db
+    .prepare(
+      `SELECT id, family_id, settings_file_id, name, color,
+              places_json, tasks_json, confirmed_json, rules_json, messages_json,
+              created_at, updated_at
+       FROM children
+       WHERE id = ?1 AND family_id = ?2
+       LIMIT 1`
+    )
+    .bind(childId, familyId)
+    .first<ChildRow>();
+
+  if (!row) {
+    throw new FamilyServiceError(
+      "not_found",
+      "الطفل غير موجود أو لا ينتمي إلى هذه العائلة",
+      404
+    );
+  }
+  return row;
+}
+
+async function computeTodayActivityForChild(
+  db: D1Database,
+  childId: string,
+  riyadhDate: string
+): Promise<{ completedTasks: string[]; watchedSec: number }> {
+  const eventsRes = await db
+    .prepare(
+      `SELECT event_type, target_id, duration_sec
+       FROM kid_events
+       WHERE child_id = ?1 AND riyadh_date = ?2
+       ORDER BY occurred_at ASC, rowid ASC`
+    )
+    .bind(childId, riyadhDate)
+    .all<{
+      event_type: string;
+      target_id: string;
+      duration_sec: number;
+    }>();
+
+  const doneSet = new Set<string>();
+  let watchedSec = 0;
+
+  for (const ev of eventsRes.results || []) {
+    if (ev.event_type === "task_done") {
+      doneSet.add(ev.target_id);
+    } else if (ev.event_type === "task_undone") {
+      doneSet.delete(ev.target_id);
+    } else if (ev.event_type === "watched") {
+      watchedSec += Math.max(0, Number(ev.duration_sec) || 0);
+    }
+  }
+
+  return {
+    completedTasks: Array.from(doneSet),
+    watchedSec,
+  };
+}
+
+async function hydrateChildRow(
+  db: D1Database,
+  row: ChildRow,
+  todayStr: string
+): Promise<FamilyChildProfile> {
+  const devicesRes = await db
+    .prepare(
+      `SELECT device_id, device_label, linked_at, last_seen_at
+       FROM kid_devices
+       WHERE child_id = ?1 AND family_id = ?2 AND is_active = 1
+       ORDER BY device_id ASC`
+    )
+    .bind(row.id, row.family_id)
+    .all<{
+      device_id: string;
+      device_label: string;
+      linked_at: string;
+      last_seen_at: string;
+    }>();
+
+  const deviceDetails: KidDeviceSummary[] = (devicesRes.results || []).map(
+    (d) => ({
+      deviceId: d.device_id,
+      deviceLabel: d.device_label,
+      linkedAt: d.linked_at,
+      lastSeenAt: d.last_seen_at,
+    })
+  );
+  const devices = deviceDetails.map((d) => d.deviceId);
+  const confirmed = safeJsonParse<Record<string, string[]>>(
+    row.confirmed_json,
+    {}
+  );
+  const activity = await computeTodayActivityForChild(db, row.id, todayStr);
+
+  return {
+    id: row.id,
+    familyId: row.family_id,
+    settingsFileId: row.settings_file_id,
+    name: row.name,
+    color: row.color,
+    places: normalizePlaces(safeJsonParse(row.places_json, DEFAULT_CHILD_PLACES)),
+    tasks: safeJsonParse<ChildTaskDef[]>(row.tasks_json, []),
+    confirmed,
+    rules: normalizeRules(safeJsonParse(row.rules_json, DEFAULT_CHILD_RULES)),
+    messages: safeJsonParse<ChildMessage[]>(row.messages_json, []),
+    paired: devices.length > 0,
+    devices,
+    deviceDetails,
+    todayCompletedTasks: activity.completedTasks,
+    todayConfirmedTasks: confirmed[todayStr] || [],
+    todayWatchedSec: activity.watchedSec,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+async function seedStarterPermissionsForChild(
+  db: D1Database,
+  familyId: string,
+  childId: string,
+  ts: string
+): Promise<void> {
+  const statements = STARTER_STORE_ITEM_IDS.map((storeId) =>
+    db
+      .prepare(
+        `INSERT INTO child_item_permissions (
+          family_id, child_id, item_source, item_id, enabled, updated_at
+        ) VALUES (?1, ?2, 'STORE', ?3, 1, ?4)
+        ON CONFLICT(child_id, item_source, item_id) DO NOTHING`
+      )
+      .bind(familyId, childId, storeId, ts)
+  );
+  await db.batch(statements);
+}
+
+async function mintUniqueChildIds(
+  db: D1Database
+): Promise<{ childId: string; settingsFileId: string }> {
+  for (let attempt = 0; attempt < 15; attempt++) {
+    const childId = generateChildId();
+    const existing = await db
+      .prepare("SELECT id FROM children WHERE id = ?1")
+      .bind(childId)
+      .first<{ id: string }>();
+    if (!existing) {
+      return {
+        childId,
+        settingsFileId: generateSettingsFileId(childId),
+      };
+    }
+  }
+  throw new FamilyServiceError("id_collision", "تعذّر توليد معرّف فريد للطفل", 500);
+}
+
+/**
+ * Multi-tenant family bootstrap for a Telegram parent.
+ * Seeds official store, finds or creates isolated family, and provisions 1 starter child
+ * with 4 daily tasks + 3 official stories + 4 official games enabled out of the box.
+ */
+export async function ensureFamilyForParent(
+  db: D1Database,
+  env: Pick<Env, "OFFICIAL_STORE_VIDEOS_FOLDER_ID">,
+  tgUser: { id: number; first_name: string }
+): Promise<{
+  familyId: string;
+  familyTitle: string;
+  isNew: boolean;
+  childCount: number;
+}> {
+  await ensureOfficialStoreSeeded(db, env);
+
+  const existingParent = await db
+    .prepare(
+      `SELECT f.id AS family_id, f.title AS family_title
+       FROM family_parents fp
+       INNER JOIN families f ON f.id = fp.family_id
+       WHERE fp.telegram_user_id = ?1
+       ORDER BY CASE WHEN fp.role = 'OWNER' THEN 0 ELSE 1 END, fp.created_at ASC
+       LIMIT 1`
+    )
+    .bind(tgUser.id)
+    .first<{ family_id: string; family_title: string }>();
+
+  if (existingParent) {
+    const countRow = await db
+      .prepare(
+        "SELECT COUNT(*) AS cnt FROM children WHERE family_id = ?1"
+      )
+      .bind(existingParent.family_id)
+      .first<{ cnt: number }>();
+
+    return {
+      familyId: existingParent.family_id,
+      familyTitle: existingParent.family_title,
+      isNew: false,
+      childCount: Number(countRow?.cnt ?? 0),
+    };
+  }
+
+  const ts = nowIso();
+  const displayName = (tgUser.first_name || "").trim() || "ولي الأمر";
+  const familyId = randomId("fam");
+  const familyTitle = `حديقة أسرة ${displayName}`;
+
+  const famIns = await db
+    .prepare(
+      `INSERT OR IGNORE INTO families (
+        id, title, owner_telegram_id, created_at, updated_at
+      ) VALUES (?1, ?2, ?3, ?4, ?5)`
+    )
+    .bind(familyId, familyTitle, tgUser.id, ts, ts)
+    .run();
+
+  if ((famIns.meta?.changes ?? 0) === 0) {
+    const raced = await db
+      .prepare(
+        "SELECT id, title FROM families WHERE owner_telegram_id = ?1 LIMIT 1"
+      )
+      .bind(tgUser.id)
+      .first<{ id: string; title: string }>();
+    if (raced) {
+      await db
+        .prepare(
+          `INSERT OR IGNORE INTO family_parents (
+            family_id, telegram_user_id, display_name, role, created_at
+          ) VALUES (?1, ?2, ?3, 'OWNER', ?4)`
+        )
+        .bind(raced.id, tgUser.id, displayName, ts)
+        .run();
+      const countRow = await db
+        .prepare("SELECT COUNT(*) AS cnt FROM children WHERE family_id = ?1")
+        .bind(raced.id)
+        .first<{ cnt: number }>();
+      return {
+        familyId: raced.id,
+        familyTitle: raced.title,
+        isNew: false,
+        childCount: Number(countRow?.cnt ?? 0),
+      };
+    }
+  }
+
+  await db
+    .prepare(
+      `INSERT OR IGNORE INTO family_parents (
+        family_id, telegram_user_id, display_name, role, created_at
+      ) VALUES (?1, ?2, ?3, 'OWNER', ?4)`
+    )
+    .bind(familyId, tgUser.id, displayName, ts)
+    .run();
+
+  const { childId, settingsFileId } = await mintUniqueChildIds(db);
+  const starterTasks = buildStarterDailyTasks();
+
+  await db
+    .prepare(
+      `INSERT INTO children (
+        id, family_id, settings_file_id, name, color,
+        places_json, tasks_json, confirmed_json, rules_json, messages_json,
+        created_at, updated_at
+      ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '{}', ?8, '[]', ?9, ?10)`
+    )
+    .bind(
+      childId,
+      familyId,
+      settingsFileId,
+      "الطفل ١",
+      CHILD_PROFILE_COLORS[0],
+      JSON.stringify(DEFAULT_CHILD_PLACES),
+      JSON.stringify(starterTasks),
+      JSON.stringify(DEFAULT_CHILD_RULES),
+      ts,
+      ts
+    )
+    .run();
+
+  await seedStarterPermissionsForChild(db, familyId, childId, ts);
+
+  return {
+    familyId,
+    familyTitle,
+    isNew: true,
+    childCount: 1,
+  };
+}
+
+export async function getFamilyForTelegramUser(
+  db: D1Database,
+  telegramUserId: number
+): Promise<{
+  familyId: string;
+  familyTitle: string;
+  role: "OWNER" | "CO_PARENT";
+  driveRootFolderId: string | null;
+  driveVideosFolderId: string | null;
+  driveStoriesFolderId: string | null;
+  driveGamesFolderId: string | null;
+} | null> {
+  const row = await db
+    .prepare(
+      `SELECT f.id, f.title, fp.role,
+              f.drive_root_folder_id, f.drive_videos_folder_id,
+              f.drive_stories_folder_id, f.drive_games_folder_id
+       FROM family_parents fp
+       INNER JOIN families f ON f.id = fp.family_id
+       WHERE fp.telegram_user_id = ?1
+       ORDER BY CASE WHEN fp.role = 'OWNER' THEN 0 ELSE 1 END
+       LIMIT 1`
+    )
+    .bind(telegramUserId)
+    .first<{
+      id: string;
+      title: string;
+      role: "OWNER" | "CO_PARENT";
+      drive_root_folder_id: string | null;
+      drive_videos_folder_id: string | null;
+      drive_stories_folder_id: string | null;
+      drive_games_folder_id: string | null;
+    }>();
+
+  if (!row) return null;
+  return {
+    familyId: row.id,
+    familyTitle: row.title,
+    role: row.role,
+    driveRootFolderId: row.drive_root_folder_id,
+    driveVideosFolderId: row.drive_videos_folder_id,
+    driveStoriesFolderId: row.drive_stories_folder_id,
+    driveGamesFolderId: row.drive_games_folder_id,
+  };
+}
+
+export async function addCoParentToFamily(
+  db: D1Database,
+  familyId: string,
+  coParent: { telegramUserId: number; displayName: string }
+): Promise<void> {
+  const fam = await db
+    .prepare("SELECT id FROM families WHERE id = ?1")
+    .bind(familyId)
+    .first<{ id: string }>();
+  if (!fam) {
+    throw new FamilyServiceError("not_found", "العائلة غير موجودة", 404);
+  }
+  await db
+    .prepare(
+      `INSERT INTO family_parents (family_id, telegram_user_id, display_name, role, created_at)
+       VALUES (?1, ?2, ?3, 'CO_PARENT', ?4)
+       ON CONFLICT(family_id, telegram_user_id) DO UPDATE SET
+         display_name = excluded.display_name`
+    )
+    .bind(
+      familyId,
+      coParent.telegramUserId,
+      coParent.displayName.trim() || "ولي أمر مشارك",
+      nowIso()
+    )
+    .run();
+}
+
+export async function listFamilyChildren(
+  db: D1Database,
+  familyId: string
+): Promise<FamilyChildProfile[]> {
+  const rows = await db
+    .prepare(
+      `SELECT id, family_id, settings_file_id, name, color,
+              places_json, tasks_json, confirmed_json, rules_json, messages_json,
+              created_at, updated_at
+       FROM children
+       WHERE family_id = ?1
+       ORDER BY created_at ASC, rowid ASC`
+    )
+    .bind(familyId)
+    .all<ChildRow>();
+
+  const todayStr = riyadhNow().dateStr;
+  const results: FamilyChildProfile[] = [];
+  for (const row of rows.results || []) {
+    results.push(await hydrateChildRow(db, row, todayStr));
+  }
+  return results;
+}
+
+export async function getFamilyChild(
+  db: D1Database,
+  familyId: string,
+  childId: string
+): Promise<FamilyChildProfile> {
+  const row = await assertChildInFamily(db, familyId, childId);
+  return hydrateChildRow(db, row, riyadhNow().dateStr);
+}
+
+export async function createChildProfile(
+  db: D1Database,
+  familyId: string,
+  input: { name: string; color?: string }
+): Promise<FamilyChildProfile> {
+  const fam = await db
+    .prepare("SELECT id FROM families WHERE id = ?1")
+    .bind(familyId)
+    .first<{ id: string }>();
+  if (!fam) {
+    throw new FamilyServiceError("not_found", "العائلة غير موجودة", 404);
+  }
+
+  const countRow = await db
+    .prepare("SELECT COUNT(*) AS cnt FROM children WHERE family_id = ?1")
+    .bind(familyId)
+    .first<{ cnt: number }>();
+  const currentCount = Number(countRow?.cnt ?? 0);
+  if (currentCount >= 12) {
+    throw new FamilyServiceError("limit", "الحد الأقصى ١٢ طفلًا لكل عائلة");
+  }
+
+  const cleanName = (input.name || "").trim();
+  if (!cleanName || cleanName.length > 32) {
+    throw new FamilyServiceError(
+      "bad_name",
+      "اسم الطفل يجب أن يكون من ١ إلى ٣٢ حرفًا"
+    );
+  }
+
+  const chosenColor =
+    input.color && VALID_COLOR_RE.test(input.color)
+      ? input.color
+      : CHILD_PROFILE_COLORS[currentCount % CHILD_PROFILE_COLORS.length];
+
+  const { childId, settingsFileId } = await mintUniqueChildIds(db);
+  const ts = nowIso();
+  const starterTasks = buildStarterDailyTasks();
+
+  await db
+    .prepare(
+      `INSERT INTO children (
+        id, family_id, settings_file_id, name, color,
+        places_json, tasks_json, confirmed_json, rules_json, messages_json,
+        created_at, updated_at
+      ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '{}', ?8, '[]', ?9, ?10)`
+    )
+    .bind(
+      childId,
+      familyId,
+      settingsFileId,
+      cleanName,
+      chosenColor,
+      JSON.stringify(DEFAULT_CHILD_PLACES),
+      JSON.stringify(starterTasks),
+      JSON.stringify(DEFAULT_CHILD_RULES),
+      ts,
+      ts
+    )
+    .run();
+
+  await seedStarterPermissionsForChild(db, familyId, childId, ts);
+  return getFamilyChild(db, familyId, childId);
+}
+
+export async function updateChildProfile(
+  db: D1Database,
+  familyId: string,
+  childId: string,
+  patch: {
+    name?: string;
+    color?: string;
+    places?: Partial<ChildPlaces>;
+    tasks?: ChildTaskDef[];
+    rules?: Partial<ChildRules>;
+    appendMessage?: string | { text: string; until?: string | null };
+    messages?: ChildMessage[];
+  }
+): Promise<FamilyChildProfile> {
+  const current = await assertChildInFamily(db, familyId, childId);
+
+  let nextName = current.name;
+  if (patch.name !== undefined) {
+    if (typeof patch.name !== "string") {
+      throw new FamilyServiceError(
+        "bad_name",
+        "اسم الطفل يجب أن يكون من ١ إلى ٣٢ حرفًا"
+      );
+    }
+    const trimmed = patch.name.trim();
+    if (!trimmed || trimmed.length > 32) {
+      throw new FamilyServiceError(
+        "bad_name",
+        "اسم الطفل يجب أن يكون من ١ إلى ٣٢ حرفًا"
+      );
+    }
+    nextName = trimmed;
+  }
+
+  let nextColor = current.color;
+  if (patch.color !== undefined) {
+    if (!VALID_COLOR_RE.test(patch.color)) {
+      throw new FamilyServiceError("bad_color", "لون الملف غير صالح");
+    }
+    nextColor = patch.color;
+  }
+
+  const currentPlaces = normalizePlaces(
+    safeJsonParse(current.places_json, DEFAULT_CHILD_PLACES)
+  );
+  const nextPlaces = patch.places
+    ? normalizePlaces({ ...currentPlaces, ...patch.places })
+    : currentPlaces;
+
+  let nextTasks = safeJsonParse<ChildTaskDef[]>(current.tasks_json, []);
+  const nextConfirmed = safeJsonParse<Record<string, string[]>>(
+    current.confirmed_json,
+    {}
+  );
+  if (patch.tasks !== undefined) {
+    nextTasks = sanitizeTasks(patch.tasks);
+    const validIds = new Set(nextTasks.map((t) => t.id));
+    for (const dateKey of Object.keys(nextConfirmed)) {
+      const filtered = (nextConfirmed[dateKey] || []).filter((id) =>
+        validIds.has(id)
+      );
+      if (filtered.length > 0) {
+        nextConfirmed[dateKey] = filtered;
+      } else {
+        delete nextConfirmed[dateKey];
+      }
+    }
+  }
+
+  const currentRules = normalizeRules(
+    safeJsonParse(current.rules_json, DEFAULT_CHILD_RULES)
+  );
+  const nextRules = patch.rules
+    ? normalizeRules({
+        quota_min: {
+          ...currentRules.quota_min,
+          ...(patch.rules.quota_min || {}),
+        },
+        windows:
+          patch.rules.windows !== undefined
+            ? patch.rules.windows
+            : currentRules.windows,
+      })
+    : currentRules;
+
+  let nextMessages = safeJsonParse<ChildMessage[]>(current.messages_json, []);
+  if (Array.isArray(patch.messages)) {
+    nextMessages = patch.messages
+      .filter((m) => m && typeof m.text === "string" && m.text.trim())
+      .slice(-20)
+      .map((m) => ({
+        id: m.id || randomId("msg"),
+        text: m.text.trim().slice(0, 280),
+        at: m.at || nowIso(),
+        until: m.until ?? null,
+      }));
+  }
+  if (patch.appendMessage !== undefined) {
+    const rawMsg =
+      typeof patch.appendMessage === "string"
+        ? { text: patch.appendMessage, until: null }
+        : patch.appendMessage;
+    const cleanText = (rawMsg.text || "").trim();
+    if (cleanText) {
+      nextMessages = [
+        ...nextMessages,
+        {
+          id: randomId("msg"),
+          text: cleanText.slice(0, 280),
+          at: nowIso(),
+          until: rawMsg.until ?? null,
+        },
+      ].slice(-20);
+    }
+  }
+
+  const ts = nowIso();
+  await db
+    .prepare(
+      `UPDATE children
+       SET name = ?1,
+           color = ?2,
+           places_json = ?3,
+           tasks_json = ?4,
+           confirmed_json = ?5,
+           rules_json = ?6,
+           messages_json = ?7,
+           updated_at = ?8
+       WHERE id = ?9 AND family_id = ?10`
+    )
+    .bind(
+      nextName,
+      nextColor,
+      JSON.stringify(nextPlaces),
+      JSON.stringify(nextTasks),
+      JSON.stringify(nextConfirmed),
+      JSON.stringify(nextRules),
+      JSON.stringify(nextMessages),
+      ts,
+      childId,
+      familyId
+    )
+    .run();
+
+  return getFamilyChild(db, familyId, childId);
+}
+
+export async function deleteChildProfile(
+  db: D1Database,
+  familyId: string,
+  childId: string
+): Promise<{ deleted: true; childId: string }> {
+  await assertChildInFamily(db, familyId, childId);
+
+  await db.batch([
+    db
+      .prepare(
+        `UPDATE pairing_codes
+         SET status = 'EXPIRED', one_time_token = NULL
+         WHERE linked_child_id = ?1 AND linked_family_id = ?2`
+      )
+      .bind(childId, familyId),
+    db
+      .prepare("DELETE FROM kid_devices WHERE child_id = ?1 AND family_id = ?2")
+      .bind(childId, familyId),
+    db
+      .prepare("DELETE FROM children WHERE id = ?1 AND family_id = ?2")
+      .bind(childId, familyId),
+  ]);
+
+  return { deleted: true, childId };
+}
+
+/**
+ * Links a kid device using its 6-digit pairing code (accepts Eastern Arabic & Persian digits).
+ * Mints a 43-char CSPRNG token, stores ONLY sha256(token) in `kid_devices`, and stages
+ * `one_time_token` in `pairing_codes` for single-use pickup by `pair_poll`.
+ */
+export async function linkKidDeviceByCode(
+  db: D1Database,
+  familyId: string,
+  childId: string,
+  rawCode: string,
+  deviceLabel = "جهاز الطفل"
+): Promise<{
+  ok: true;
+  childId: string;
+  deviceId: string;
+  settingsFileId: string;
+}> {
+  const child = await assertChildInFamily(db, familyId, childId);
+
+  const rl = await checkAndRecordRateLimit(
+    db,
+    `parent_link:${familyId}`,
+    10,
+    600
+  );
+  if (!rl.allowed) {
+    throw new FamilyServiceError(
+      "rate_limit",
+      "محاولات ربط كثيرة، يرجى الانتظار بضع دقائق",
+      429
+    );
+  }
+
+  const normalizedCode = normalizeDigits(String(rawCode ?? "")).replace(
+    /\s+/g,
+    ""
+  );
+  if (!/^\d{6}$/.test(normalizedCode)) {
+    throw new FamilyServiceError("bad_code", "رمز الإقران يجب أن يتكون من ٦ أرقام");
+  }
+
+  const ts = nowIso();
+  const pairing = await db
+    .prepare(
+      `SELECT code, device_id, status, one_time_token, expires_at
+       FROM pairing_codes
+       WHERE code = ?1
+       LIMIT 1`
+    )
+    .bind(normalizedCode)
+    .first<{
+      code: string;
+      device_id: string;
+      status: string;
+      one_time_token: string | null;
+      expires_at: string;
+    }>();
+
+  if (
+    !pairing ||
+    pairing.status !== "WAITING" ||
+    pairing.one_time_token !== null ||
+    pairing.expires_at <= ts
+  ) {
+    throw new FamilyServiceError(
+      "bad_code",
+      "رمز الإقران غير صحيح أو منتهي الصلاحية"
+    );
+  }
+
+  const token = generateDeviceToken43();
+  const tokenSha256 = await sha256Hex(token);
+
+  const claimRes = await db
+    .prepare(
+      `UPDATE pairing_codes
+       SET status = 'LINKED',
+           linked_family_id = ?1,
+           linked_child_id = ?2,
+           one_time_token = ?3,
+           settings_file_id = ?4
+       WHERE code = ?5 AND status = 'WAITING' AND expires_at > ?6`
+    )
+    .bind(
+      familyId,
+      childId,
+      token,
+      child.settings_file_id,
+      normalizedCode,
+      ts
+    )
+    .run();
+
+  if ((claimRes.meta?.changes ?? 0) === 0) {
+    throw new FamilyServiceError(
+      "bad_code",
+      "تم استخدام الرمز أو انتهت صلاحيته"
+    );
+  }
+
+  // Drop any older binding for the same physical device_id inside this family before binding fresh token hash
+  await db.batch([
+    db
+      .prepare(
+        "DELETE FROM kid_devices WHERE family_id = ?1 AND device_id = ?2"
+      )
+      .bind(familyId, pairing.device_id),
+    db
+      .prepare(
+        `INSERT INTO kid_devices (
+          token_sha256, family_id, child_id, device_id, device_label,
+          is_active, linked_at, last_seen_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, ?7)`
+      )
+      .bind(
+        tokenSha256,
+        familyId,
+        childId,
+        pairing.device_id,
+        deviceLabel.trim() || "جهاز الطفل",
+        ts,
+        ts
+      ),
+    db
+      .prepare(
+        "UPDATE children SET updated_at = ?1 WHERE id = ?2 AND family_id = ?3"
+      )
+      .bind(ts, childId, familyId),
+  ]);
+
+  await resetRateLimit(db, `parent_link:${familyId}`);
+
+  return {
+    ok: true,
+    childId,
+    deviceId: pairing.device_id,
+    settingsFileId: child.settings_file_id,
+  };
+}
+
+export async function unlinkKidDevice(
+  db: D1Database,
+  familyId: string,
+  childId: string,
+  deviceId: string
+): Promise<{ ok: true; paired: boolean; remainingDevices: number }> {
+  await assertChildInFamily(db, familyId, childId);
+
+  const delRes =
+    deviceId === "*"
+      ? await db
+          .prepare(
+            "DELETE FROM kid_devices WHERE family_id = ?1 AND child_id = ?2"
+          )
+          .bind(familyId, childId)
+          .run()
+      : await db
+          .prepare(
+            "DELETE FROM kid_devices WHERE family_id = ?1 AND child_id = ?2 AND device_id = ?3"
+          )
+          .bind(familyId, childId, deviceId)
+          .run();
+
+  if ((delRes.meta?.changes ?? 0) === 0) {
+    throw new FamilyServiceError(
+      "not_found",
+      "الجهاز غير مربوط بهذا الطفل",
+      404
+    );
+  }
+
+  if (deviceId !== "*") {
+    await db
+      .prepare(
+        `UPDATE pairing_codes
+         SET status = 'EXPIRED', one_time_token = NULL
+         WHERE device_id = ?1 AND linked_family_id = ?2 AND linked_child_id = ?3`
+      )
+      .bind(deviceId, familyId, childId)
+      .run();
+  }
+
+  const ts = nowIso();
+  await db
+    .prepare(
+      "UPDATE children SET updated_at = ?1 WHERE id = ?2 AND family_id = ?3"
+    )
+    .bind(ts, childId, familyId)
+    .run();
+
+  const remRow = await db
+    .prepare(
+      "SELECT COUNT(*) AS cnt FROM kid_devices WHERE family_id = ?1 AND child_id = ?2 AND is_active = 1"
+    )
+    .bind(familyId, childId)
+    .first<{ cnt: number }>();
+  const remainingDevices = Number(remRow?.cnt ?? 0);
+
+  return {
+    ok: true,
+    paired: remainingDevices > 0,
+    remainingDevices,
+  };
+}
+
+export async function confirmChildTaskToday(
+  db: D1Database,
+  familyId: string,
+  childId: string,
+  taskId: string,
+  on: boolean
+): Promise<{ date: string; confirmed: string[] }> {
+  const child = await assertChildInFamily(db, familyId, childId);
+  const tasks = safeJsonParse<ChildTaskDef[]>(child.tasks_json, []);
+  if (!tasks.some((t) => t.id === taskId)) {
+    throw new FamilyServiceError("not_found", "المهمة غير موجودة لهذا الطفل", 404);
+  }
+
+  const now = new Date();
+  const today = riyadhNow(now).dateStr;
+  const cutoff = riyadhNow(new Date(now.getTime() - 30 * 86_400_000)).dateStr;
+  const confirmed = safeJsonParse<Record<string, string[]>>(
+    child.confirmed_json,
+    {}
+  );
+
+  const currentList = (confirmed[today] || []).filter((id) => id !== taskId);
+  if (on) {
+    currentList.push(taskId);
+  }
+  if (currentList.length > 0) {
+    confirmed[today] = currentList;
+  } else {
+    delete confirmed[today];
+  }
+
+  for (const d of Object.keys(confirmed)) {
+    if (d < cutoff) {
+      delete confirmed[d];
+    }
+  }
+
+  await db
+    .prepare(
+      `UPDATE children
+       SET confirmed_json = ?1, updated_at = ?2
+       WHERE id = ?3 AND family_id = ?4`
+    )
+    .bind(JSON.stringify(confirmed), nowIso(), childId, familyId)
+    .run();
+
+  return {
+    date: today,
+    confirmed: confirmed[today] || [],
+  };
+}
+
+export async function setChildItemPermission(
+  db: D1Database,
+  familyId: string,
+  childId: string,
+  itemSource: "STORE" | "FAMILY",
+  itemId: string,
+  enabled: boolean
+): Promise<{
+  childId: string;
+  itemSource: "STORE" | "FAMILY";
+  itemId: string;
+  enabled: boolean;
+}> {
+  await assertChildInFamily(db, familyId, childId);
+
+  if (itemSource === "STORE") {
+    const storeItem = await db
+      .prepare("SELECT id FROM store_catalog WHERE id = ?1")
+      .bind(itemId)
+      .first<{ id: string }>();
+    if (!storeItem) {
+      throw new FamilyServiceError(
+        "not_found",
+        "عنصر المتجر غير موجود",
+        404
+      );
+    }
+  } else {
+    const famItem = await db
+      .prepare(
+        "SELECT id FROM family_items WHERE id = ?1 AND family_id = ?2"
+      )
+      .bind(itemId, familyId)
+      .first<{ id: string }>();
+    if (!famItem) {
+      throw new FamilyServiceError(
+        "not_found",
+        "العنصر غير موجود في مكتبة هذه العائلة",
+        404
+      );
+    }
+  }
+
+  const ts = nowIso();
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO child_item_permissions (
+          family_id, child_id, item_source, item_id, enabled, updated_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        ON CONFLICT(child_id, item_source, item_id) DO UPDATE SET
+          enabled = excluded.enabled,
+          updated_at = excluded.updated_at`
+      )
+      .bind(familyId, childId, itemSource, itemId, enabled ? 1 : 0, ts),
+    db
+      .prepare(
+        "UPDATE children SET updated_at = ?1 WHERE id = ?2 AND family_id = ?3"
+      )
+      .bind(ts, childId, familyId),
+  ]);
+
+  return { childId, itemSource, itemId, enabled };
+}
+
+export async function listStoreAndFamilyLibraryForChild(
+  db: D1Database,
+  familyId: string,
+  childId: string
+): Promise<{
+  storeItems: LibraryItemForChild[];
+  familyItems: LibraryItemForChild[];
+  allItems: LibraryItemForChild[];
+}> {
+  await assertChildInFamily(db, familyId, childId);
+
+  const [storeRes, familyRes, permsRes] = await Promise.all([
+    db
+      .prepare(
+        `SELECT id, item_kind, title, subtitle, description, category, age_range,
+                cover_url, drive_folder_id, drive_file_id, builtin_slug, payload_json, size_kb
+         FROM store_catalog
+         WHERE is_published = 1
+         ORDER BY rowid ASC`
+      )
+      .all<StoreCatalogRow>(),
+    db
+      .prepare(
+        `SELECT fi.id, fi.family_id, fi.channel_id, fc.title AS channel_title,
+                fi.item_kind, fi.title, fi.category, fi.cover_url, fi.source_mode,
+                fi.drive_file_id, fi.telegram_file_id, fi.store_item_id,
+                fi.mime_type, fi.duration_sec, fi.payload_json
+         FROM family_items fi
+         LEFT JOIN family_channels fc
+           ON fc.id = fi.channel_id AND fc.family_id = fi.family_id
+         WHERE fi.family_id = ?1 AND fi.item_kind != 'CHANNEL_LOGO'
+         ORDER BY fi.created_at DESC, fi.rowid DESC`
+      )
+      .bind(familyId)
+      .all<FamilyItemRow>(),
+    db
+      .prepare(
+        `SELECT item_source, item_id, enabled
+         FROM child_item_permissions
+         WHERE child_id = ?1 AND family_id = ?2`
+      )
+      .bind(childId, familyId)
+      .all<{
+        item_source: "STORE" | "FAMILY";
+        item_id: string;
+        enabled: number;
+      }>(),
+  ]);
+
+  const permMap = new Map<string, number>();
+  for (const p of permsRes.results || []) {
+    permMap.set(`${p.item_source}:${p.item_id}`, Number(p.enabled));
+  }
+
+  const storeItems: LibraryItemForChild[] = (storeRes.results || []).map(
+    (s) => ({
+      id: s.id,
+      itemSource: "STORE",
+      itemKind: s.item_kind,
+      title: s.title,
+      subtitle: s.subtitle,
+      description: s.description,
+      category: s.category,
+      ageRange: s.age_range,
+      coverUrl: s.cover_url,
+      channelId: null,
+      channelTitle: "متجر ومكتبة حدائق المشتركة",
+      sourceMode: s.builtin_slug ? "BUILTIN" : "STORE_REF",
+      builtinSlug: s.builtin_slug,
+      driveFileId: s.drive_file_id,
+      driveFolderId: s.drive_folder_id,
+      telegramFileId: null,
+      enabled: permMap.get(`STORE:${s.id}`) === 1,
+    })
+  );
+
+  const familyItems: LibraryItemForChild[] = (familyRes.results || []).map(
+    (f) => ({
+      id: f.id,
+      itemSource: "FAMILY",
+      itemKind: f.item_kind,
+      title: f.title,
+      subtitle: f.channel_title || "مكتبة العائلة",
+      description: "",
+      category: f.category,
+      ageRange: "جميع الأعمار",
+      coverUrl: f.cover_url,
+      channelId: f.channel_id,
+      channelTitle: f.channel_title || "مكتبة العائلة",
+      sourceMode: f.source_mode,
+      builtinSlug: null,
+      driveFileId: f.drive_file_id,
+      driveFolderId: null,
+      telegramFileId: f.telegram_file_id,
+      // Family items are default-enabled for family children unless explicitly disabled (enabled === 0)
+      enabled: permMap.get(`FAMILY:${f.id}`) !== 0,
+    })
+  );
+
+  return {
+    storeItems,
+    familyItems,
+    allItems: [...storeItems, ...familyItems],
+  };
+}
+
+export async function listFamilyChannels(
+  db: D1Database,
+  familyId: string
+): Promise<
+  Array<{
+    id: string;
+    channelKind: "VIDEOS" | "STORIES" | "GAMES";
+    title: string;
+    coverUrl: string;
+    driveFolderId: string | null;
+  }>
+> {
+  const res = await db
+    .prepare(
+      `SELECT id, channel_kind, title, cover_url, drive_folder_id
+       FROM family_channels
+       WHERE family_id = ?1
+       ORDER BY sort_order ASC, created_at ASC`
+    )
+    .bind(familyId)
+    .all<{
+      id: string;
+      channel_kind: "VIDEOS" | "STORIES" | "GAMES";
+      title: string;
+      cover_url: string;
+      drive_folder_id: string | null;
+    }>();
+
+  return (res.results || []).map((r) => ({
+    id: r.id,
+    channelKind: r.channel_kind,
+    title: r.title,
+    coverUrl: r.cover_url,
+    driveFolderId: r.drive_folder_id,
+  }));
+}
+
+export async function addFamilyMediaItem(
+  db: D1Database,
+  familyId: string,
+  params: {
+    channelId?: string | null;
+    newChannelTitle?: string;
+    itemKind: "VIDEO" | "STORY" | "GAME" | "CHANNEL_LOGO";
+    title: string;
+    category?: string;
+    coverUrl?: string;
+    sourceMode: "GOOGLE_DRIVE" | "TELEGRAM_FILE" | "STORE_REF" | "BUILTIN";
+    driveFileId?: string;
+    telegramFileId?: string;
+    storeItemId?: string;
+    mimeType?: string;
+    durationSec?: number;
+    payload?: Record<string, unknown>;
+    enableForAllChildren?: boolean;
+  }
+): Promise<{
+  itemId: string;
+  channelId: string | null;
+  familyId: string;
+  title: string;
+}> {
+  const fam = await db
+    .prepare("SELECT id FROM families WHERE id = ?1")
+    .bind(familyId)
+    .first<{ id: string }>();
+  if (!fam) {
+    throw new FamilyServiceError("not_found", "العائلة غير موجودة", 404);
+  }
+
+  const cleanTitle = (params.title || "").trim();
+  if (!cleanTitle) {
+    throw new FamilyServiceError("bad_title", "عنوان العنصر مطلوب");
+  }
+
+  const ts = nowIso();
+  let resolvedChannelId: string | null = params.channelId ?? null;
+
+  if (resolvedChannelId) {
+    const ch = await db
+      .prepare(
+        "SELECT id FROM family_channels WHERE id = ?1 AND family_id = ?2"
+      )
+      .bind(resolvedChannelId, familyId)
+      .first<{ id: string }>();
+    if (!ch) {
+      throw new FamilyServiceError(
+        "not_found",
+        "القناة غير موجودة في هذه العائلة",
+        404
+      );
+    }
+  } else if (params.newChannelTitle && params.newChannelTitle.trim()) {
+    const channelKind: "VIDEOS" | "STORIES" | "GAMES" =
+      params.itemKind === "STORY"
+        ? "STORIES"
+        : params.itemKind === "GAME"
+        ? "GAMES"
+        : "VIDEOS";
+    resolvedChannelId = randomId("fch");
+    await db
+      .prepare(
+        `INSERT INTO family_channels (
+          id, family_id, channel_kind, title, cover_url, drive_folder_id, sort_order, created_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, NULL, 0, ?6)`
+      )
+      .bind(
+        resolvedChannelId,
+        familyId,
+        channelKind,
+        params.newChannelTitle.trim(),
+        params.coverUrl || "/assets/art/garden.jpg",
+        ts
+      )
+      .run();
+  }
+
+  const defaultCover =
+    params.itemKind === "STORY"
+      ? "/assets/art/stories.jpg"
+      : params.itemKind === "GAME"
+      ? "/assets/art/drawing.jpg"
+      : "/assets/art/nature.jpg";
+
+  const itemId = randomId("fit");
+  await db
+    .prepare(
+      `INSERT INTO family_items (
+        id, family_id, channel_id, item_kind, title, category, cover_url,
+        source_mode, drive_file_id, telegram_file_id, store_item_id,
+        mime_type, duration_sec, payload_json, created_at
+      ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)`
+    )
+    .bind(
+      itemId,
+      familyId,
+      resolvedChannelId,
+      params.itemKind,
+      cleanTitle,
+      (params.category || "مكتبة العائلة").trim(),
+      params.coverUrl || defaultCover,
+      params.sourceMode,
+      params.driveFileId ?? null,
+      params.telegramFileId ?? null,
+      params.storeItemId ?? null,
+      params.mimeType || "application/octet-stream",
+      Math.max(0, Math.round(Number(params.durationSec) || 0)),
+      JSON.stringify(params.payload || {}),
+      ts
+    )
+    .run();
+
+  if (params.itemKind === "CHANNEL_LOGO" && resolvedChannelId) {
+    const sig = await computeFamilyMediaSig(familyId, itemId);
+    const logoCover =
+      params.coverUrl ||
+      (params.driveFileId
+        ? buildDirectDriveMediaUrl(params.driveFileId, "")
+        : params.telegramFileId
+        ? `/api/media/family/${encodeURIComponent(itemId)}?sig=${sig}`
+        : null);
+    if (logoCover) {
+      await db
+        .prepare(
+          "UPDATE family_channels SET cover_url = ?1 WHERE id = ?2 AND family_id = ?3"
+        )
+        .bind(logoCover, resolvedChannelId, familyId)
+        .run();
+    }
+  }
+
+  if (
+    params.itemKind !== "CHANNEL_LOGO" &&
+    params.enableForAllChildren !== undefined
+  ) {
+    const childrenRes = await db
+      .prepare("SELECT id FROM children WHERE family_id = ?1")
+      .bind(familyId)
+      .all<{ id: string }>();
+    const flag = params.enableForAllChildren ? 1 : 0;
+    const permStatements = (childrenRes.results || []).map((c) =>
+      db
+        .prepare(
+          `INSERT INTO child_item_permissions (
+            family_id, child_id, item_source, item_id, enabled, updated_at
+          ) VALUES (?1, ?2, 'FAMILY', ?3, ?4, ?5)
+          ON CONFLICT(child_id, item_source, item_id) DO UPDATE SET
+            enabled = excluded.enabled,
+            updated_at = excluded.updated_at`
+        )
+        .bind(familyId, c.id, itemId, flag, ts)
+    );
+    if (permStatements.length > 0) {
+      await db.batch(permStatements);
+    }
+  }
+
+  return {
+    itemId,
+    channelId: resolvedChannelId,
+    familyId,
+    title: cleanTitle,
+  };
+}
+
+export async function computeFamilyMediaSig(
+  familyId: string,
+  itemId: string
+): Promise<string> {
+  const hex = await sha256Hex(`hadaiq_media_v2:${familyId}:${itemId}`);
+  return hex.slice(0, 24);
+}
+
+async function buildFamilyMediaUrl(
+  item: FamilyItemRow,
+  appOrigin: string
+): Promise<string> {
+  const cleanOrigin = (appOrigin || "").trim().replace(/\/+$/, "");
+  if (item.source_mode === "GOOGLE_DRIVE" && item.drive_file_id) {
+    return buildDirectDriveMediaUrl(item.drive_file_id, cleanOrigin);
+  }
+  const sig = await computeFamilyMediaSig(item.family_id, item.id);
+  if (item.source_mode === "TELEGRAM_FILE" && item.telegram_file_id) {
+    return `${cleanOrigin}/api/media/telegram/${encodeURIComponent(item.id)}?sig=${sig}`;
+  }
+  const payload = safeJsonParse<Record<string, unknown>>(item.payload_json, {});
+  if (typeof payload.streamUrl === "string" && payload.streamUrl) {
+    return payload.streamUrl;
+  }
+  return `${cleanOrigin}/api/media/family/${encodeURIComponent(item.id)}?sig=${sig}`;
+}
+
+function toSafePackToken(raw: string, prefix: string): string {
+  const cleaned = raw.replace(/[^A-Za-z0-9_-]/g, "_");
+  const candidate = `${prefix}_${cleaned}`;
+  return candidate.length >= 10
+    ? candidate.slice(0, 96)
+    : `${candidate}_hadaiq0000`.slice(0, 96);
+}
+
+/**
+ * Builds the complete ChildConfigPayload (v: 1) enforcing Two-Layer Filtering:
+ * - Layer 1 (Tab/Place lock): `places.games === false` -> `catalog.games = []`,
+ *   `places.stories === false` -> `catalog.stories = []`,
+ *   `places.watch === false` -> `catalog.videos = []`.
+ * - Layer 2 (Per-Child Item Permission): Only items enabled for THIS child are included.
+ */
+export async function buildChildConfigPayload(
+  db: D1Database,
+  childId: string,
+  appOrigin: string
+): Promise<ChildConfigPayload> {
+  const child = await db
+    .prepare(
+      `SELECT id, family_id, settings_file_id, name, color,
+              places_json, tasks_json, confirmed_json, rules_json, messages_json,
+              created_at, updated_at
+       FROM children
+       WHERE id = ?1
+       LIMIT 1`
+    )
+    .bind(childId)
+    .first<ChildRow>();
+
+  if (!child) {
+    throw new FamilyServiceError("not_found", "ملف الطفل غير موجود", 404);
+  }
+
+  const [devicesRes, storeRes, familyRes, permsRes] = await Promise.all([
+    db
+      .prepare(
+        `SELECT device_id
+         FROM kid_devices
+         WHERE child_id = ?1 AND family_id = ?2 AND is_active = 1
+         ORDER BY device_id ASC`
+      )
+      .bind(child.id, child.family_id)
+      .all<{ device_id: string }>(),
+    db
+      .prepare(
+        `SELECT id, item_kind, title, subtitle, description, category, age_range,
+                cover_url, drive_folder_id, drive_file_id, builtin_slug, payload_json, size_kb
+         FROM store_catalog
+         WHERE is_published = 1
+         ORDER BY rowid ASC`
+      )
+      .all<StoreCatalogRow>(),
+    db
+      .prepare(
+        `SELECT fi.id, fi.family_id, fi.channel_id, fc.title AS channel_title,
+                fi.item_kind, fi.title, fi.category, fi.cover_url, fi.source_mode,
+                fi.drive_file_id, fi.telegram_file_id, fi.store_item_id,
+                fi.mime_type, fi.duration_sec, fi.payload_json
+         FROM family_items fi
+         LEFT JOIN family_channels fc
+           ON fc.id = fi.channel_id AND fc.family_id = fi.family_id
+         WHERE fi.family_id = ?1 AND fi.item_kind != 'CHANNEL_LOGO'
+         ORDER BY fi.created_at DESC, fi.rowid DESC`
+      )
+      .bind(child.family_id)
+      .all<FamilyItemRow>(),
+    db
+      .prepare(
+        `SELECT item_source, item_id, enabled
+         FROM child_item_permissions
+         WHERE child_id = ?1 AND family_id = ?2`
+      )
+      .bind(child.id, child.family_id)
+      .all<{
+        item_source: "STORE" | "FAMILY";
+        item_id: string;
+        enabled: number;
+      }>(),
+  ]);
+
+  const devices = (devicesRes.results || []).map((d) => d.device_id);
+  const places = normalizePlaces(
+    safeJsonParse(child.places_json, DEFAULT_CHILD_PLACES)
+  );
+  const tasks = safeJsonParse<ChildTaskDef[]>(child.tasks_json, []);
+  const confirmed = safeJsonParse<Record<string, string[]>>(
+    child.confirmed_json,
+    {}
+  );
+  const rules = normalizeRules(
+    safeJsonParse(child.rules_json, DEFAULT_CHILD_RULES)
+  );
+  const messages = safeJsonParse<ChildMessage[]>(child.messages_json, []);
+
+  const permMap = new Map<string, number>();
+  for (const p of permsRes.results || []) {
+    permMap.set(`${p.item_source}:${p.item_id}`, Number(p.enabled));
+  }
+
+  const isStoreEnabled = (id: string): boolean =>
+    permMap.get(`STORE:${id}`) === 1;
+  const isFamilyEnabled = (id: string): boolean =>
+    permMap.get(`FAMILY:${id}`) !== 0;
+
+  const packs: ChildConfigPayload["packs"] = [];
+  const videos: NonNullable<ChildConfigPayload["catalog"]>["videos"] = [];
+  const stories: NonNullable<ChildConfigPayload["catalog"]>["stories"] = [];
+  const games: NonNullable<ChildConfigPayload["catalog"]>["games"] = [];
+
+  for (const s of storeRes.results || []) {
+    if (!isStoreEnabled(s.id)) {
+      continue;
+    }
+    const payload = safeJsonParse<Record<string, unknown>>(s.payload_json, {});
+
+    if (s.item_kind === "STORY") {
+      if (!places.stories) continue;
+      const rawPages = Array.isArray(payload.pages) ? payload.pages : [];
+      const pages = rawPages
+        .filter(
+          (p): p is { img: string; text: string } =>
+            Boolean(p) &&
+            typeof p === "object" &&
+            typeof (p as { img?: unknown }).img === "string" &&
+            typeof (p as { text?: unknown }).text === "string"
+        )
+        .map((p) => ({ img: p.img, text: p.text }));
+
+      stories.push({
+        id: s.id,
+        title: s.title,
+        subtitle: s.subtitle,
+        category: s.category,
+        coverUrl: s.cover_url,
+        pages,
+        ...(s.drive_file_id
+          ? { pdfUrl: buildDirectDriveMediaUrl(s.drive_file_id, appOrigin) }
+          : {}),
+      });
+      packs.push({
+        id: s.id,
+        title: s.title,
+        kind: "STORY",
+        manifest: toSafePackToken(s.id, "mf"),
+        file: s.drive_file_id || toSafePackToken(s.id, "pk"),
+      });
+    } else if (s.item_kind === "GAME") {
+      if (!places.games) continue;
+      games.push({
+        id: s.id,
+        slug: s.builtin_slug || s.id,
+        title: s.title,
+        subtitle: s.subtitle,
+        category: s.category,
+        ageRange: s.age_range,
+        coverUrl: s.cover_url,
+        config: payload,
+      });
+      packs.push({
+        id: s.id,
+        title: s.title,
+        kind: "GAME",
+        manifest: toSafePackToken(s.id, "mf"),
+        file: toSafePackToken(s.builtin_slug || s.id, "gm"),
+      });
+    } else if (s.item_kind === "VIDEO") {
+      if (!places.watch) continue;
+      const streamUrl = s.drive_file_id
+        ? buildDirectDriveMediaUrl(s.drive_file_id, appOrigin)
+        : typeof payload.streamUrl === "string"
+        ? payload.streamUrl
+        : "";
+      if (streamUrl) {
+        videos.push({
+          id: s.id,
+          title: s.title,
+          channelTitle: s.subtitle || "قنوات حدائق",
+          category: s.category,
+          coverUrl: s.cover_url,
+          streamUrl,
+          durationSec: Number(payload.durationSec) || 0,
+        });
+      }
+      packs.push({
+        id: s.id,
+        title: s.title,
+        kind: "VIDEO",
+        manifest: toSafePackToken(s.id, "mf"),
+        file: s.drive_file_id || toSafePackToken(s.id, "vd"),
+      });
+    } else if (s.item_kind === "VIDEO_CHANNEL") {
+      if (!places.watch) continue;
+      const embeddedVideos = Array.isArray(payload.videos)
+        ? payload.videos
+        : [];
+      for (const v of embeddedVideos) {
+        if (v && typeof v === "object") {
+          const vObj = v as Record<string, unknown>;
+          const vDriveId =
+            typeof vObj.driveFileId === "string" ? vObj.driveFileId : null;
+          const vStream = vDriveId
+            ? buildDirectDriveMediaUrl(vDriveId, appOrigin)
+            : typeof vObj.streamUrl === "string"
+            ? vObj.streamUrl
+            : "";
+          if (vStream && typeof vObj.id === "string") {
+            videos.push({
+              id: vObj.id,
+              title:
+                typeof vObj.title === "string" ? vObj.title : s.title,
+              channelTitle: s.title,
+              category: s.category,
+              coverUrl:
+                typeof vObj.coverUrl === "string"
+                  ? vObj.coverUrl
+                  : s.cover_url,
+              streamUrl: vStream,
+              durationSec: Number(vObj.durationSec) || 0,
+            });
+          }
+        }
+      }
+      packs.push({
+        id: s.id,
+        title: s.title,
+        kind: "VIDEO_CHANNEL",
+        manifest: s.drive_folder_id || toSafePackToken(s.id, "ch"),
+        file: s.drive_folder_id || toSafePackToken(s.id, "chf"),
+      });
+    }
+  }
+
+  for (const f of familyRes.results || []) {
+    if (!isFamilyEnabled(f.id)) {
+      continue;
+    }
+    const payload = safeJsonParse<Record<string, unknown>>(f.payload_json, {});
+
+    if (f.item_kind === "VIDEO") {
+      if (!places.watch) continue;
+      videos.push({
+        id: f.id,
+        title: f.title,
+        channelTitle: f.channel_title || "قنوات العائلة",
+        category: f.category,
+        coverUrl: f.cover_url,
+        streamUrl: await buildFamilyMediaUrl(f, appOrigin),
+        durationSec: Math.max(0, Number(f.duration_sec) || 0),
+      });
+      packs.push({
+        id: f.id,
+        title: f.title,
+        kind: "VIDEO",
+        manifest: toSafePackToken(f.id, "fmf"),
+        file: f.drive_file_id || toSafePackToken(f.id, "fvd"),
+      });
+    } else if (f.item_kind === "STORY") {
+      if (!places.stories) continue;
+      const rawPages = Array.isArray(payload.pages) ? payload.pages : [];
+      const pages = rawPages
+        .filter(
+          (p): p is { img: string; text: string } =>
+            Boolean(p) &&
+            typeof p === "object" &&
+            typeof (p as { img?: unknown }).img === "string" &&
+            typeof (p as { text?: unknown }).text === "string"
+        )
+        .map((p) => ({ img: p.img, text: p.text }));
+
+      const isPdf =
+        f.mime_type === "application/pdf" ||
+        Boolean(f.drive_file_id || f.telegram_file_id);
+
+      stories.push({
+        id: f.id,
+        title: f.title,
+        subtitle: f.channel_title || "قصص العائلة",
+        category: f.category,
+        coverUrl: f.cover_url,
+        pages,
+        ...(isPdf && pages.length === 0
+          ? { pdfUrl: await buildFamilyMediaUrl(f, appOrigin) }
+          : {}),
+      });
+      packs.push({
+        id: f.id,
+        title: f.title,
+        kind: "STORY",
+        manifest: toSafePackToken(f.id, "fmf"),
+        file: f.drive_file_id || toSafePackToken(f.id, "fst"),
+      });
+    } else if (f.item_kind === "GAME") {
+      if (!places.games) continue;
+      games.push({
+        id: f.id,
+        slug:
+          typeof payload.slug === "string" && payload.slug
+            ? payload.slug
+            : f.id,
+        title: f.title,
+        subtitle: f.channel_title || "ألعاب العائلة",
+        category: f.category,
+        ageRange:
+          typeof payload.ageRange === "string"
+            ? payload.ageRange
+            : "٤–١١ سنة",
+        coverUrl: f.cover_url,
+        config: {
+          ...payload,
+          ...(f.drive_file_id || f.telegram_file_id
+            ? { gameUrl: await buildFamilyMediaUrl(f, appOrigin) }
+            : {}),
+        },
+      });
+      packs.push({
+        id: f.id,
+        title: f.title,
+        kind: "GAME",
+        manifest: toSafePackToken(f.id, "fmf"),
+        file: f.drive_file_id || toSafePackToken(f.id, "fgm"),
+      });
+    }
+  }
+
+  return {
+    v: 1,
+    id: child.id,
+    name: child.name,
+    color: child.color,
+    updated: child.updated_at,
+    places,
+    tasks,
+    confirmed,
+    packs,
+    rules,
+    messages,
+    paired: devices.length > 0,
+    devices,
+    catalog: {
+      videos: places.watch ? videos : [],
+      stories: places.stories ? stories : [],
+      games: places.games ? games : [],
+    },
+  };
+}
+
+export async function buildChildConfigBySettingsFileId(
+  db: D1Database,
+  settingsFileId: string,
+  appOrigin: string
+): Promise<ChildConfigPayload | null> {
+  const row = await db
+    .prepare("SELECT id FROM children WHERE settings_file_id = ?1 LIMIT 1")
+    .bind(settingsFileId)
+    .first<{ id: string }>();
+  if (!row) return null;
+  return buildChildConfigPayload(db, row.id, appOrigin);
+}
+
+export async function listRecentChildEvents(
+  db: D1Database,
+  familyId: string,
+  childId: string,
+  limit = 100
+): Promise<
+  Array<{
+    eventId: string;
+    eventType: string;
+    targetId: string;
+    durationSec: number;
+    riyadhDate: string;
+    occurredAt: string;
+  }>
+> {
+  await assertChildInFamily(db, familyId, childId);
+  const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
+  const res = await db
+    .prepare(
+      `SELECT event_id, event_type, target_id, duration_sec, riyadh_date, occurred_at
+       FROM kid_events
+       WHERE family_id = ?1 AND child_id = ?2
+       ORDER BY occurred_at DESC, rowid DESC
+       LIMIT ?3`
+    )
+    .bind(familyId, childId, safeLimit)
+    .all<{
+      event_id: string;
+      event_type: string;
+      target_id: string;
+      duration_sec: number;
+      riyadh_date: string;
+      occurred_at: string;
+    }>();
+
+  return (res.results || []).map((r) => ({
+    eventId: r.event_id,
+    eventType: r.event_type,
+    targetId: r.target_id,
+    durationSec: r.duration_sec,
+    riyadhDate: r.riyadh_date,
+    occurredAt: r.occurred_at,
+  }));
+}
+
+async function resolveActiveKidDevice(
+  db: D1Database,
+  rawToken: unknown
+): Promise<{
+  tokenSha256: string;
+  familyId: string;
+  childId: string;
+  deviceId: string;
+} | null> {
+  if (typeof rawToken !== "string" || !VALID_TOKEN_RE.test(rawToken)) {
+    return null;
+  }
+  const tokenSha256 = await sha256Hex(rawToken);
+  const row = await db
+    .prepare(
+      `SELECT token_sha256, family_id, child_id, device_id
+       FROM kid_devices
+       WHERE token_sha256 = ?1 AND is_active = 1
+       LIMIT 1`
+    )
+    .bind(tokenSha256)
+    .first<{
+      token_sha256: string;
+      family_id: string;
+      child_id: string;
+      device_id: string;
+    }>();
+  if (!row) return null;
+  return {
+    tokenSha256: row.token_sha256,
+    familyId: row.family_id,
+    childId: row.child_id,
+    deviceId: row.device_id,
+  };
+}
+
+function normalizeIncomingEventType(
+  rawType: unknown
+):
+  | "task_done"
+  | "task_undone"
+  | "watched"
+  | "story_read"
+  | "game_played"
+  | null {
+  if (rawType === "done" || rawType === "task_done") return "task_done";
+  if (rawType === "undone" || rawType === "task_undone") return "task_undone";
+  if (rawType === "watched") return "watched";
+  if (rawType === "story_read") return "story_read";
+  if (rawType === "game_played") return "game_played";
+  return null;
+}
+
+/**
+ * Kid PWA & Android APK backward-compatible JSON RPC dispatcher:
+ * - `pair_start`
+ * - `pair_poll`
+ * - `child_config`
+ * - `events`
+ */
+export async function handleKidRpcAction(
+  db: D1Database,
+  body: Record<string, unknown>,
+  optionsOrOrigin: string | { appOrigin?: string; clientIp?: string } = ""
+): Promise<KidRpcResult> {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { ok: false, error: "bad_request", message: "طلب غير صالح" };
+  }
+
+  const appOrigin =
+    typeof optionsOrOrigin === "string"
+      ? optionsOrOrigin
+      : optionsOrOrigin.appOrigin || "";
+  const clientIp =
+    typeof optionsOrOrigin === "object" && optionsOrOrigin.clientIp
+      ? optionsOrOrigin.clientIp
+      : "local";
+
+  const action = typeof body.action === "string" ? body.action.trim() : "";
+
+  if (action === "pair_start") {
+    const device = typeof body.device === "string" ? body.device.trim() : "";
+    if (!VALID_DEVICE_ID_RE.test(device)) {
+      return {
+        ok: false,
+        error: "bad_device",
+        message: "معرّف الجهاز غير صالح",
+      };
+    }
+
+    const rl = await checkAndRecordRateLimit(
+      db,
+      `pair_start:${device}:${clientIp}`,
+      30,
+      600
+    );
+    if (!rl.allowed) {
+      return {
+        ok: false,
+        error: "rate_limit",
+        message: "طلبات إقران كثيرة، حاول بعد قليل",
+      };
+    }
+
+    const now = new Date();
+    const nowStr = now.toISOString();
+    const expiresIn = 600;
+    const expiresAt = new Date(now.getTime() + expiresIn * 1000).toISOString();
+
+    // Expire stale WAITING codes and replace any active unlinked code for this device
+    await db.batch([
+      db
+        .prepare(
+          `UPDATE pairing_codes
+           SET status = 'EXPIRED', one_time_token = NULL
+           WHERE status = 'WAITING' AND expires_at <= ?1`
+        )
+        .bind(nowStr),
+      db
+        .prepare(
+          "DELETE FROM pairing_codes WHERE device_id = ?1 AND status = 'WAITING'"
+        )
+        .bind(device),
+    ]);
+
+    let mintedCode: string | null = null;
+    for (let i = 0; i < 15; i++) {
+      const candidate = generatePairingCode6();
+      const collision = await db
+        .prepare(
+          "SELECT code, status, expires_at FROM pairing_codes WHERE code = ?1"
+        )
+        .bind(candidate)
+        .first<{ code: string; status: string; expires_at: string }>();
+
+      if (!collision) {
+        mintedCode = candidate;
+        break;
+      }
+      if (
+        (collision.status === "EXPIRED" || collision.status === "DELIVERED") &&
+        collision.expires_at <= nowStr
+      ) {
+        await db
+          .prepare("DELETE FROM pairing_codes WHERE code = ?1")
+          .bind(candidate)
+          .run();
+        mintedCode = candidate;
+        break;
+      }
+    }
+
+    if (!mintedCode) {
+      return { ok: false, error: "busy", message: "الخادم مشغول، حاول مجدداً" };
+    }
+
+    await db
+      .prepare(
+        `INSERT INTO pairing_codes (
+          code, device_id, status, linked_family_id, linked_child_id,
+          one_time_token, settings_file_id, expires_at, created_at
+        ) VALUES (?1, ?2, 'WAITING', NULL, NULL, NULL, NULL, ?3, ?4)`
+      )
+      .bind(mintedCode, device, expiresAt, nowStr)
+      .run();
+
+    return {
+      ok: true,
+      code: mintedCode,
+      expires_in: expiresIn,
+      expires_at: expiresAt,
+    };
+  }
+
+  if (action === "pair_poll") {
+    const device = typeof body.device === "string" ? body.device.trim() : "";
+    const code = normalizeDigits(String(body.code ?? "")).replace(/\s+/g, "");
+    if (!VALID_DEVICE_ID_RE.test(device) || !/^\d{6}$/.test(code)) {
+      return { ok: false, error: "bad_code", message: "الرمز غير صحيح" };
+    }
+
+    const pollRl = await checkAndRecordRateLimit(
+      db,
+      `pair_poll:${device}`,
+      180,
+      600
+    );
+    if (!pollRl.allowed) {
+      return {
+        ok: false,
+        error: "rate_limit",
+        message: "محاولات كثيرة، انتظر قليلًا",
+      };
+    }
+
+    const row = await db
+      .prepare(
+        `SELECT code, device_id, status, linked_child_id,
+                one_time_token, settings_file_id, expires_at
+         FROM pairing_codes
+         WHERE code = ?1
+         LIMIT 1`
+      )
+      .bind(code)
+      .first<{
+        code: string;
+        device_id: string;
+        status: "WAITING" | "LINKED" | "DELIVERED" | "EXPIRED";
+        linked_child_id: string | null;
+        one_time_token: string | null;
+        settings_file_id: string | null;
+        expires_at: string;
+      }>();
+
+    if (!row || row.device_id !== device) {
+      await checkAndRecordRateLimit(
+        db,
+        `pair_poll_bad:${device}:${clientIp}`,
+        15,
+        600
+      );
+      return { ok: false, error: "bad_code", message: "الرمز غير صحيح" };
+    }
+
+    if (row.status === "DELIVERED") {
+      return {
+        ok: false,
+        error: "used",
+        message: "تم استخدام الرمز مسبقاً",
+      };
+    }
+
+    const nowStr = nowIso();
+    if (
+      row.status === "EXPIRED" ||
+      (row.status === "WAITING" && row.expires_at <= nowStr)
+    ) {
+      if (row.status === "WAITING") {
+        await db
+          .prepare(
+            "UPDATE pairing_codes SET status = 'EXPIRED', one_time_token = NULL WHERE code = ?1"
+          )
+          .bind(code)
+          .run();
+      }
+      return {
+        ok: false,
+        error: "expired",
+        message: "انتهت صلاحية الرمز، ابدأ من جديد",
+      };
+    }
+
+    if (
+      row.status === "LINKED" &&
+      row.one_time_token &&
+      row.linked_child_id &&
+      row.settings_file_id
+    ) {
+      const claim = await db
+        .prepare(
+          `UPDATE pairing_codes
+           SET one_time_token = NULL, status = 'DELIVERED'
+           WHERE code = ?1 AND device_id = ?2 AND status = 'LINKED' AND one_time_token IS NOT NULL`
+        )
+        .bind(code, device)
+        .run();
+
+      if ((claim.meta?.changes ?? 0) === 0) {
+        return {
+          ok: false,
+          error: "used",
+          message: "تم استخدام الرمز مسبقاً",
+        };
+      }
+
+      return {
+        ok: true,
+        status: "linked",
+        child_id: row.linked_child_id,
+        token: row.one_time_token,
+        settings_file_id: row.settings_file_id,
+      };
+    }
+
+    return {
+      ok: true,
+      status: "waiting",
+      pending: true,
+      expires_at: row.expires_at,
+    };
+  }
+
+  if (action === "child_config") {
+    const dev = await resolveActiveKidDevice(db, body.token);
+    if (!dev) {
+      return {
+        ok: false,
+        error: "unpaired",
+        message: "ألغى ولي الأمر ربط هذا الجهاز أو أنه غير مربوط",
+      };
+    }
+
+    const ts = nowIso();
+    await db
+      .prepare(
+        "UPDATE kid_devices SET last_seen_at = ?1 WHERE token_sha256 = ?2"
+      )
+      .bind(ts, dev.tokenSha256)
+      .run();
+
+    const config = await buildChildConfigPayload(db, dev.childId, appOrigin);
+    const todayStr = riyadhNow().dateStr;
+    const activity = await computeTodayActivityForChild(
+      db,
+      dev.childId,
+      todayStr
+    );
+
+    return {
+      ok: true,
+      config,
+      today_completed_tasks: activity.completedTasks,
+      today_watched_sec: activity.watchedSec,
+    };
+  }
+
+  if (action === "events") {
+    const dev = await resolveActiveKidDevice(db, body.token);
+    if (!dev) {
+      return {
+        ok: false,
+        error: "unpaired",
+        message: "ألغى ولي الأمر ربط هذا الجهاز أو أنه غير مربوط",
+      };
+    }
+
+    if (
+      !Array.isArray(body.events) ||
+      body.events.length < 1 ||
+      body.events.length > 200
+    ) {
+      return {
+        ok: false,
+        error: "bad_events",
+        message: "يجب إرسال ما بين ١ و ٢٠٠ حدث في الطلب الواحد",
+      };
+    }
+
+    const [childRow, parentsRes] = await Promise.all([
+      db
+        .prepare(
+          "SELECT id, name, tasks_json FROM children WHERE id = ?1 AND family_id = ?2 LIMIT 1"
+        )
+        .bind(dev.childId, dev.familyId)
+        .first<{ id: string; name: string; tasks_json: string }>(),
+      db
+        .prepare(
+          `SELECT telegram_user_id
+           FROM family_parents
+           WHERE family_id = ?1
+           ORDER BY CASE WHEN role = 'OWNER' THEN 0 ELSE 1 END, created_at ASC`
+        )
+        .bind(dev.familyId)
+        .all<{ telegram_user_id: number }>(),
+    ]);
+
+    if (!childRow) {
+      return {
+        ok: false,
+        error: "unpaired",
+        message: "ملف الطفل غير موجود",
+      };
+    }
+
+    const parentTelegramIds = (parentsRes.results || []).map(
+      (p) => p.telegram_user_id
+    );
+    const childTasks = safeJsonParse<ChildTaskDef[]>(childRow.tasks_json, []);
+    const taskTitleById = new Map<string, string>();
+    for (const t of childTasks) {
+      taskTitleById.set(t.id, t.title);
+    }
+
+    const nowMs = Date.now();
+    const nowStr = new Date(nowMs).toISOString();
+    const ack: string[] = [];
+    const rejected: string[] = [];
+    const notifyParents: ParentTaskNotification[] = [];
+    let accepted = 0;
+    let duplicate = 0;
+
+    for (const rawEv of body.events) {
+      if (!rawEv || typeof rawEv !== "object") {
+        continue;
+      }
+      const ev = rawEv as Record<string, unknown>;
+      const rawId =
+        typeof ev.id === "string"
+          ? ev.id.trim()
+          : typeof ev.event_id === "string"
+          ? ev.event_id.trim()
+          : "";
+      const hasValidId = VALID_EVENT_ID_RE.test(rawId);
+
+      const eventType = normalizeIncomingEventType(ev.type ?? ev.event_type);
+      if (!hasValidId || !eventType) {
+        if (hasValidId) {
+          ack.push(rawId);
+          rejected.push(rawId);
+        }
+        continue;
+      }
+
+      let rawTarget: unknown;
+      if (eventType === "task_done" || eventType === "task_undone") {
+        rawTarget = ev.task ?? ev.target_id ?? ev.item;
+      } else if (eventType === "watched") {
+        rawTarget = ev.item ?? ev.target_id;
+      } else if (eventType === "story_read") {
+        rawTarget = ev.story ?? ev.item ?? ev.target_id;
+      } else {
+        rawTarget = ev.game ?? ev.item ?? ev.target_id;
+      }
+
+      const targetId =
+        typeof rawTarget === "string" ? rawTarget.trim() : "";
+      if (!VALID_TARGET_ID_RE.test(targetId)) {
+        ack.push(rawId);
+        rejected.push(rawId);
+        continue;
+      }
+
+      const rawSec = ev.sec ?? ev.duration_sec ?? 0;
+      const numSec = Number(rawSec);
+      if (!Number.isFinite(numSec) || numSec < 0 || numSec > 86_400) {
+        ack.push(rawId);
+        rejected.push(rawId);
+        continue;
+      }
+      const durationSec = Math.round(numSec);
+
+      const rawTime = ev.t ?? ev.occurred_at;
+      let eventMs = nowMs;
+      if (typeof rawTime === "number" && Number.isFinite(rawTime)) {
+        eventMs =
+          rawTime > 1_000_000_000 && rawTime < 100_000_000_000
+            ? rawTime * 1000
+            : rawTime;
+      } else if (typeof rawTime === "string" && rawTime.trim()) {
+        const parsedMs = Date.parse(rawTime);
+        eventMs = Number.isFinite(parsedMs) ? parsedMs : NaN;
+      }
+
+      if (
+        !Number.isFinite(eventMs) ||
+        eventMs > nowMs + 86_400_000 ||
+        eventMs < nowMs - 60 * 86_400_000
+      ) {
+        ack.push(rawId);
+        rejected.push(rawId);
+        continue;
+      }
+
+      const occurredDate = new Date(eventMs);
+      const occurredAt = occurredDate.toISOString();
+      const riyadhDate = riyadhNow(occurredDate).dateStr;
+
+      const ins = await db
+        .prepare(
+          `INSERT OR IGNORE INTO kid_events (
+            family_id, child_id, event_id, event_type, target_id,
+            duration_sec, riyadh_date, occurred_at, created_at
+          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`
+        )
+        .bind(
+          dev.familyId,
+          dev.childId,
+          rawId,
+          eventType,
+          targetId,
+          durationSec,
+          riyadhDate,
+          occurredAt,
+          nowStr
+        )
+        .run();
+
+      ack.push(rawId);
+
+      if ((ins.meta?.changes ?? 0) > 0) {
+        accepted++;
+        if (
+          eventType === "task_done" &&
+          targetId.length <= 32 &&
+          (taskTitleById.has(targetId) || targetId in TASK_ICON_META)
+        ) {
+          const fallbackMeta =
+            targetId in TASK_ICON_META
+              ? TASK_ICON_META[targetId as TaskIconKey].labelAr
+              : targetId;
+          notifyParents.push({
+            familyId: dev.familyId,
+            parentTelegramIds,
+            childId: dev.childId,
+            childName: childRow.name,
+            taskId: targetId,
+            taskTitle: taskTitleById.get(targetId) || fallbackMeta,
+          });
+        }
+      } else {
+        duplicate++;
+      }
+    }
+
+    await db
+      .prepare(
+        "UPDATE kid_devices SET last_seen_at = ?1 WHERE token_sha256 = ?2"
+      )
+      .bind(nowStr, dev.tokenSha256)
+      .run();
+
+    return {
+      ok: true,
+      ack,
+      accepted,
+      duplicate,
+      rejected,
+      notifyParents,
+    };
+  }
+
+  return {
+    ok: false,
+    error: "unknown_action",
+    message: "إجراء غير معروف",
+  };
+}

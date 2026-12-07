@@ -1,0 +1,18 @@
+{
+  "name": "hadaiq-family-os",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build src/index.ts --outfile dist/worker.js --target browser --format esm --minify-syntax",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "deploy": "bun run build && wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260702.1",
+    "@types/bun": "latest",
+    "typescript": "^5.8.2",
+    "wrangler": "^4.171.0"
+  }
+}

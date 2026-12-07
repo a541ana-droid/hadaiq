@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#1D6F4A" />
+  <title>حدائق · بوابة ولي الأمر</title>
+  <link rel="icon" type="image/png" href="/assets/art/app-icon.png" />
+  <link rel="stylesheet" href="/parent/styles.css" />
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Editorial Header -->
+    <header class="top-header">
+      <div class="brand-row">
+        <div class="brand-identity">
+          <img src="/assets/art/app-icon.png" alt="شعار حدائق" class="brand-logo" width="44" height="44" />
+          <div class="brand-titles">
+            <h1 class="brand-name">حدائق · بوابة ولي الأمر</h1>
+            <p class="brand-tagline" id="familyTitleLabel">قنوات البيت الآمنة · مجانية وبلا إعلانات</p>
+          </div>
+        </div>
+        <button type="button" class="icon-btn refresh-btn" id="btnRefreshAll" aria-label="تحديث البيانات" title="تحديث البيانات">
+          <span aria-hidden="true">↻</span>
+          <span class="refresh-label">تحديث</span>
+        </button>
+      </div>
+
+      <!-- Persistent Child Selector Bar -->
+      <section class="child-selector-bar" aria-label="اختيار الطفل">
+        <div class="child-pills-scroll" id="childPillsContainer">
+          <!-- Populated dynamically -->
+        </div>
+        <button type="button" class="btn-add-child" id="btnOpenAddChild">
+          <span aria-hidden="true">＋</span>
+          <span>طفل جديد</span>
+        </button>
+      </section>
+    </header>
+
+    <!-- Primary 5-Tab Navigation (WAI-ARIA Tablist with underline & horizontal scroll) -->
+    <nav class="tabs-bar-wrap" aria-label="أقسام لوحة ولي الأمر">
+      <div class="main-tablist" role="tablist" aria-label="أقسام التحكم العائلي" id="mainTablist">
+        <button type="button" role="tab" id="tab-btn-kids" data-tab="kids" aria-selected="true" tabindex="0">
+          <span class="tab-icon" aria-hidden="true">👨‍👩‍👧</span>
+          <span class="tab-label">أطفالي والربط</span>
+        </button>
+        <button type="button" role="tab" id="tab-btn-controls" data-tab="controls" aria-selected="false" tabindex="-1">
+          <span class="tab-icon" aria-hidden="true">🎛</span>
+          <span class="tab-label">التبويبات والوقت</span>
+        </button>
+        <button type="button" role="tab" id="tab-btn-store" data-tab="store" aria-selected="false" tabindex="-1">
+          <span class="tab-icon" aria-hidden="true">🏪</span>
+          <span class="tab-label">متجر حدائق المشترك</span>
+        </button>
+        <button type="button" role="tab" id="tab-btn-drive" data-tab="drive" aria-selected="false" tabindex="-1">
+          <span class="tab-icon" aria-hidden="true">📁</span>
+          <span class="tab-label">مكتبتي وجوجل درايف</span>
+        </button>
+        <button type="button" role="tab" id="tab-btn-tasks" data-tab="tasks" aria-selected="false" tabindex="-1">
+          <span class="tab-icon" aria-hidden="true">🌱</span>
+          <span class="tab-label">المهام والسجل</span>
+          <span class="tab-badge" id="pendingTasksBadge" hidden>٠</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- Status Banner (Loading / Unauthorized / Offline Notice) -->
+    <div id="statusBanner" class="status-banner" hidden></div>
+
+    <!-- Main Tab Panels -->
+    <main class="main-content" id="mainContent">
+      <!-- TAB 1: أطفالي والربط -->
+      <section role="tabpanel" id="panel-kids" aria-labelledby="tab-btn-kids" tabindex="0">
+        <div class="panel-inner">
+          <!-- Selected Child Summary Card -->
+          <article class="card child-hero-card" id="activeChildSummaryCard">
+            <div class="child-hero-top">
+              <div class="child-avatar-badge" id="activeChildAvatar">ط</div>
+              <div class="child-hero-info">
+                <h2 class="card-title" id="activeChildNameHeading">جاري التحميل...</h2>
+                <p class="card-subtitle" id="activeChildMetaSubtitle">إعدادات مستقلة ومحمية لطفلك</p>
+              </div>
+              <div class="child-hero-actions">
+                <button type="button" class="btn-ghost btn-sm" id="btnEditChild">تعديل الاسم واللون</button>
+                <button type="button" class="btn-danger-ghost btn-sm" id="btnDeleteChild">حذف الملف</button>
+              </div>
+            </div>
+          </article>
+
+          <!-- 1-Input 6-Digit Pairing Box -->
+          <article class="card pairing-card">
+            <div class="card-header-block">
+              <span class="eyebrow-tag">ربط سريع في ثوانٍ</span>
+              <h2 class="card-title">🔗 ربط جهاز أو تابلت الطفل برمز ٦ أرقام</h2>
+              <p class="card-subtitle">افتح شاشة الطفل على التابلت أو الهاتف، ثم أدخل الرمز الظاهر أمامك ليرتبط فوراً بملف <strong id="pairTargetChildName">طفلك</strong>.</p>
+            </div>
+            <form id="pairingForm" class="pairing-form" autocomplete="off">
+              <label for="pairingCodeInput" class="sr-only">رمز الربط المكوّن من ستة أرقام</label>
+              <input
+                id="pairingCodeInput"
+                name="code"
+                type="text"
+                inputmode="numeric"
+                maxlength="9"
+                placeholder="٠ ٠ ٠ ٠ ٠ ٠"
+                class="pairing-code-input"
+                required
+              />
+              <button type="submit" class="btn-primary btn-pair-submit" id="btnSubmitPair">
+                ربط الجهاز الآن
+              </button>
+            </form>
+          </article>
+
+          <!-- Kid Screen Link + QR + Preview -->
+          <article class="card kid-install-card">
+            <div class="kid-install-grid">
+              <div class="kid-install-copy">
+                <span class="eyebrow-tag">يعمل دون إنترنت بعد التثبيت</span>
+                <h2 class="card-title">📱 شاشة الطفل للتثبيت والمعاينة</h2>
+                <p class="card-subtitle">وجّه كاميرا جهاز الطفل نحو الرمز المربع، أو انسخ الرابط وافتحه في متصفح التابلت ثم اختر <strong>«إضافة إلى الشاشة الرئيسية»</strong>.</p>
+                <div class="url-copy-box">
+                  <span class="url-display" id="kidAppUrlDisplay">/kid/</span>
+                  <button type="button" class="btn-secondary btn-sm" id="btnCopyKidUrl">نسخ الرابط</button>
+                </div>
+                <div class="install-actions-row">
+                  <a href="/kid/" target="_blank" rel="noopener" class="btn-primary" id="btnPreviewKidApp">
+                    فتح ومعاينة شاشة الطفل ↗
+                  </a>
+                </div>
+              </div>
+              <div class="qr-box" aria-label="رمز المسح الضوئي لفتح شاشة الطفل">
+                <div id="kidQrContainer" class="qr-svg-wrap"></div>
+                <span class="qr-caption">امسح بالكاميرا لفتح شاشة الطفل</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- Active Linked Devices -->
+          <article class="card">
+            <div class="card-header-row">
+              <div>
+                <h2 class="card-title">📟 الأجهزة المرتبطة حالياً</h2>
+                <p class="card-subtitle">يمكنك إلغاء ربط أي جهاز بنقرة واحدة متى شئت.</p>
+              </div>
+              <span class="pill-count" id="devicesCountBadge">٠ أجهزة</span>
+            </div>
+            <div id="linkedDevicesList" class="stack-list">
+              <!-- Populated dynamically -->
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- TAB 2: التبويبات والوقت -->
+      <section role="tabpanel" id="panel-controls" aria-labelledby="tab-btn-controls" hidden="until-found">
+        <div class="panel-inner">
+          <!-- 4 Child Tabs Instant Switches -->
+          <article class="card">
+            <div class="card-header-block">
+              <span class="eyebrow-tag">تحكم فوري</span>
+              <h2 class="card-title">🎛 الأقسام الظاهرة على شاشة <span class="active-child-inline">طفلي</span></h2>
+              <p class="card-subtitle">اختر الأقسام التي ترغب بإظهارها أو إخفائها اليوم على جهاز طفلك.</p>
+            </div>
+            <div class="switches-grid" id="placesSwitchesGrid">
+              <label class="switch-card" for="sw-place-watch">
+                <div class="switch-card-info">
+                  <span class="switch-emoji" aria-hidden="true">🎬</span>
+                  <div>
+                    <span class="switch-title">المقاطع والقنوات</span>
+                    <span class="switch-desc">قنوات الفيديو الآمنة المختارة من المتجر أو مكتبتك</span>
+                  </div>
+                </div>
+                <input type="checkbox" role="switch" id="sw-place-watch" data-place="watch" class="toggle-switch" checked />
+              </label>
+
+              <label class="switch-card" for="sw-place-stories">
+                <div class="switch-card-info">
+                  <span class="switch-emoji" aria-hidden="true">📖</span>
+                  <div>
+                    <span class="switch-title">القصص المصورة</span>
+                    <span class="switch-desc">قصص عربية مشكولة ومصورة وكتب القراءة الهادئة</span>
+                  </div>
+                </div>
+                <input type="checkbox" role="switch" id="sw-place-stories" data-place="stories" class="toggle-switch" checked />
+              </label>
+
+              <label class="switch-card" for="sw-place-games">
+                <div class="switch-card-info">
+                  <span class="switch-emoji" aria-hidden="true">🎮</span>
+                  <div>
+                    <span class="switch-title">الألعاب التفاعلية</span>
+                    <span class="switch-desc">ألعاب تفكير وذاكرة ورسم هادئة بلا أي إعلانات</span>
+                  </div>
+                </div>
+                <input type="checkbox" role="switch" id="sw-place-games" data-place="games" class="toggle-switch" checked />
+              </label>
+
+              <label class="switch-card" for="sw-place-seeds">
+                <div class="switch-card-info">
+                  <span class="switch-emoji" aria-hidden="true">🌱</span>
+                  <div>
+                    <span class="switch-title">المهام اليومية والنبتة</span>
+                    <span class="switch-desc">عادات يومية طيبة تنمو معها نبتة الطفل عند تأكيدك</span>
+                  </div>
+                </div>
+                <input type="checkbox" role="switch" id="sw-place-seeds" data-place="seeds" class="toggle-switch" checked />
+              </label>
+            </div>
+          </article>
+
+          <!-- Daily Screen Time Quota (15..180 min) -->
+          <article class="card">
+            <div class="card-header-row">
+              <div>
+                <span class="eyebrow-tag">توازن هادئ</span>
+                <h2 class="card-title">⏳ الوقت اليومي المسموح للشاشة</h2>
+                <p class="card-subtitle">تتوقف المشاهدة بلطف عند انتهاء الحصة اليومية دون فزع، وتبقى المهام متاحة.</p>
+              </div>
+              <div class="quota-readout">
+                <strong id="quotaMinutesValue">٩٠</strong>
+                <span>دقيقة يومياً</span>
+              </div>
+            </div>
+
+            <div class="quota-slider-wrap">
+              <label for="quotaRangeInput" class="sr-only">الوقت اليومي بالدقائق</label>
+              <input
+                type="range"
+                id="quotaRangeInput"
+                min="15"
+                max="180"
+                step="15"
+                value="90"
+                class="quota-slider"
+              />
+              <div class="quota-presets" id="quotaPresetsRow">
+                <button type="button" class="chip-btn" data-minutes="15">١٥ د</button>
+                <button type="button" class="chip-btn" data-minutes="30">٣٠ د</button>
+                <button type="button" class="chip-btn" data-minutes="45">٤٥ د</button>
+                <button type="button" class="chip-btn" data-minutes="60">٦٠ د</button>
+                <button type="button" class="chip-btn" data-minutes="90">٩٠ د</button>
+                <button type="button" class="chip-btn" data-minutes="120">١٢٠ د</button>
+                <button type="button" class="chip-btn" data-minutes="180">١٨٠ د</button>
+              </div>
+            </div>
+            <div class="card-footer-actions">
+              <button type="button" class="btn-primary" id="btnSaveQuota">حفظ حصة الوقت اليومي</button>
+            </div>
+          </article>
+
+          <!-- Quick Warm Encouragement Message Sender -->
+          <article class="card">
+            <div class="card-header-block">
+              <span class="eyebrow-tag">تواصل عائلي دافئ</span>
+              <h2 class="card-title">💌 إرسال بطاقة تشجيع لشاشة <span class="active-child-inline">طفلي</span></h2>
+              <p class="card-subtitle">تظهر رسالتك في أعلى شاشة الطفل ببطاقة دافئة تبعث البهجة في يومه.</p>
+            </div>
+            <div class="preset-messages-row" id="encouragementPresets">
+              <button type="button" class="chip-btn" data-msg="بارك الله فيك يا بطل، نحن فخورون بك اليوم 🌟">بارك الله فيك يا بطل 🌟</button>
+              <button type="button" class="chip-btn" data-msg="أحسنت إنجاز مهامك اليومية! نبتتك تزداد تألقاً 🌱">أحسنت إنجاز مهامك 🌱</button>
+              <button type="button" class="chip-btn" data-msg="قراءة ممتعة ومباركة يا حبيبي 📖">قراءة ممتعة ومباركة 📖</button>
+              <button type="button" class="chip-btn" data-msg="شكراً لمساعدتك الجميلة في البيت اليوم 💚">شكراً لمساعدتك في البيت 💚</button>
+            </div>
+            <form id="encouragementForm" class="inline-message-form">
+              <label for="encouragementInput" class="sr-only">نص رسالة التشجيع</label>
+              <input
+                type="text"
+                id="encouragementInput"
+                maxlength="160"
+                placeholder="اكتب كلمة طيبة أو تشجيعاً خاصاً لطفلك..."
+                class="text-input"
+                required
+              />
+              <button type="submit" class="btn-primary" id="btnSendEncouragement">إرسال لشاشة الطفل</button>
+            </form>
+            <div id="recentMessagesPreview" class="recent-messages-box"></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- TAB 3: متجر حدائق المشترك -->
+      <section role="tabpanel" id="panel-store" aria-labelledby="tab-btn-store" hidden="until-found">
+        <div class="panel-inner">
+          <article class="card store-intro-card">
+            <div class="store-intro-header">
+              <div>
+                <span class="eyebrow-tag">مختارات تربوية مجانية</span>
+                <h2 class="card-title">🏪 متجر ومكتبة حدائق المشترك</h2>
+                <p class="card-subtitle">اختر ما يناسب عمر واهتمامات <strong class="active-child-inline">طفلك</strong>؛ يمكنك تثبيت أو إخفاء أي قصة أو لعبة أو قناة بنقرة فورية.</p>
+              </div>
+            </div>
+            <div class="filter-pills-row" id="storeFilterRow" role="group" aria-label="تصفية محتوى المتجر">
+              <button type="button" class="filter-pill is-active" data-filter="ALL">الكل</button>
+              <button type="button" class="filter-pill" data-filter="GAME">🎮 الألعاب</button>
+              <button type="button" class="filter-pill" data-filter="STORY">📖 القصص المصورة</button>
+              <button type="button" class="filter-pill" data-filter="VIDEO">🎬 القنوات</button>
+            </div>
+          </article>
+
+          <div id="storeCatalogGrid" class="catalog-grid">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: مكتبتي وجوجل درايف -->
+      <section role="tabpanel" id="panel-drive" aria-labelledby="tab-btn-drive" hidden="until-found">
+        <div class="panel-inner">
+          <!-- 1-Paste Google Drive 15 GB Connector -->
+          <article class="card">
+            <div class="card-header-block">
+              <span class="eyebrow-tag">١٥ جيجابايت مجانية من حسابك</span>
+              <h2 class="card-title">📁 ربط مجلد جوجل درايف الخاص بعائلتك</h2>
+              <p class="card-subtitle">الصق رابط مجلدك في جوجل درايف ليقرأ «حدائق» المقاطع والقصص والألعاب منه مباشرة ويعرضها لأطفالك في بيئة نظيفة وآمنة.</p>
+            </div>
+
+            <div id="driveLinkedStatusRow" class="drive-status-pills"></div>
+
+            <form id="driveSyncForm" class="stack-form">
+              <div class="form-field">
+                <label for="driveFolderUrlInput">رابط مجلد جوجل درايف</label>
+                <input
+                  type="text"
+                  id="driveFolderUrlInput"
+                  placeholder="الصق رابط المجلد هنا (مثال: https://drive.google.com/drive/folders/...)"
+                  class="text-input"
+                  dir="auto"
+                  required
+                />
+              </div>
+              <div class="form-field">
+                <label for="driveRoleSelect">نوع المجلد في حديقة أطفالك</label>
+                <select id="driveRoleSelect" class="select-input">
+                  <option value="ROOT">🌳 المجلد الرئيسي الشامل (يضم المقاطع والقصص والألعاب)</option>
+                  <option value="VIDEOS">🎬 مجلد مقاطع وقنوات فيديو</option>
+                  <option value="STORIES">📖 مجلد قصص مصورة وكتب</option>
+                  <option value="GAMES">🎮 مجلد ألعاب تفاعلية</option>
+                </select>
+              </div>
+              <button type="submit" class="btn-primary" id="btnSubmitDriveSync">
+                ربط ومزامنة المجلد الآن
+              </button>
+            </form>
+          </article>
+
+          <!-- Guide on Organizing Drive Folders -->
+          <article class="card guide-card">
+            <h3 class="card-title">💡 كيف تنظّم مجلد جوجل درايف بسهولة؟</h3>
+            <ol class="arabic-steps-list">
+              <li>أنشئ مجلداً في حسابك المجاني على جوجل درايف باسم <strong>«حديقة البيت»</strong>، واجعل المشاركة: <strong>«أي شخص لديه الرابط · مشاهد»</strong> (لا يظهر لأحد سواك لأن رابطه محفوظ داخل عائلتك فقط).</li>
+              <li>ضع داخله ٣ مجلدات فرعية بالأسماء: <strong>«المقاطع»</strong> (ملفات الفيديو، ويمكن إنشاء مجلد لكل قناة بالاسم الذي تحبه)، و<strong>«القصص»</strong> (كتب ومصورات)، و<strong>«الألعاب»</strong>.</li>
+              <li>أو أرسل أي مقطع أو كتاب مصور أو رابط مباشرة في محادثة البوت ليتعرف عليه تلقائياً ويسألك أين تضعه!</li>
+            </ol>
+          </article>
+
+          <!-- Quick Form to Add a Single Drive Video / Story / Game Link -->
+          <article class="card">
+            <div class="card-header-block">
+              <span class="eyebrow-tag">إضافة فردية سريعة</span>
+              <h2 class="card-title">➕ إضافة مقطع أو قصة مصورة برابط مباشر</h2>
+              <p class="card-subtitle">أضف ملفاً مفرداً من جوجل درايف مباشرة إلى مكتبة عائلتك الخاصة.</p>
+            </div>
+            <form id="addLibraryItemForm" class="stack-form">
+              <div class="form-row-2">
+                <div class="form-field">
+                  <label for="libItemKind">نوع المادة</label>
+                  <select id="libItemKind" class="select-input">
+                    <option value="VIDEO">🎬 مقطع فيديو</option>
+                    <option value="STORY">📖 قصة مصورة / كتاب</option>
+                    <option value="GAME">🎮 لعبة تفاعلية</option>
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label for="libItemCategory">التصنيف</label>
+                  <select id="libItemCategory" class="select-input">
+                    <option value="علوم وطبيعة">🌿 علوم وطبيعة</option>
+                    <option value="قصص وحكايات">📚 قصص وحكايات</option>
+                    <option value="قيم وآداب">🕌 قيم وآداب</option>
+                    <option value="مهارات وإبداع">🎨 مهارات وإبداع</option>
+                    <option value="عام">🌱 عام</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-row-2">
+                <div class="form-field">
+                  <label for="libItemTitle">عنوان المقطع أو القصة</label>
+                  <input type="text" id="libItemTitle" class="text-input" placeholder="مثال: رحلة النحلة العجيبة" required />
+                </div>
+                <div class="form-field">
+                  <label for="libItemChannel">اسم القناة (اختياري للمقاطع)</label>
+                  <input type="text" id="libItemChannel" class="text-input" placeholder="مثال: قناة الطبيعة والعلوم" />
+                </div>
+              </div>
+              <div class="form-field">
+                <label for="libItemDriveUrl">رابط الملف في جوجل درايف</label>
+                <input
+                  type="text"
+                  id="libItemDriveUrl"
+                  class="text-input"
+                  dir="auto"
+                  placeholder="https://drive.google.com/file/d/..."
+                  required
+                />
+              </div>
+              <button type="submit" class="btn-secondary" id="btnAddLibraryItem">
+                إضافة إلى مكتبة العائلة
+              </button>
+            </form>
+          </article>
+
+          <!-- Family Library Items & Per-Child Visibility -->
+          <article class="card">
+            <div class="card-header-row">
+              <div>
+                <h2 class="card-title">📚 محتوى مكتبة عائلتنا الخاصة</h2>
+                <p class="card-subtitle">المواد المرفوعة عبر البوت أو المتزامنة من جوجل درايف مع إمكانية إتاحتها أو إخفائها عن <strong class="active-child-inline">طفلك</strong>.</p>
+              </div>
+              <span class="pill-count" id="familyItemsCountBadge">٠ مواد</span>
+            </div>
+            <div id="familyLibraryList" class="stack-list">
+              <!-- Populated dynamically -->
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- TAB 5: المهام والسجل -->
+      <section role="tabpanel" id="panel-tasks" aria-labelledby="tab-btn-tasks" hidden="until-found">
+        <div class="panel-inner">
+          <!-- Today's Tasks & Sprout Confirmation -->
+          <article class="card sprout-overview-card">
+            <div class="sprout-header">
+              <img src="/assets/sprouts/2.png" alt="نبتة الطفل اليوم" id="childSproutImg" class="sprout-illustration" width="68" height="68" />
+              <div class="sprout-header-text">
+                <span class="eyebrow-tag">إنجاز اليوم وتأكيد الوالدين</span>
+                <h2 class="card-title">🌱 مهام <span class="active-child-inline">طفلي</span> لهذا اليوم</h2>
+                <p class="card-subtitle" id="todayTasksProgressText">عندما يُتم طفلك مهمةً على جهازه، أكّدها من هنا لتضيء نبتته وتزدهر!</p>
+              </div>
+            </div>
+            <div id="todayTasksChecklist" class="stack-list">
+              <!-- Populated dynamically -->
+            </div>
+          </article>
+
+          <!-- Add New Daily Task Choosing from 7 Face-Free Illustrated Icons -->
+          <article class="card">
+            <div class="card-header-block">
+              <span class="eyebrow-tag">رسوم لطيفة خالية من ذوات الأرواح</span>
+              <h2 class="card-title">➕ إضافة عادة أو مهمة يومية جديدة</h2>
+              <p class="card-subtitle">اختر الرمز المصور واكتب اسم المهمة لتظهر يومياً على شاشة <strong class="active-child-inline">طفلك</strong>.</p>
+            </div>
+
+            <form id="addTaskForm" class="stack-form">
+              <div class="form-field">
+                <span class="field-label">١. اختر الرمز المصور للمهمة</span>
+                <div class="task-icons-picker" id="taskIconsPicker" role="radiogroup" aria-label="أيقونة المهمة">
+                  <button type="button" class="task-icon-choice is-selected" data-icon="pray" data-suggest="الصلاة وأذكار الصباح والمساء" role="radio" aria-checked="true">
+                    <img src="/assets/tasks/pray.png" alt="" width="44" height="44" />
+                    <span>الصلاة والأذكار</span>
+                  </button>
+                  <button type="button" class="task-icon-choice" data-icon="bed" data-suggest="ترتيب السرير فور الاستيقاظ" role="radio" aria-checked="false">
+                    <img src="/assets/tasks/bed.png" alt="" width="44" height="44" />
+                    <span>ترتيب السرير</span>
+                  </button>
+                  <button type="button" class="task-icon-choice" data-icon="book" data-suggest="قراءة صفحة أو قصة نافعة" role="radio" aria-checked="false">
+                    <img src="/assets/tasks/book.png" alt="" width="44" height="44" />
+                    <span>قراءة ومطالعة</span>
+                  </button>
+                  <button type="button" class="task-icon-choice" data-icon="tidy" data-suggest="ترتيب الغرفة وإعادة الألعاب لمكانها" role="radio" aria-checked="false">
+                    <img src="/assets/tasks/tidy.png" alt="" width="44" height="44" />
+                    <span>ترتيب الغرفة</span>
+                  </button>
+                  <button type="button" class="task-icon-choice" data-icon="help" data-suggest="مساعدة الوالدين في البيت" role="radio" aria-checked="false">
+                    <img src="/assets/tasks/help.png" alt="" width="44" height="44" />
+                    <span>مساعدة الأهل</span>
+                  </button>
+                  <button type="button" class="task-icon-choice" data-icon="water" data-suggest="سقي النبات والعناية بالحديقة" role="radio" aria-checked="false">
+                    <img src="/assets/tasks/water.png" alt="" width="44" height="44" />
+                    <span>سقي النبات</span>
+                  </button>
+                  <button type="button" class="task-icon-choice" data-icon="care" data-suggest="تفريش الأسنان والنظافة الشخصية" role="radio" aria-checked="false">
+                    <img src="/assets/tasks/care.png" alt="" width="44" height="44" />
+                    <span>النظافة الشخصية</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="form-field">
+                <label for="newTaskTitleInput">٢. عنوان المهمة اليومية</label>
+                <input
+                  type="text"
+                  id="newTaskTitleInput"
+                  class="text-input"
+                  maxlength="60"
+                  placeholder="مثال: الصلاة وأذكار الصباح والمساء"
+                  value="الصلاة وأذكار الصباح والمساء"
+                  required
+                />
+              </div>
+
+              <button type="submit" class="btn-primary" id="btnAddTaskSubmit">
+                إضافة المهمة لجدول الطفل
+              </button>
+            </form>
+          </article>
+
+          <!-- Recent Activity Ledger -->
+          <article class="card">
+            <div class="card-header-row">
+              <div>
+                <h2 class="card-title">📜 سجل النشاط الأخير</h2>
+                <p class="card-subtitle">آخر ما شاهده أو قرأه أو أنجزه <strong class="active-child-inline">طفلك</strong> بهدوء.</p>
+              </div>
+            </div>
+            <div id="recentEventsList" class="stack-list">
+              <!-- Populated dynamically -->
+            </div>
+          </article>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal Dialog: Create or Edit Child Profile -->
+  <dialog id="childModal" class="modal-dialog" aria-labelledby="childModalTitle">
+    <form id="childModalForm" class="modal-box" method="dialog">
+      <div class="modal-header">
+        <h2 id="childModalTitle" class="card-title">إضافة ملف طفل جديد</h2>
+        <button type="button" class="icon-btn" id="btnCloseChildModal" aria-label="إغلاق النافذة">✕</button>
+      </div>
+      <div class="stack-form">
+        <div class="form-field">
+          <label for="childModalNameInput">اسم الطفل</label>
+          <input type="text" id="childModalNameInput" class="text-input" maxlength="32" placeholder="مثال: سارة أو عمر" required />
+        </div>
+        <div class="form-field">
+          <span class="field-label">لون بطاقة الطفل</span>
+          <div class="color-swatches-row" id="childColorSwatches" role="radiogroup" aria-label="اختيار لون ملف الطفل">
+            <button type="button" class="color-swatch is-selected" data-color="#FF7A9C" style="--sw:#FF7A9C" aria-label="وردي دافئ" aria-checked="true" role="radio"></button>
+            <button type="button" class="color-swatch" data-color="#46D3B4" style="--sw:#46D3B4" aria-label="فيروزي هادئ" aria-checked="false" role="radio"></button>
+            <button type="button" class="color-swatch" data-color="#5BB8FF" style="--sw:#5BB8FF" aria-label="سماوي صافٍ" aria-checked="false" role="radio"></button>
+            <button type="button" class="color-swatch" data-color="#FFC94A" style="--sw:#FFC94A" aria-label="شمسي مشرق" aria-checked="false" role="radio"></button>
+            <button type="button" class="color-swatch" data-color="#E07A5F" style="--sw:#E07A5F" aria-label="طيني دافئ" aria-checked="false" role="radio"></button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn-ghost" id="btnCancelChildModal">إلغاء</button>
+        <button type="submit" class="btn-primary" id="btnSaveChildModal">حفظ ملف الطفل</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal Dialog: Confirm Destructive Action -->
+  <dialog id="confirmModal" class="modal-dialog" aria-labelledby="confirmModalTitle">
+    <div class="modal-box">
+      <h2 id="confirmModalTitle" class="card-title">تأكيد الإجراء</h2>
+      <p id="confirmModalMessage" class="card-subtitle"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn-ghost" id="btnCancelConfirm">تراجع</button>
+        <button type="button" class="btn-danger" id="btnAcceptConfirm">نعم، تأكيد</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Floating Toast Notification -->
+  <div id="toastHost" class="toast-host" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="/parent/app.js"></script>
+</body>
+</html>

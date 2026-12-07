@@ -1,0 +1,27 @@
+{
+  "name": "حدائق · واحة الطفل الآمنة",
+  "short_name": "حدائق",
+  "description": "قنوات البيت الآمنة والحكايات المصورة والألعاب الهادئة وبستان المهام اليومية بلا إنترنت.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/kid/",
+  "scope": "/kid/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#17120F",
+  "theme_color": "#17120F",
+  "icons": [
+    {
+      "src": "/assets/art/app-icon.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/art/app-icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

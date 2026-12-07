@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#17120F">
+  <title>حدائق · قنوات البيت الآمنة</title>
+  <link rel="icon" type="image/png" href="/assets/art/app-icon.png">
+  <style>
+    @font-face {
+      font-family: "Readex Pro";
+      src: url("/assets/fonts/ReadexPro-Regular.ttf") format("truetype");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "Readex Pro";
+      src: url("/assets/fonts/ReadexPro-Medium.ttf") format("truetype");
+      font-weight: 500;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "Readex Pro";
+      src: url("/assets/fonts/ReadexPro-SemiBold.ttf") format("truetype");
+      font-weight: 600;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    :root {
+      --bg: #17120F;
+      --bg-raised: #211A16;
+      --surface: #2A221D;
+      --surface-hi: #372C25;
+      --border: #4A3B31;
+      --text: #FFF4E6;
+      --text-2: #D9C8B4;
+      --brand: #FF9A3C;
+      --brand-deep: #2B1A0B;
+      --done: #46D3B4;
+      --rose: #FF7A9C;
+      --radius-lg: 22px;
+      --radius-md: 16px;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: "Readex Pro", system-ui, sans-serif;
+      line-height: 1.7;
+      overflow-wrap: break-word;
+    }
+
+    img {
+      max-inline-size: 100%;
+      block-size: auto;
+      display: block;
+    }
+
+    .page-shell {
+      max-inline-size: 1040px;
+      margin-inline: auto;
+      padding: max(1.25rem, env(safe-area-inset-top, 0px))
+               max(1.25rem, env(safe-area-inset-right, 0px))
+               max(2.5rem, env(safe-area-inset-bottom, 0px))
+               max(1.25rem, env(safe-area-inset-left, 0px));
+    }
+
+    .hero-card {
+      position: relative;
+      background-color: var(--bg-raised);
+      border: 2px solid var(--border);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      margin-block-end: 1.5rem;
+    }
+
+    .hero-banner {
+      inline-size: 100%;
+      block-size: 220px;
+      object-fit: cover;
+      border-block-end: 2px solid var(--border);
+    }
+
+    .hero-body {
+      padding: 1.5rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 1.25rem;
+    }
+
+    .app-crest {
+      inline-size: 76px;
+      block-size: 76px;
+      border-radius: 20px;
+      border: 2px solid var(--brand);
+      flex-shrink: 0;
+      background-color: var(--surface);
+      padding: 4px;
+    }
+
+    .hero-copy {
+      flex: 1 1 260px;
+      min-inline-size: 0;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      background-color: var(--surface-hi);
+      color: var(--brand);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 0.25rem 0.85rem;
+      font-size: 0.9rem;
+      font-weight: 500;
+      margin-block-end: 0.5rem;
+    }
+
+    h1 {
+      margin: 0 0 0.4rem;
+      font-size: clamp(1.6rem, 3.6vw, 2.25rem);
+      font-weight: 600;
+      line-height: 1.4;
+      text-wrap: balance;
+    }
+
+    .subtitle {
+      margin: 0;
+      color: var(--text-2);
+      font-size: 1.05rem;
+      text-wrap: pretty;
+    }
+
+    .gateways-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+      gap: 1.25rem;
+      margin-block-end: 1.75rem;
+    }
+
+    .gateway-card {
+      background-color: var(--surface);
+      border: 2px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 1.5rem;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 1.25rem;
+    }
+
+    .gateway-card.kid-gateway {
+      border-color: var(--brand);
+    }
+
+    .gateway-card.parent-gateway {
+      border-color: var(--done);
+    }
+
+    .gateway-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.92rem;
+      font-weight: 600;
+      padding: 0.3rem 0.85rem;
+      border-radius: 999px;
+      inline-size: fit-content;
+    }
+
+    .kid-gateway .gateway-badge {
+      background-color: #3A2716;
+      color: var(--brand);
+    }
+
+    .parent-gateway .gateway-badge {
+      background-color: #16332D;
+      color: var(--done);
+    }
+
+    .gateway-card h2 {
+      margin: 0.6rem 0 0.5rem;
+      font-size: 1.35rem;
+      line-height: 1.45;
+      text-wrap: balance;
+    }
+
+    .gateway-card p {
+      margin: 0;
+      color: var(--text-2);
+      font-size: 0.98rem;
+    }
+
+    .gateway-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.6rem;
+      min-block-size: 56px;
+      min-inline-size: 56px;
+      padding: 0.75rem 1.2rem;
+      border-radius: var(--radius-md);
+      font-family: inherit;
+      font-size: 1.04rem;
+      font-weight: 600;
+      text-decoration: none;
+      text-align: center;
+      border: 2px solid transparent;
+      cursor: pointer;
+      transition: transform 0.12s ease, background-color 0.15s ease;
+    }
+
+    .btn:active {
+      transform: scale(0.98);
+    }
+
+    .btn:focus-visible {
+      outline: 3px solid var(--text);
+      outline-offset: 3px;
+    }
+
+    .btn-brand {
+      background-color: var(--brand);
+      color: var(--brand-deep);
+    }
+
+    .btn-done {
+      background-color: var(--done);
+      color: #09221D;
+    }
+
+    .btn-outline {
+      background-color: var(--bg-raised);
+      color: var(--text);
+      border-color: var(--border);
+      font-weight: 500;
+      font-size: 0.96rem;
+    }
+
+    .btn-outline:hover {
+      background-color: var(--surface-hi);
+    }
+
+    .pillars {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+      gap: 1rem;
+    }
+
+    .pillar {
+      background-color: var(--bg-raised);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 1.1rem 1.2rem;
+    }
+
+    .pillar h3 {
+      margin: 0 0 0.35rem;
+      font-size: 1.05rem;
+      color: var(--brand);
+    }
+
+    .pillar p {
+      margin: 0;
+      font-size: 0.93rem;
+      color: var(--text-2);
+    }
+
+    .footer-note {
+      margin-block-start: 1.75rem;
+      text-align: center;
+      color: var(--text-2);
+      font-size: 0.9rem;
+    }
+  </style>
+</head>
+<body>
+  <main class="page-shell">
+    <section class="hero-card" aria-labelledby="main-title">
+      <img class="hero-banner" src="/assets/art/hero.jpg" alt="مشهد طبيعي هادئ لواحة حدائق عند المساء">
+      <div class="hero-body">
+        <img class="app-crest" src="/assets/art/app-icon.png" alt="شعار تطبيق حدائق">
+        <div class="hero-copy">
+          <span class="eyebrow">🌿 واحة رقمية هادئة تعمل حتى بلا إنترنت</span>
+          <h1 id="main-title">حدائق · قنوات البيت الآمنة</h1>
+          <p class="subtitle">
+            بيئة عربية دافئة للأطفال تجمع المشاهدة المنتقاة بإشراف الأهل، والحكايات المصورة المشكولة، والألعاب الهادئة، وبستان المهام اليومية دون إعلانات أو ضجيج.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section class="gateways-grid" aria-label="بوابات الدخول">
+      <article class="gateway-card kid-gateway">
+        <div>
+          <span class="gateway-badge">🌱 جهاز الطفل اللوحي</span>
+          <h2>شاشة الطفل المستقلة</h2>
+          <p>
+            تُثبّت على جهاز الطفل اللوحي وتقترن برمز من ٦ أرقام، دون أي إعدادات مخفية أو روابط خارجية، مع عمل كامل في وضع الطيران.
+          </p>
+        </div>
+        <div class="gateway-actions">
+          <a class="btn btn-brand" href="/kid/">
+            <span>📱 فتح شاشة الطفل (لتثبيتها على جهاز الطفل)</span>
+          </a>
+          <a class="btn btn-outline" href="/kid/?preview=1">
+            <span>🌿 معاينة فورية للتجربة (حديقة تجريبية بلا اقتران)</span>
+          </a>
+        </div>
+      </article>
+
+      <article class="gateway-card parent-gateway">
+        <div>
+          <span class="gateway-badge">🛡 تحكّم الأسرة</span>
+          <h2>بوابة ولي الأمر ومتجر حدائق</h2>
+          <p>
+            إدارة أوقات المشاهدة، واختيار القنوات والحكايات والألعاب المسموحة لكل طفل، وتأكيد مهام البذور اليومية من هاتفك مباشرة.
+          </p>
+        </div>
+        <div class="gateway-actions">
+          <a class="btn btn-done" href="https://t.me/hadaiq_home_bot" rel="noopener noreferrer">
+            <span>🛡 بوابة ولي الأمر ومتجر حدائق (عبر تيليجرام @hadaiq_home_bot)</span>
+          </a>
+          <a class="btn btn-outline" href="/parent/">
+            <span>🏮 فتح لوحة ولي الأمر عبر المتصفح</span>
+          </a>
+        </div>
+      </article>
+    </section>
+
+    <section class="pillars" aria-label="ركائز حدائق التربوية">
+      <div class="pillar">
+        <h3>🎬 مشاهدة نقية من اختياركم</h3>
+        <p>قنوات ومقاطع يختارها الوالدان فقط، مع إمكانية حفظ المقاطع للمشاهدة بلا إنترنت ووقت راحة تلقائي هادئ.</p>
+      </div>
+      <div class="pillar">
+        <h3>📖 حكايات مصورة مشكولة</h3>
+        <p>قصص عربية مضبوطة بالشكل الكامل بخط واضح وأزرار تقليب كبيرة مع قراءة صوتية هادئة.</p>
+      </div>
+      <div class="pillar">
+        <h3>🎮 ألعاب هادئة بلا إدمان</h3>
+        <p>بستان الذاكرة، مرسم الزخارف، حديقة الحروف، وتركيب الأشكال الهندسية بلا عدادات ضغط أو عملات وهمية.</p>
+      </div>
+      <div class="pillar">
+        <h3>🌱 بذوري ومهامي اليومية</h3>
+        <p>نبتات تنمو مع كل مهمة يومية جميلة ولا تذبل أبداً، مع وسام تشجيع دافئ عند تأكيد الأهل.</p>
+      </div>
+    </section>
+
+    <p class="footer-note">حدائق · مصممة بعناية لتعمل بسلاسة على الأجهزة اللوحية المنزلية</p>
+  </main>
+</body>
+</html>
