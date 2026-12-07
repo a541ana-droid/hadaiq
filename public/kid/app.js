@@ -15,12 +15,46 @@
 
   const ARABIC_DIGITS = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"];
 
-  const TAB_ORDER = ["watch", "stories", "games", "seeds"];
+  const ROOM_ORDER = ["watch", "stories", "games", "seeds"];
+  const NAV_ORDER = ["garden", "watch", "stories", "games", "seeds"];
+
+  function svgStroke(paths, size) {
+    const s = size || 24;
+    return (
+      '<svg class="i-stroke" viewBox="0 0 24 24" width="' +
+      s +
+      '" height="' +
+      s +
+      '" aria-hidden="true">' +
+      paths +
+      "</svg>"
+    );
+  }
+
+  const ICONS = {
+    garden: svgStroke('<path d="M12 21v-8"/><path d="M12 13c-4.5 0-7-3.2-7-6.5 3.6 0 6.2 2.2 7 6.5Z"/><path d="M12 15c4.5 0 7-3.2 7-6.5-3.6 0-6.2 2.2-7 6.5Z"/><path d="M4 21h16"/>', 26),
+    watch: svgStroke('<rect x="3" y="5" width="18" height="13" rx="3"/><polygon points="10 9 16 11.5 10 14 10 9"/><path d="M8 21h8"/>', 26),
+    stories: svgStroke('<path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H12v17H4.5A2.5 2.5 0 0 0 2 22Z"/><path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H12v17h7.5A2.5 2.5 0 0 1 22 22Z"/>', 26),
+    games: svgStroke('<rect x="3" y="6" width="18" height="12" rx="4"/><path d="M7 12h4"/><path d="M9 10v4"/><circle cx="15.5" cy="11" r="1"/><circle cx="17.5" cy="13" r="1"/>', 26),
+    seeds: svgStroke('<path d="M12 20v-7"/><path d="M12 13c-4 0-6.5-2.6-6.5-5.5 3.2 0 5.6 1.8 6.5 5.5Z"/><path d="M12 15c4 0 6.5-2.6 6.5-5.5-3.2 0-5.6 1.8-6.5 5.5Z"/><path d="M6 20h12"/>', 26),
+    play: svgStroke('<polygon points="7 4 19 12 7 20 7 4"/>', 22),
+    pause: svgStroke('<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>', 22),
+    download: svgStroke('<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 19h16"/>', 20),
+    check: svgStroke('<path d="M20 6 9 17l-5-5"/>', 18),
+    bookSm: svgStroke('<path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H12v17H4.5A2.5 2.5 0 0 0 2 22Z"/><path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H12v17h7.5A2.5 2.5 0 0 1 22 22Z"/>', 18),
+    speaker: svgStroke('<polygon points="11 5 6 9 3 9 3 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 6a9 9 0 0 1 0 12"/>', 20),
+    stop: svgStroke('<rect x="6" y="6" width="12" height="12" rx="2"/>', 20),
+    clock: svgStroke('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', 18),
+    star: svgStroke('<polygon points="12 3 14.9 8.9 21.4 9.8 16.7 14.4 17.8 20.9 12 17.8 6.2 20.9 7.3 14.4 2.6 9.8 9.1 8.9 12 3"/>', 16),
+    moon: svgStroke('<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/>', 20)
+  };
+
   const TAB_META = {
-    watch: { icon: "🎬", label: "المشاهدة" },
-    stories: { icon: "📖", label: "الحكايات" },
-    games: { icon: "🎮", label: "الألعاب" },
-    seeds: { icon: "🌱", label: "بذوري" }
+    garden: { icon: ICONS.garden, label: "الحديقة" },
+    watch: { icon: ICONS.watch, label: "المسرح" },
+    stories: { icon: ICONS.stories, label: "الحكايات" },
+    games: { icon: ICONS.games, label: "الألعاب" },
+    seeds: { icon: ICONS.seeds, label: "بذوري" }
   };
 
   const WEEKDAY_NAMES_AR = {
@@ -63,11 +97,13 @@
     clockTimer: null,
     flushingOutbox: false,
     cachedMediaMap: {},
+    cachingVideoIds: {},
     // مشغّل الفيديو
     activeVideo: null,
     videoTickTimer: null,
     videoPendingSec: 0,
     previewAnimTimer: null,
+    lastResumeSaveMs: 0,
     // قارئ الحكايات
     activeStory: null,
     storyPageIdx: 0,
@@ -80,7 +116,7 @@
   };
 
   /* ============================================================================
-   * أدوات الأرقام الشرقية والتوقيت والهويات الآمنة
+   * أدوات الأرقام الشرقية والتوقيت والألوان والهويات الآمنة
    * ============================================================================ */
   function toAr(val) {
     return String(val).replace(/\d/g, function (d) {
@@ -95,6 +131,23 @@
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;")
       .replace(/'/g, "&#39;");
+  }
+
+  function applyChildAccent(hexColor) {
+    const clean = /^#[0-9A-Fa-f]{6}$/.test(String(hexColor || "").trim())
+      ? String(hexColor).trim()
+      : "#FF9A3C";
+    const r = parseInt(clean.slice(1, 3), 16);
+    const g = parseInt(clean.slice(3, 5), 16);
+    const b = parseInt(clean.slice(5, 7), 16);
+    const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    const ink = lum > 0.45 ? "#1D130B" : "#FFF4E6";
+
+    const rootStyle = document.documentElement.style;
+    rootStyle.setProperty("--accent", clean);
+    rootStyle.setProperty("--accent-ink", ink);
+    rootStyle.setProperty("--accent-soft", "rgba(" + r + "," + g + "," + b + ",0.16)");
+    rootStyle.setProperty("--accent-border", "rgba(" + r + "," + g + "," + b + ",0.55)");
   }
 
   function randomHex(len) {
@@ -147,6 +200,11 @@
     } catch (_e) {}
   }
 
+  function localWeekdayKey(d) {
+    const keys = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+    return keys[d.getDay()] || "sat";
+  }
+
   function getRiyadhTimeParts(dateObj) {
     const d = dateObj || new Date();
     try {
@@ -189,11 +247,6 @@
     };
   }
 
-  function localWeekdayKey(d) {
-    const keys = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
-    return keys[d.getDay()] || "sat";
-  }
-
   function formatClock12Ar(hour24, minute) {
     const period = hour24 >= 12 ? "م" : "ص";
     const h12 = hour24 % 12 || 12;
@@ -233,6 +286,30 @@
     }, 3200);
   }
 
+  function speakArabicNote(text) {
+    if (!("speechSynthesis" in window) || typeof SpeechSynthesisUtterance === "undefined") {
+      showToast("القراءة الصوتية غير متوفرة على هذا الجهاز");
+      return;
+    }
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = "ar-SA";
+      utter.rate = 0.86;
+      utter.pitch = 1.0;
+      const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+      for (let i = 0; i < voices.length; i++) {
+        if (voices[i].lang && voices[i].lang.toLowerCase().indexOf("ar") === 0) {
+          utter.voice = voices[i];
+          break;
+        }
+      }
+      window.speechSynthesis.speak(utter);
+    } catch (_e) {
+      showToast("تعذر تشغيل القارئ الصوتي");
+    }
+  }
+
   /* ============================================================================
    * حديقة المعاينة التجريبية أوفلاين (تُتاح حصراً عند وجود ?preview=1)
    * ============================================================================ */
@@ -241,7 +318,6 @@
     const confirmedMap = {};
     confirmedMap[nowParts.dateStr] = ["pray"];
 
-    // مقطع فيديو محلي مولّد بصرياً أو قابل للتشغيل مع استعراض كامل للمشغل
     return {
       v: 1,
       id: "cpreview",
@@ -259,7 +335,8 @@
       },
       rules: {
         quota_min: { day: 60, week: 360 },
-        windows: {}
+        windows: {},
+        quiet_mode: false
       },
       messages: [
         {
@@ -362,7 +439,7 @@
         title: "رحلة البذرة",
         subtitle: "مِنْ حَبَّةٍ صَغِيرَةٍ فِي التُّرَابِ إِلَى شَجَرَةٍ مُثْمِرَة",
         category: "طبيعة وتأمل",
-        coverUrl: "/assets/stories/seed-journey/p5.png",
+        coverUrl: "/assets/stories/seed-journey/p6.png",
         pages: [
           { img: "/assets/stories/seed-journey/p1.png", text: "بذرةٌ صغيرةٌ نامتْ في التراب." },
           { img: "/assets/stories/seed-journey/p2.png", text: "جاءَ المطرُ فشربتِ البذرةُ الماء." },
@@ -429,7 +506,6 @@
     );
     const outbox = readJsonLS(LS_OUTBOX, []);
     outbox.push(ev);
-    // سقف أمان ٢٠٠٠ حدث محلي عند الانقطاع الطويل
     if (outbox.length > 2000) {
       outbox.splice(0, outbox.length - 2000);
     }
@@ -513,16 +589,21 @@
     return false;
   }
 
+  function isQuietMode() {
+    return Boolean(state.config && state.config.rules && state.config.rules.quiet_mode === true);
+  }
+
   function applyIncomingConfig(cfg, serverCompletedTasks, serverWatchedSec) {
     state.config = cfg;
     if (!state.isPreview) {
       writeJsonLS(LS_CONFIG, cfg);
     }
 
+    applyChildAccent(cfg && cfg.color ? cfg.color : "#FF9A3C");
+
     const nowParts = getRiyadhTimeParts();
     const childId = cfg.id || "default";
 
-    // دمج وقت المشاهدة اليومي مع الخادم
     if (typeof serverWatchedSec === "number" && serverWatchedSec > 0) {
       const localSec = getWatchedTodaySec();
       if (serverWatchedSec > localSec) {
@@ -530,7 +611,6 @@
       }
     }
 
-    // دمج المهام المنجزة اليوم (مع احترام أي حدث محلي في صندوق الانتظار لم يُرسل بعد)
     if (Array.isArray(serverCompletedTasks)) {
       const doneKey = "hadaiq_kid_done_" + childId + "_" + nowParts.dateStr;
       const doneMap = readJsonLS(doneKey, {});
@@ -551,7 +631,6 @@
       writeJsonLS(doneKey, doneMap);
     }
 
-    // ضمان نمو النبتات المؤكدة من الأهل إلى مرحلة متقدمة دون تراجع أبداً
     const confirmedToday =
       cfg.confirmed && Array.isArray(cfg.confirmed[nowParts.dateStr])
         ? cfg.confirmed[nowParts.dateStr]
@@ -560,29 +639,27 @@
       ensureSproutAtLeast(childId, confirmedToday[i], 3);
     }
 
-    renderShellHeader();
+    renderShellChrome();
     renderNav();
 
-    // إغلاق أي نافذة مفتوحة فوراً إذا أغلق ولي الأمر تبويبها عن بُعد
-    if (!isPlaceEnabled("watch") && state.activeVideo) {
+    // إغلاق أي نافذة مفتوحة فوراً إذا أغلق ولي الأمر تبويبها أو فعّل وضع السكينة عن بُعد
+    if ((!isPlaceEnabled("watch") || isQuietMode() || !checkWatchPermissionStatus().allowed) && state.activeVideo) {
       closeVideoModal();
     }
     if (!isPlaceEnabled("stories") && state.activeStory) {
       closeStoryModal();
     }
-    if (!isPlaceEnabled("games") && state.activeGame) {
+    if ((!isPlaceEnabled("games") || isQuietMode()) && state.activeGame) {
       closeGameModal();
     }
 
-    // في حال وصول الإعدادات بعد الاقتران أو عودة الاتصال والشاشة ما زالت على الاقتران
     const appShellEl = document.getElementById("app-shell");
     if ((state.token || state.isPreview) && appShellEl && appShellEl.hidden) {
       enterAppShell();
     }
 
-    // التحقق من بقاء التبويب الحالي مسموحاً بعد تحديث الإعدادات
     if (!state.activeTab || !isPlaceEnabled(state.activeTab)) {
-      const firstAllowed = getFirstEnabledTab();
+      const firstAllowed = getInitialLandingTab();
       if (firstAllowed) {
         openTab(firstAllowed);
       } else {
@@ -611,6 +688,7 @@
     state.isPreview = false;
     state.config = null;
     state.activeTab = null;
+    applyChildAccent("#FF9A3C");
     try {
       localStorage.removeItem(LS_TOKEN);
       localStorage.removeItem(LS_CONFIG);
@@ -625,11 +703,7 @@
 
     const previewBtn = document.getElementById("btn-preview-offline");
     const params = new URLSearchParams(window.location.search);
-    if (params.get("preview") === "1") {
-      previewBtn.hidden = false;
-    } else {
-      previewBtn.hidden = true;
-    }
+    previewBtn.hidden = params.get("preview") !== "1";
 
     startNewPairingCode();
   }
@@ -658,7 +732,7 @@
         state.pairCode = String(res.code).trim();
         codeText.textContent = formatPairingCodeAr(state.pairCode);
         statusText.textContent =
-          "بانتظار إدخال الرمز في حساب ولي الأمر عبر تيليجرام أو لوحة الأسرة...";
+          "بانتظار إدخال الرمز في جهاز أمّك أو أبيك...";
         state.pairPollTimer = setInterval(pollPairingStatus, 5000);
       } else {
         codeText.textContent = "--- ---";
@@ -696,12 +770,12 @@
         try {
           localStorage.setItem(LS_TOKEN, res.token);
         } catch (_e) {}
-        statusText.textContent = "✨ تم ربط الحديقة بنجاح! جاري فتح واحتك...";
+        statusText.textContent = "تم ربط الحديقة بنجاح! جاري فتح واحتك...";
         const ok = await syncChildConfig();
         if (ok) {
           enterAppShell();
         } else {
-          statusText.textContent = "✨ تم ربط الحديقة! سنفتحها تلقائياً فور استقرار الاتصال...";
+          statusText.textContent = "تم ربط الحديقة! سنفتحها تلقائياً فور استقرار الاتصال...";
         }
         return;
       }
@@ -727,12 +801,12 @@
   function enterAppShell() {
     document.getElementById("pairing-screen").hidden = true;
     document.getElementById("app-shell").hidden = false;
-    renderShellHeader();
+    renderShellChrome();
     renderNav();
     const initialTab =
       state.activeTab && isPlaceEnabled(state.activeTab)
         ? state.activeTab
-        : getFirstEnabledTab();
+        : getInitialLandingTab();
     if (initialTab) {
       openTab(initialTab);
     } else {
@@ -743,32 +817,44 @@
   /* ============================================================================
    * الحماية المزدوجة للتبويبات (Two-Layer Tab Enforcement)
    * ============================================================================ */
-  function isPlaceEnabled(tabKey) {
+  function isRoomEnabled(roomKey) {
     return Boolean(
       state.config &&
         state.config.places &&
-        state.config.places[tabKey] === true
+        state.config.places[roomKey] === true
     );
   }
 
-  function getFirstEnabledTab() {
-    for (let i = 0; i < TAB_ORDER.length; i++) {
-      if (isPlaceEnabled(TAB_ORDER[i])) {
-        return TAB_ORDER[i];
-      }
-    }
-    return null;
+  function getEnabledRooms() {
+    return ROOM_ORDER.filter(isRoomEnabled);
   }
 
-  // الطبقة الأولى (UI): شريط التنقل يرسم فقط التبويبات المسموحة، وتختفي المعطّلة تماماً دون أقفال
+  function isPlaceEnabled(tabKey) {
+    if (tabKey === "garden") {
+      return getEnabledRooms().length >= 2;
+    }
+    return isRoomEnabled(tabKey);
+  }
+
+  function getInitialLandingTab() {
+    if (isPlaceEnabled("garden")) {
+      return "garden";
+    }
+    const rooms = getEnabledRooms();
+    return rooms.length > 0 ? rooms[0] : null;
+  }
+
+  // الطبقة الأولى (UI): شريط التنقل يرسم فقط الأركان المسموحة، وتختفي المعطّلة تماماً دون أقفال
   function renderNav() {
     const nav = document.getElementById("kid-nav");
+    const rail = document.getElementById("kid-rail");
     if (!nav) return;
 
-    const allowedTabs = TAB_ORDER.filter(isPlaceEnabled);
+    const allowedTabs = NAV_ORDER.filter(isPlaceEnabled);
     if (allowedTabs.length === 0) {
       nav.hidden = true;
       nav.innerHTML = "";
+      if (rail) rail.hidden = false;
       return;
     }
 
@@ -785,10 +871,10 @@
         '" aria-current="' +
         (state.activeTab === tabKey ? "page" : "false") +
         '">' +
-        '<span class="kid-nav-icon" aria-hidden="true">' +
+        '<span class="nav-ic" aria-hidden="true">' +
         meta.icon +
         "</span>" +
-        "<span>" +
+        '<span class="nav-lbl">' +
         meta.label +
         "</span>" +
         "</button>";
@@ -819,7 +905,9 @@
       renderAllDisabledRest();
       return;
     }
-    if (state.activeTab === "watch") {
+    if (state.activeTab === "garden") {
+      renderGardenHub();
+    } else if (state.activeTab === "watch") {
       renderWatchTab();
     } else if (state.activeTab === "stories") {
       renderStoriesTab();
@@ -833,28 +921,72 @@
   function renderAllDisabledRest() {
     const stage = document.getElementById("main-stage");
     stage.innerHTML =
+      '<div class="room-container">' +
       '<div class="sunset-rest-card">' +
-      '<img class="sunset-rest-img" src="/assets/art/quota.jpg" alt="مشهد غروب هادئ">' +
+      '<img class="sunset-rest-img" src="/assets/art/night.jpg" alt="مشهد سكينة المساء">' +
       '<div class="sunset-rest-body">' +
       '<h2 class="sunset-rest-title">الحديقة في وقت راحة هادئ</h2>' +
       '<p class="sunset-rest-desc">حفظك الله! هذا وقت راحة بعيداً عن الشاشة للجلوس مع الأهل أو اللعب في البيت.</p>' +
       "</div>" +
+      "</div>" +
       "</div>";
   }
 
-  function renderShellHeader() {
-    if (!state.config) return;
-    const dot = document.getElementById("child-color-dot");
-    const greet = document.getElementById("child-greeting");
-    const previewPill = document.getElementById("preview-indicator");
-    const offlinePill = document.getElementById("offline-indicator");
+  function getActiveParentMessages() {
+    if (!state.config || !Array.isArray(state.config.messages)) return [];
+    const dismissed = readJsonLS(LS_DISMISSED_MSGS, {});
+    const nowMs = Date.now();
+    return state.config.messages.filter(function (m) {
+      if (!m || !m.id || !m.text || dismissed[m.id]) return false;
+      if (m.until) {
+        const untilMs = Date.parse(m.until);
+        if (Number.isFinite(untilMs) && untilMs <= nowMs) return false;
+      }
+      return true;
+    });
+  }
 
-    if (dot) dot.style.backgroundColor = state.config.color || "#FF9A3C";
-    if (greet) greet.textContent = "حديقة " + (state.config.name || "الطفل");
-    if (previewPill) previewPill.hidden = !state.isPreview;
+  function dismissParentMessage(msgId) {
+    if (!msgId) return;
+    const dismissed = readJsonLS(LS_DISMISSED_MSGS, {});
+    dismissed[msgId] = Date.now();
+    writeJsonLS(LS_DISMISSED_MSGS, dismissed);
+    renderShellChrome();
+  }
+
+  function renderShellChrome() {
+    if (!state.config) return;
+    const name = String(state.config.name || "ح").trim() || "ح";
+    const monogram = document.getElementById("child-monogram");
+    const offlinePill = document.getElementById("offline-indicator");
+    const tickerText = document.getElementById("ticker-text");
+    const dismissBtn = document.getElementById("btn-dismiss-ticker");
+
+    if (monogram) {
+      monogram.textContent = name.charAt(0);
+      monogram.setAttribute("aria-label", "حديقة " + name);
+    }
     if (offlinePill) {
       offlinePill.hidden = typeof navigator !== "undefined" ? navigator.onLine !== false : true;
     }
+
+    const activeMsgs = getActiveParentMessages();
+    if (tickerText) {
+      if (activeMsgs.length > 0) {
+        tickerText.textContent = activeMsgs[0].text;
+        if (dismissBtn) {
+          dismissBtn.hidden = false;
+          dismissBtn.setAttribute("data-msg-id", activeMsgs[0].id);
+        }
+      } else {
+        tickerText.textContent = "أهلاً بك في حديقة " + name + " · أتمنى لك وقتاً هادئاً وممتعاً.";
+        if (dismissBtn) {
+          dismissBtn.hidden = true;
+          dismissBtn.removeAttribute("data-msg-id");
+        }
+      }
+    }
+
     updateClockPill();
   }
 
@@ -866,7 +998,132 @@
   }
 
   /* ============================================================================
-   * ١. تبويب «🎬 المشاهدة والقنوات» + الحصة اليومية + الحفظ بلا إنترنت (١٢٠ ميجابايت)
+   * ٠. خريطة الحديقة التفاعلية («الحديقة» — المكان هو القائمة)
+   * ============================================================================ */
+  function getBestGardenSproutStage() {
+    const cfg = state.config;
+    if (!cfg) return 0;
+    const childId = cfg.id || "default";
+    const tasks = getTodaysTasks();
+    if (tasks.length === 0) return 1;
+    let maxStage = 0;
+    tasks.forEach(function (t) {
+      const s = getSproutStage(childId, t.id);
+      if (s > maxStage) maxStage = s;
+    });
+    return maxStage;
+  }
+
+  function renderGardenHub() {
+    const stage = document.getElementById("main-stage");
+    const cfg = state.config;
+    const childName = escapeHtml((cfg && cfg.name) || "بطل");
+    const storiesCount = getInstalledStories().length;
+    const gamesCount =
+      cfg && cfg.catalog && Array.isArray(cfg.catalog.games) ? cfg.catalog.games.length : 0;
+    const tasks = getTodaysTasks();
+    const nowParts = getRiyadhTimeParts();
+    const childId = (cfg && cfg.id) || "default";
+    const doneMap = readJsonLS("hadaiq_kid_done_" + childId + "_" + nowParts.dateStr, {});
+    const confirmedToday =
+      cfg && cfg.confirmed && Array.isArray(cfg.confirmed[nowParts.dateStr])
+        ? cfg.confirmed[nowParts.dateStr]
+        : [];
+    let completedTasks = 0;
+    tasks.forEach(function (t) {
+      if (doneMap[t.id] || confirmedToday.indexOf(t.id) !== -1) completedTasks++;
+    });
+
+    const perm = checkWatchPermissionStatus();
+    const quiet = isQuietMode();
+    const sproutStage = getBestGardenSproutStage();
+
+    let hotspotsHtml = "";
+
+    if (isPlaceEnabled("stories")) {
+      hotspotsHtml +=
+        '<button type="button" class="garden-hotspot hotspot-stories" data-open-room="stories" aria-label="شجرة الحكايات">' +
+        '<div class="hotspot-sign">' +
+        '<span class="hotspot-sign-icon" aria-hidden="true">' + ICONS.stories + "</span>" +
+        '<span class="hotspot-sign-text">' +
+        '<span class="hotspot-title">شجرة الحكايات</span>' +
+        '<span class="hotspot-meta">' + toAr(storiesCount) + " حكايات</span>" +
+        "</span>" +
+        "</div>" +
+        "</button>";
+    }
+
+    if (isPlaceEnabled("watch")) {
+      const watchMeta = quiet
+        ? "وقت سكينة"
+        : perm.allowed
+        ? "متبقي " + toAr(perm.remainingMin) + " د"
+        : "وقت راحة";
+      hotspotsHtml +=
+        '<button type="button" class="garden-hotspot hotspot-watch" data-open-room="watch" aria-label="مسرح الحديقة">' +
+        '<div class="hotspot-sign">' +
+        '<span class="hotspot-sign-icon" aria-hidden="true">' + ICONS.watch + "</span>" +
+        '<span class="hotspot-sign-text">' +
+        '<span class="hotspot-title">المسرح</span>' +
+        '<span class="hotspot-meta">' + watchMeta + "</span>" +
+        "</span>" +
+        "</div>" +
+        "</button>";
+    }
+
+    if (isPlaceEnabled("seeds")) {
+      hotspotsHtml +=
+        '<button type="button" class="garden-hotspot hotspot-seeds" data-open-room="seeds" aria-label="أحواض بذوري">' +
+        '<div class="hotspot-sign">' +
+        '<img class="hotspot-sprout-badge" src="/assets/sprouts/' + sproutStage + '.png" alt="">' +
+        '<span class="hotspot-sign-text">' +
+        '<span class="hotspot-title">أحواض بذوري</span>' +
+        '<span class="hotspot-meta">' + toAr(completedTasks) + " من " + toAr(tasks.length) + "</span>" +
+        "</span>" +
+        "</div>" +
+        "</button>";
+    }
+
+    if (isPlaceEnabled("games")) {
+      const gamesMeta = quiet ? "وقت سكينة" : toAr(gamesCount) + " ألعاب";
+      hotspotsHtml +=
+        '<button type="button" class="garden-hotspot hotspot-games" data-open-room="games" aria-label="ركن الألعاب">' +
+        '<div class="hotspot-sign">' +
+        '<span class="hotspot-sign-icon" aria-hidden="true">' + ICONS.games + "</span>" +
+        '<span class="hotspot-sign-text">' +
+        '<span class="hotspot-title">ركن الألعاب</span>' +
+        '<span class="hotspot-meta">' + gamesMeta + "</span>" +
+        "</span>" +
+        "</div>" +
+        "</button>";
+    }
+
+    stage.innerHTML =
+      '<div class="garden-hub-stage">' +
+      '<div class="garden-map-frame">' +
+      '<picture class="garden-map-picture">' +
+      '<source media="(min-aspect-ratio: 1/1)" srcset="/assets/world/bg_land.png">' +
+      '<img class="garden-map-img" src="/assets/world/bg_port.png" alt="خريطة حديقة حدائق المصوّرة">' +
+      "</picture>" +
+      '<div class="garden-map-vignette" aria-hidden="true"></div>' +
+      '<div class="garden-welcome-plaque">' +
+      '<span class="garden-welcome-dot" aria-hidden="true"></span>' +
+      "<span>حديقة " + childName + "</span>" +
+      "</div>" +
+      hotspotsHtml +
+      "</div>" +
+      "</div>";
+
+    const roomBtns = stage.querySelectorAll("[data-open-room]");
+    for (let i = 0; i < roomBtns.length; i++) {
+      roomBtns[i].addEventListener("click", function () {
+        openTab(this.getAttribute("data-open-room"));
+      });
+    }
+  }
+
+  /* ============================================================================
+   * ١. تبويب «المسرح والمشاهدة» + الحصة اليومية + الحفظ بلا إنترنت (١٢٠ ميجابايت)
    * ============================================================================ */
   function getWatchedTodayKey() {
     const childId = (state.config && state.config.id) || "default";
@@ -891,6 +1148,10 @@
   function checkWatchPermissionStatus() {
     const cfg = state.config;
     if (!cfg || !cfg.rules) return { allowed: true, remainingMin: 90 };
+
+    if (cfg.rules.quiet_mode === true) {
+      return { allowed: false, reason: "quiet_mode", remainingMin: 0 };
+    }
 
     const parts = getRiyadhTimeParts();
     const windowsMap = cfg.rules.windows || {};
@@ -941,27 +1202,6 @@
 
     const remainingMin = Math.max(1, Math.ceil((quotaSec - watchedSec) / 60));
     return { allowed: true, remainingMin: remainingMin };
-  }
-
-  function getActiveParentMessages() {
-    if (!state.config || !Array.isArray(state.config.messages)) return [];
-    const dismissed = readJsonLS(LS_DISMISSED_MSGS, {});
-    const nowMs = Date.now();
-    return state.config.messages.filter(function (m) {
-      if (!m || !m.id || !m.text || dismissed[m.id]) return false;
-      if (m.until) {
-        const untilMs = Date.parse(m.until);
-        if (Number.isFinite(untilMs) && untilMs <= nowMs) return false;
-      }
-      return true;
-    });
-  }
-
-  function dismissParentMessage(msgId) {
-    const dismissed = readJsonLS(LS_DISMISSED_MSGS, {});
-    dismissed[msgId] = Date.now();
-    writeJsonLS(LS_DISMISSED_MSGS, dismissed);
-    renderWatchTab();
   }
 
   async function refreshCachedMediaIndex() {
@@ -1054,13 +1294,63 @@
         savedAt: Date.now()
       };
       writeJsonLS(LS_MEDIA_META, state.cachedMediaMap);
-      const mbAr = toAr(Math.max(1, Math.round(byteLen / (1024 * 1024) * 10) / 10));
-      showToast("✓ حُفظ المقطع للمشاهدة بلا إنترنت (" + mbAr + " ميجابايت)");
+      const mbAr = toAr(Math.max(1, Math.round((byteLen / (1024 * 1024)) * 10) / 10));
+      showToast("حُفظ المقطع للمشاهدة بلا إنترنت (" + mbAr + " ميجابايت)");
       updateModalCacheBtn();
       if (state.activeTab === "watch") renderWatchTab();
     } catch (_err) {
       showToast("تعذر حفظ المقطع أثناء عدم الاتصال");
+    } finally {
+      delete state.cachingVideoIds[video.id];
     }
+  }
+
+  function buildCalmShortcutsHtml(allowGames) {
+    let shortcuts = "";
+    if (isPlaceEnabled("stories")) {
+      shortcuts +=
+        '<button type="button" class="kid-btn kid-btn-brand" data-jump-tab="stories">' +
+        ICONS.stories +
+        "<span>قراءة حكاية</span></button>";
+    }
+    if (isPlaceEnabled("seeds")) {
+      shortcuts +=
+        '<button type="button" class="kid-btn kid-btn-done" data-jump-tab="seeds">' +
+        ICONS.seeds +
+        "<span>تفقد بذوري</span></button>";
+    }
+    if (allowGames && isPlaceEnabled("games") && !isQuietMode()) {
+      shortcuts +=
+        '<button type="button" class="kid-btn kid-btn-surface" data-jump-tab="games">' +
+        ICONS.games +
+        "<span>الألعاب الهادئة</span></button>";
+    }
+    return shortcuts;
+  }
+
+  function bindJumpTabHandlers(stage) {
+    const jumpBtns = stage.querySelectorAll("[data-jump-tab]");
+    for (let i = 0; i < jumpBtns.length; i++) {
+      jumpBtns[i].addEventListener("click", function () {
+        openTab(this.getAttribute("data-jump-tab"));
+      });
+    }
+  }
+
+  function renderQuietOrRestCard(options) {
+    const stage = document.getElementById("main-stage");
+    stage.innerHTML =
+      '<div class="room-container">' +
+      '<div class="sunset-rest-card">' +
+      '<img class="sunset-rest-img" src="' + escapeHtml(options.img) + '" alt="' + escapeHtml(options.alt) + '">' +
+      '<div class="sunset-rest-body">' +
+      '<h2 class="sunset-rest-title">' + escapeHtml(options.title) + "</h2>" +
+      '<p class="sunset-rest-desc">' + escapeHtml(options.desc) + "</p>" +
+      '<div class="sunset-shortcuts">' + buildCalmShortcutsHtml(options.allowGames) + "</div>" +
+      "</div>" +
+      "</div>" +
+      "</div>";
+    bindJumpTabHandlers(stage);
   }
 
   function renderWatchTab() {
@@ -1068,23 +1358,18 @@
     const cfg = state.config;
     const perm = checkWatchPermissionStatus();
 
-    // رسائل الوالدين اللطيفة تظهر حتى في وقت الراحة
-    let messagesHtml = "";
-    const activeMsgs = getActiveParentMessages();
-    activeMsgs.forEach(function (msg) {
-      messagesHtml +=
-        '<article class="parent-msg-card">' +
-        '<div class="parent-msg-body">' +
-        '<span class="parent-msg-label">🏮 رسالة دافئة من أهلك</span>' +
-        '<p class="parent-msg-text">' + escapeHtml(msg.text) + "</p>" +
-        "</div>" +
-        '<button type="button" class="kid-btn kid-btn-brand" data-dismiss-msg="' +
-        escapeHtml(msg.id) +
-        '">قرأتها بشكر ✨</button>' +
-        "</article>";
-    });
-
     if (!perm.allowed) {
+      if (perm.reason === "quiet_mode") {
+        renderQuietOrRestCard({
+          img: "/assets/art/night.jpg",
+          alt: "مشهد سكينة المساء الهادئ",
+          title: "مسرح الحديقة في وقت سكينة",
+          desc: "فعّل أهلك وضع السكينة الهادئ الآن. يمكنك الاستمتاع بحكاية مصورة مشكولة أو تفقد بذورك اليومية.",
+          allowGames: false
+        });
+        return;
+      }
+
       const restText =
         perm.reason === "outside_window"
           ? "وقت المشاهدة المخصص اليوم هو " +
@@ -1092,55 +1377,92 @@
             ". يمكنك الاستمتاع بالحكايات أو الألعاب الهادئة أو رعاية بذورك."
           : "انتهت حصة المشاهدة اليومية بهدوء. استرح قليلاً أو انتقل إلى الحكايات المصورة وبذورك اليومية.";
 
-      let shortcuts = "";
-      if (isPlaceEnabled("stories")) {
-        shortcuts += '<button type="button" class="kid-btn kid-btn-brand" data-jump-tab="stories">📖 قراءة حكاية</button>';
-      }
-      if (isPlaceEnabled("seeds")) {
-        shortcuts += '<button type="button" class="kid-btn kid-btn-done" data-jump-tab="seeds">🌱 تفقد بذوري</button>';
-      }
-      if (isPlaceEnabled("games")) {
-        shortcuts += '<button type="button" class="kid-btn kid-btn-surface" data-jump-tab="games">🎮 الألعاب الهادئة</button>';
-      }
-
-      stage.innerHTML =
-        messagesHtml +
-        '<div class="sunset-rest-card">' +
-        '<img class="sunset-rest-img" src="/assets/art/quota.jpg" alt="شاشة راحة الغروب الهادئة">' +
-        '<div class="sunset-rest-body">' +
-        '<h2 class="sunset-rest-title">حان وقت الراحة الهادئة</h2>' +
-        '<p class="sunset-rest-desc">' + escapeHtml(restText) + "</p>" +
-        '<div class="sunset-shortcuts">' + shortcuts + "</div>" +
-        "</div>" +
-        "</div>";
-
-      bindWatchMessageAndShortcutHandlers(stage);
+      renderQuietOrRestCard({
+        img: "/assets/art/quota.jpg",
+        alt: "مشهد غروب هادئ",
+        title: "حان وقت الراحة الهادئة",
+        desc: restText,
+        allowGames: true
+      });
       return;
     }
 
     const videos =
       cfg.catalog && Array.isArray(cfg.catalog.videos) ? cfg.catalog.videos : [];
-    const usedMb = Math.round((getTotalCachedMediaBytes() / (1024 * 1024)) * 10) / 10;
+    const cachedCount = Object.keys(state.cachedMediaMap || {}).length;
+    const savedPositions = readJsonLS(LS_VIDEO_POS, {});
 
-    let html =
-      '<section class="hero-banner-card">' +
-      '<div class="hero-banner-copy">' +
-      '<h1 class="hero-banner-title">أهلاً بك في قنواتك الآمنة يا ' +
-      escapeHtml(cfg.name || "بطل") +
+    // اختيار المقطع المميّز للمسرح الخشبي
+    const filteredVideos =
+      state.selectedChannel === "ALL" || cfg.places.channels === false
+        ? videos
+        : videos.filter(function (v) {
+            return (v.channelTitle || "قنوات حدائق").trim() === state.selectedChannel;
+          });
+
+    const featured = filteredVideos[0] || videos[0] || null;
+    const featuredResume = featured ? Number(savedPositions[featured.id] || 0) : 0;
+    const featuredCached = featured ? Boolean(state.cachedMediaMap[featured.id]) : false;
+
+    let html = '<div class="room-container">';
+
+    // منصة المسرح الخشبية (room_theater.png بفتحة شفافة في الوسط)
+    html +=
+      '<section class="theater-hero-card">' +
+      '<div class="theater-stage-wrap" ' +
+      (featured
+        ? 'data-play-vid="' + escapeHtml(featured.id) + '" role="button" tabindex="0" aria-label="تشغيل ' + escapeHtml(featured.title) + '"'
+        : "") +
+      ">" +
+      '<div class="theater-screen-layer">' +
+      '<img class="theater-screen-img" src="' +
+      escapeHtml((featured && featured.coverUrl) || "/assets/art/hero.jpg") +
+      '" alt="">' +
+      '<div class="theater-screen-scrim">' +
+      (featured ? '<span class="theater-play-medallion" aria-hidden="true">' + ICONS.play + "</span>" : "") +
+      "</div>" +
+      "</div>" +
+      '<img class="theater-proscenium-img" src="/assets/world/room_theater.png" alt="مسرح الحديقة الخشبي">' +
+      "</div>" +
+      '<div class="theater-hero-copy">' +
+      '<h1 class="room-hero-title">' +
+      escapeHtml(featured ? featured.title : "أهلاً بك في مسرحك يا " + (cfg.name || "بطل")) +
       "</h1>" +
-      '<p class="hero-banner-sub">مقاطع نافعة وهادئة اختارها أهلك بعناية، تعمل بسلاسة ويمكن حفظها بلا إنترنت.</p>' +
-      '<div style="display:flex;gap:0.55rem;flex-wrap:wrap">' +
-      '<span class="hero-quota-pill">⏳ المتبقي اليوم: ' +
-      toAr(perm.remainingMin) +
-      " دقيقة</span>" +
-      '<span class="status-pill">📥 المحفوظات: ' +
-      toAr(usedMb) +
-      " من ١٢٠ ميجابايت</span>" +
-      "</div>" +
-      "</div>" +
-      '<img class="hero-banner-img" src="/assets/art/hero.jpg" alt="مشهد واحة حدائق">' +
-      "</section>" +
-      messagesHtml;
+      '<p class="room-hero-sub">' +
+      escapeHtml(
+        featured
+          ? (featured.channelTitle || "قنوات حدائق") + " · " + (featured.category || "مشاهدة هادئة")
+          : "مقاطع نافعة وهادئة اختارها أهلك بعناية، تعمل بسلاسة ويمكن حفظها بلا إنترنت."
+      ) +
+      "</p>" +
+      '<div class="meta-inline-row">' +
+      '<span class="meta-inline-item">' + ICONS.clock + "<span>المتبقي اليوم: " + toAr(perm.remainingMin) + " دقيقة</span></span>" +
+      '<span class="meta-inline-item">' + ICONS.download + "<span>محفوظ بلا إنترنت: " + toAr(cachedCount) + " مقاطع</span></span>" +
+      "</div>";
+
+    if (featured) {
+      html +=
+        '<div class="theater-hero-actions">' +
+        '<button type="button" class="kid-btn kid-btn-brand kid-btn-hero" data-play-vid="' +
+        escapeHtml(featured.id) +
+        '">' +
+        ICONS.play +
+        "<span>" +
+        (featuredResume > 5 ? "متابعة المشاهدة" : "شاهد الآن") +
+        "</span></button>" +
+        '<button type="button" class="kid-btn ' +
+        (featuredCached ? "kid-btn-done" : "kid-btn-secondary") +
+        '" data-cache-vid="' +
+        escapeHtml(featured.id) +
+        '">' +
+        (featuredCached ? ICONS.check : ICONS.download) +
+        "<span>" +
+        (featuredCached ? "محفوظ بلا إنترنت" : "حفظ بلا إنترنت") +
+        "</span></button>" +
+        "</div>";
+    }
+
+    html += "</div></section>";
 
     // أزرار تصفية القنوات (تحترم config.places.channels)
     const channelsMap = {};
@@ -1174,15 +1496,6 @@
       html += "</div>";
     }
 
-    const filteredVideos =
-      state.selectedChannel === "ALL" || cfg.places.channels === false
-        ? videos
-        : videos.filter(function (v) {
-            return (v.channelTitle || "قنوات حدائق").trim() === state.selectedChannel;
-          });
-
-    const savedPositions = readJsonLS(LS_VIDEO_POS, {});
-
     if (filteredVideos.length === 0) {
       html +=
         '<div class="empty-garden-box">' +
@@ -1190,62 +1503,55 @@
         "<p>عندما يضيف أهلك مقاطع جديدة من بوابة الأسرة ستظهر هنا تلقائياً.</p>" +
         "</div>";
     } else {
-      html += '<div class="cards-grid">';
+      html += '<div class="video-shelf-grid">';
       filteredVideos.forEach(function (v) {
         const isCached = Boolean(state.cachedMediaMap[v.id]);
         const resumeSec = Number(savedPositions[v.id] || 0);
-        const durText = v.durationSec > 0 ? formatDurationAr(v.durationSec) : "مشاهدة";
+        const totalSec = Number(v.durationSec || 0);
+        const pct = totalSec > 0 && resumeSec > 0 ? Math.min(100, Math.round((resumeSec / totalSec) * 100)) : 0;
+
         html +=
-          '<article class="media-card">' +
-          '<div class="media-thumb-wrap" data-play-vid="' +
+          '<article class="shelf-video-card">' +
+          '<button type="button" class="shelf-thumb-btn" data-play-vid="' +
           escapeHtml(v.id) +
-          '" role="button" tabindex="0" aria-label="تشغيل ' +
+          '" aria-label="تشغيل ' +
           escapeHtml(v.title) +
           '">' +
-          '<img class="media-thumb" src="' +
+          '<img class="shelf-thumb-img" src="' +
           escapeHtml(v.coverUrl || "/assets/art/nature.jpg") +
           '" alt="' +
           escapeHtml(v.title) +
           '">' +
-          '<span class="media-badge-top">' +
-          escapeHtml(v.channelTitle || "قنوات البيت") +
-          "</span>" +
-          '<span class="media-badge-bottom">▶ ' +
-          durText +
-          "</span>" +
-          (isCached
-            ? '<span class="media-cached-tag">✓ محفوظ بلا إنترنت</span>'
-            : "") +
-          "</div>" +
-          '<div class="media-card-body">' +
-          '<h3 class="media-card-title">' +
+          '<div class="shelf-thumb-scrim" aria-hidden="true"></div>' +
+          (pct > 0 ? '<div class="prog" aria-hidden="true"><i style="width:' + pct + '%"></i></div>' : "") +
+          "</button>" +
+          '<div class="shelf-card-meta">' +
+          '<h3 class="shelf-card-title">' +
           escapeHtml(v.title) +
           "</h3>" +
-          '<p class="media-card-sub">' +
-          (resumeSec > 5
-            ? "متابعة المشاهدة من الدقيقة " + formatDurationAr(resumeSec)
-            : escapeHtml(v.category || "مشاهدة هادئة")) +
+          '<p class="shelf-card-channel">' +
+          escapeHtml(v.channelTitle || "قنوات البيت") +
+          (totalSec > 0 ? " · " + formatDurationAr(totalSec) : "") +
           "</p>" +
           "</div>" +
-          '<div class="media-card-actions">' +
-          '<button type="button" class="kid-btn kid-btn-brand" data-play-vid="' +
-          escapeHtml(v.id) +
-          '">▶ مشاهدة</button>' +
+          '<div class="shelf-card-actions">' +
           '<button type="button" class="kid-btn ' +
           (isCached ? "kid-btn-done" : "kid-btn-secondary") +
           '" data-cache-vid="' +
           escapeHtml(v.id) +
           '">' +
-          (isCached ? "✓ محفوظ بلا إنترنت" : "📥 حفظ للمشاهدة بلا إنترنت") +
-          "</button>" +
+          (isCached ? ICONS.check : ICONS.download) +
+          "<span>" +
+          (isCached ? "محفوظ بلا إنترنت" : "حفظ بلا إنترنت") +
+          "</span></button>" +
           "</div>" +
           "</article>";
       });
       html += "</div>";
     }
 
+    html += "</div>";
     stage.innerHTML = html;
-    bindWatchMessageAndShortcutHandlers(stage);
 
     const chBtns = stage.querySelectorAll("[data-channel]");
     for (let i = 0; i < chBtns.length; i++) {
@@ -1278,18 +1584,14 @@
     }
   }
 
-  function bindWatchMessageAndShortcutHandlers(stage) {
-    const msgBtns = stage.querySelectorAll("[data-dismiss-msg]");
-    for (let i = 0; i < msgBtns.length; i++) {
-      msgBtns[i].addEventListener("click", function () {
-        dismissParentMessage(this.getAttribute("data-dismiss-msg"));
-      });
+  function setVideoPlayButtonUi(isPlaying, isEnded) {
+    const playIcon = document.getElementById("btn-video-play-icon");
+    const playLabel = document.getElementById("btn-video-play-label");
+    if (playIcon) {
+      playIcon.innerHTML = isPlaying ? ICONS.pause : ICONS.play;
     }
-    const jumpBtns = stage.querySelectorAll("[data-jump-tab]");
-    for (let i = 0; i < jumpBtns.length; i++) {
-      jumpBtns[i].addEventListener("click", function () {
-        openTab(this.getAttribute("data-jump-tab"));
-      });
+    if (playLabel) {
+      playLabel.textContent = isPlaying ? "إيقاف مؤقت" : isEnded ? "إعادة التشغيل" : "تشغيل";
     }
   }
 
@@ -1309,7 +1611,6 @@
     const videoEl = document.getElementById("kid-video-el");
     const driveFrame = document.getElementById("kid-drive-frame");
     const controlsBar = document.getElementById("video-controls-bar");
-    const playLabel = document.getElementById("btn-video-play-label");
     const slider = document.getElementById("video-seek-slider");
     const curTimeEl = document.getElementById("video-time-current");
     const totTimeEl = document.getElementById("video-time-total");
@@ -1323,7 +1624,6 @@
     const isPreviewVisualClip = String(video.streamUrl || "").indexOf("#visual-") !== -1;
 
     if (isPreviewVisualClip) {
-      // مشغّل تأملي مدمج خاص بمعاينة وضع أوفلاين بدون حاجة لملف فيديو خارجي
       driveFrame.hidden = true;
       videoEl.hidden = false;
       controlsBar.hidden = false;
@@ -1332,12 +1632,11 @@
 
       let simCurrent = resumeAt > 0 && resumeAt < (video.durationSec || 180) ? resumeAt : 0;
       const simTotal = video.durationSec || 180;
-      let simPlaying = true;
 
       curTimeEl.textContent = formatDurationAr(simCurrent);
       totTimeEl.textContent = formatDurationAr(simTotal);
       slider.value = String(Math.round((simCurrent / simTotal) * 1000));
-      playLabel.textContent = "⏸ إيقاف مؤقت";
+      setVideoPlayButtonUi(true, false);
 
       videoEl.dataset.simMode = "1";
       videoEl.dataset.simPlaying = "1";
@@ -1351,12 +1650,11 @@
         videoEl.dataset.simCurrent = String(simCurrent);
         curTimeEl.textContent = formatDurationAr(simCurrent);
         slider.value = String(Math.round((simCurrent / simTotal) * 1000));
-        saveVideoResumePosition(video.id, simCurrent);
+        saveVideoResumePosition(video.id, simCurrent, false);
         recordWatchedSecond(video.id);
         if (simCurrent >= simTotal) {
-          simPlaying = false;
           videoEl.dataset.simPlaying = "0";
-          playLabel.textContent = "▶ إعادة التشغيل";
+          setVideoPlayButtonUi(false, true);
         }
       }, 1000);
       return;
@@ -1397,24 +1695,24 @@
       const playPromise = videoEl.play();
       if (playPromise && typeof playPromise.catch === "function") {
         playPromise.catch(function () {
-          playLabel.textContent = "▶ تشغيل";
+          setVideoPlayButtonUi(false, false);
         });
       }
     };
 
     videoEl.onplay = function () {
-      playLabel.textContent = "⏸ إيقاف مؤقت";
+      setVideoPlayButtonUi(true, false);
     };
 
     videoEl.onpause = function () {
-      playLabel.textContent = "▶ تشغيل";
+      setVideoPlayButtonUi(false, false);
       saveVideoResumePosition(video.id, videoEl.currentTime || 0, true);
       flushPendingWatchedEvent();
     };
 
     videoEl.onerror = function () {
-      playLabel.textContent = "▶ تشغيل";
-      showToast("تعذر تشغيل المقطع حالياً — تأكد من الاتصال أو احفظه مسبقاً للمشاهدة بلا إنترنت");
+      setVideoPlayButtonUi(false, false);
+      showToast("تعذر تشغيل المقطع حالياً · تأكد من الاتصال أو احفظه مسبقاً للمشاهدة بلا إنترنت");
     };
 
     videoEl.ontimeupdate = function () {
@@ -1430,7 +1728,7 @@
     };
 
     videoEl.onended = function () {
-      playLabel.textContent = "▶ إعادة التشغيل";
+      setVideoPlayButtonUi(false, true);
       saveVideoResumePosition(video.id, 0, true);
       flushPendingWatchedEvent();
     };
@@ -1444,7 +1742,11 @@
     const btn = document.getElementById("btn-cache-video-modal");
     if (!btn || !state.activeVideo) return;
     const isCached = Boolean(state.cachedMediaMap[state.activeVideo.id]);
-    btn.textContent = isCached ? "✓ محفوظ بلا إنترنت" : "📥 حفظ للمشاهدة بلا إنترنت";
+    btn.innerHTML =
+      (isCached ? ICONS.check : ICONS.download) +
+      "<span>" +
+      (isCached ? "محفوظ بلا إنترنت" : "حفظ بلا إنترنت") +
+      "</span>";
     btn.className = "kid-btn " + (isCached ? "kid-btn-done" : "kid-btn-secondary");
   }
 
@@ -1521,7 +1823,7 @@
   }
 
   /* ============================================================================
-   * ٢. تبويب «📖 الحكايات المصورة» + قارئ ملء الشاشة وأزرار ٩٦×٩٦ + القارئ الصوتي
+   * ٢. تبويب «شجرة الحكايات المصورة» + قارئ الكتاب المفتوح وأزرار ٩٦×٩٦ + القارئ الصوتي
    * ============================================================================ */
   function getInstalledStories() {
     const raw =
@@ -1547,15 +1849,15 @@
     const stories = getInstalledStories();
 
     let html =
-      '<section class="hero-banner-card">' +
-      '<div class="hero-banner-copy">' +
-      '<h1 class="hero-banner-title">مكتبة الحكايات المصورة</h1>' +
-      '<p class="hero-banner-sub">قصص عربية مشكولة بالحركات الواضحة، مع قراءة صوتية هادئة وتقليب مريح.</p>' +
-      '<span class="hero-quota-pill">📖 ' +
-      toAr(stories.length) +
-      " حكايات في مكتبتك</span>" +
+      '<div class="room-container">' +
+      '<section class="room-split-header">' +
+      '<div class="room-split-copy">' +
+      '<h1 class="room-hero-title">مكتبة الحكايات المصورة</h1>' +
+      '<p class="room-hero-sub">قصص عربية مشكولة بالحركات الواضحة مع قراءة صوتية هادئة · ' + toAr(stories.length) + " حكايات</p>" +
       "</div>" +
-      '<img class="hero-banner-img" src="/assets/art/stories.jpg" alt="مكتبة الحكايات المصورة">' +
+      '<div class="room-vignette-frame">' +
+      '<img class="room-vignette-img" src="/assets/world/room_stories.png" alt="مكتبة شجرة الحكايات">' +
+      "</div>" +
       "</section>";
 
     if (stories.length === 0) {
@@ -1568,44 +1870,34 @@
       html += '<div class="cards-grid">';
       stories.forEach(function (st) {
         const pageCount = Array.isArray(st.pages) ? st.pages.length : 0;
-        const badgeText = st.pdfUrl && pageCount === 0 ? "ملف مصور" : toAr(pageCount) + " صفحات";
+        const countLabel = st.pdfUrl && pageCount === 0 ? "ملف مصور" : toAr(pageCount) + " صفحات";
+        const catLabel = st.category || "حكاية مصورة";
         html +=
-          '<article class="media-card">' +
-          '<div class="media-thumb-wrap" data-open-story="' +
+          '<button type="button" class="media-card-btn" data-open-story="' +
           escapeHtml(st.id) +
-          '" role="button" tabindex="0" aria-label="فتح حكاية ' +
-          escapeHtml(st.title) +
           '">' +
-          '<img class="media-thumb" src="' +
+          '<img class="media-card-thumb" src="' +
           escapeHtml(st.coverUrl || "/assets/art/stories.jpg") +
           '" alt="' +
           escapeHtml(st.title) +
           '">' +
-          '<span class="media-badge-top">' +
-          escapeHtml(st.category || "حكاية مصورة") +
-          "</span>" +
-          '<span class="media-badge-bottom">📖 ' +
-          badgeText +
-          "</span>" +
-          "</div>" +
-          '<div class="media-card-body">' +
-          '<h3 class="media-card-title">' +
+          '<span class="media-card-copy">' +
+          '<span class="media-card-title">' +
           escapeHtml(st.title) +
-          "</h3>" +
-          '<p class="media-card-sub">' +
-          escapeHtml(st.subtitle || "اضغط لبدء القراءة الممتعة") +
-          "</p>" +
-          "</div>" +
-          '<div class="media-card-actions">' +
-          '<button type="button" class="kid-btn kid-btn-brand" data-open-story="' +
-          escapeHtml(st.id) +
-          '">📖 اقرأ الحكاية</button>' +
-          "</div>" +
-          "</article>";
+          "</span>" +
+          '<span class="media-card-sub">' +
+          escapeHtml(st.subtitle || "اقرأ الحكاية المصورة") +
+          "</span>" +
+          '<span class="media-card-meta">' +
+          escapeHtml(catLabel) + " · " + countLabel +
+          "</span>" +
+          "</span>" +
+          "</button>";
       });
       html += "</div>";
     }
 
+    html += "</div>";
     stage.innerHTML = html;
 
     const storyBtns = stage.querySelectorAll("[data-open-story]");
@@ -1620,6 +1912,13 @@
     }
   }
 
+  function setNarrateButtonUi(active) {
+    const iconEl = document.getElementById("btn-narrate-icon");
+    const lbl = document.getElementById("btn-narrate-label");
+    if (iconEl) iconEl.innerHTML = active ? ICONS.stop : ICONS.speaker;
+    if (lbl) lbl.textContent = active ? "إيقاف الاستماع" : "استمع للقصة";
+  }
+
   function stopNarration() {
     state.isNarrating = false;
     try {
@@ -1627,8 +1926,7 @@
         window.speechSynthesis.cancel();
       }
     } catch (_e) {}
-    const lbl = document.getElementById("btn-narrate-label");
-    if (lbl) lbl.textContent = "🔊 استمع للقصة";
+    setNarrateButtonUi(false);
   }
 
   function toggleStoryNarration() {
@@ -1664,18 +1962,15 @@
 
       utter.onend = function () {
         state.isNarrating = false;
-        const lbl = document.getElementById("btn-narrate-label");
-        if (lbl) lbl.textContent = "🔊 استمع للقصة";
+        setNarrateButtonUi(false);
       };
       utter.onerror = function () {
         state.isNarrating = false;
-        const lbl = document.getElementById("btn-narrate-label");
-        if (lbl) lbl.textContent = "🔊 استمع للقصة";
+        setNarrateButtonUi(false);
       };
 
       state.isNarrating = true;
-      const lbl = document.getElementById("btn-narrate-label");
-      if (lbl) lbl.textContent = "⏹ إيقاف الاستماع";
+      setNarrateButtonUi(true);
       window.speechSynthesis.speak(utter);
     } catch (_err) {
       showToast("تعذر تشغيل القارئ الصوتي");
@@ -1699,6 +1994,7 @@
 
     const pages = Array.isArray(story.pages) ? story.pages : [];
     const visualFrame = document.getElementById("story-visual-frame");
+    const prosePanel = document.querySelector(".story-prose-panel");
     const imgEl = document.getElementById("story-page-img");
     const pdfFrame = document.getElementById("story-pdf-frame");
     const textEl = document.getElementById("story-page-text");
@@ -1707,22 +2003,23 @@
     const nextLabel = document.getElementById("btn-story-next-label");
     const narrateBtn = document.getElementById("btn-narrate-story");
 
-    // دعم ملفات PDF المرفوعة من ولي الأمر
     if (story.pdfUrl && pages.length === 0) {
       visualFrame.hidden = true;
+      if (prosePanel) prosePanel.hidden = true;
       textEl.hidden = true;
       narrateBtn.hidden = true;
       pdfFrame.hidden = false;
       pdfFrame.src = story.pdfUrl;
       counterEl.textContent = "ملف القصة المصورة";
       prevBtn.disabled = true;
-      nextLabel.textContent = "إتمام ✨";
+      nextLabel.textContent = "إتمام";
       return;
     }
 
     pdfFrame.hidden = true;
     pdfFrame.removeAttribute("src");
     visualFrame.hidden = false;
+    if (prosePanel) prosePanel.hidden = false;
     textEl.hidden = false;
     narrateBtn.hidden = false;
 
@@ -1731,12 +2028,12 @@
     const page = pages[idx] || { img: story.coverUrl || "/assets/art/stories.jpg", text: story.subtitle || "" };
 
     imgEl.src = page.img || story.coverUrl || "/assets/art/stories.jpg";
-    imgEl.alt = story.title + " — صفحة " + toAr(idx + 1);
+    imgEl.alt = story.title + " · صفحة " + toAr(idx + 1);
     textEl.textContent = page.text || "";
     counterEl.textContent = "صفحة " + toAr(idx + 1) + " من " + toAr(total);
 
     prevBtn.disabled = idx === 0;
-    nextLabel.textContent = idx >= total - 1 ? "إتمام ✨" : "التالي";
+    nextLabel.textContent = idx >= total - 1 ? "إتمام" : "التالي";
   }
 
   function finishCurrentStory() {
@@ -1747,7 +2044,7 @@
       story: state.activeStory.id
     });
     closeStoryModal();
-    showToast("🌿 أحسنت القراءة! أتممت حكاية «" + finishedTitle + "»");
+    showToast("أحسنت القراءة! أتممت حكاية «" + finishedTitle + "»");
   }
 
   function closeStoryModal() {
@@ -1759,25 +2056,37 @@
   }
 
   /* ============================================================================
-   * ٣. تبويب «🎮 الألعاب الهادئة» (تُعرض فقط الألعاب المفعّلة من ولي الأمر)
+   * ٣. تبويب «ركن الألعاب الهادئة» (تُعرض فقط الألعاب المفعّلة وتُوقف في وضع السكينة)
    * ============================================================================ */
   function renderGamesTab() {
     const stage = document.getElementById("main-stage");
+
+    if (isQuietMode()) {
+      renderQuietOrRestCard({
+        img: "/assets/art/night.jpg",
+        alt: "مشهد سكينة المساء الهادئ",
+        title: "ركن الألعاب في وقت سكينة",
+        desc: "الحديقة في وقت السكينة الهادئ الآن. استمتع بقراءة حكاية جميلة أو تفقد بذورك اليومية.",
+        allowGames: false
+      });
+      return;
+    }
+
     const enabledGames =
       state.config && state.config.catalog && Array.isArray(state.config.catalog.games)
         ? state.config.catalog.games
         : [];
 
     let html =
-      '<section class="hero-banner-card">' +
-      '<div class="hero-banner-copy">' +
-      '<h1 class="hero-banner-title">ركن الألعاب الهادئة</h1>' +
-      '<p class="hero-banner-sub">ألعاب ذكاء ورسم وحروف وهندسة تعمل بلا إنترنت، دون عدادات ضغط أو ضجيج.</p>' +
-      '<span class="hero-quota-pill">🎮 ' +
-      toAr(enabledGames.length) +
-      " ألعاب متاحة في حديقتك</span>" +
+      '<div class="room-container">' +
+      '<section class="room-split-header">' +
+      '<div class="room-split-copy">' +
+      '<h1 class="room-hero-title">ركن الألعاب الهادئة</h1>' +
+      '<p class="room-hero-sub">ألعاب ذكاء ورسم وحروف وهندسة بلا عدادات ضغط · ' + toAr(enabledGames.length) + " ألعاب متاحة</p>" +
       "</div>" +
-      '<img class="hero-banner-img" src="/assets/art/drawing.jpg" alt="ركن الألعاب الهادئة">' +
+      '<div class="room-vignette-frame">' +
+      '<img class="room-vignette-img" src="/assets/world/room_playroom.jpg" alt="ركن الألعاب الخشبي الدافئ">' +
+      "</div>" +
       "</section>";
 
     if (enabledGames.length === 0) {
@@ -1789,43 +2098,34 @@
     } else {
       html += '<div class="cards-grid">';
       enabledGames.forEach(function (g) {
+        const catLabel = g.category || "لعبة هادئة";
+        const ageLabel = toAr(g.ageRange || "٤–١٠ سنوات");
         html +=
-          '<article class="media-card">' +
-          '<div class="media-thumb-wrap" data-open-game="' +
+          '<button type="button" class="media-card-btn" data-open-game="' +
           escapeHtml(g.id) +
-          '" role="button" tabindex="0" aria-label="فتح لعبة ' +
-          escapeHtml(g.title) +
           '">' +
-          '<img class="media-thumb" src="' +
+          '<img class="media-card-thumb" src="' +
           escapeHtml(g.coverUrl || "/assets/art/garden.jpg") +
           '" alt="' +
           escapeHtml(g.title) +
           '">' +
-          '<span class="media-badge-top">' +
-          escapeHtml(g.category || "لعبة هادئة") +
-          "</span>" +
-          '<span class="media-badge-bottom">' +
-          escapeHtml(toAr(g.ageRange || "٤–١٠ سنوات")) +
-          "</span>" +
-          "</div>" +
-          '<div class="media-card-body">' +
-          '<h3 class="media-card-title">' +
+          '<span class="media-card-copy">' +
+          '<span class="media-card-title">' +
           escapeHtml(g.title) +
-          "</h3>" +
-          '<p class="media-card-sub">' +
+          "</span>" +
+          '<span class="media-card-sub">' +
           escapeHtml(g.subtitle || "نشاط ممتع وهادئ بلا إنترنت") +
-          "</p>" +
-          "</div>" +
-          '<div class="media-card-actions">' +
-          '<button type="button" class="kid-btn kid-btn-brand" data-open-game="' +
-          escapeHtml(g.id) +
-          '">🎮 ابدأ اللعب</button>' +
-          "</div>" +
-          "</article>";
+          "</span>" +
+          '<span class="media-card-meta">' +
+          escapeHtml(catLabel) + " · " + escapeHtml(ageLabel) +
+          "</span>" +
+          "</span>" +
+          "</button>";
       });
       html += "</div>";
     }
 
+    html += "</div>";
     stage.innerHTML = html;
 
     const gameBtns = stage.querySelectorAll("[data-open-game]");
@@ -1841,6 +2141,10 @@
   }
 
   function openGameModal(gameItem) {
+    if (isQuietMode()) {
+      renderGamesTab();
+      return;
+    }
     closeGameModal();
     const slug =
       window.HadaiqGames && window.HadaiqGames.resolveGameSlug
@@ -1909,7 +2213,7 @@
   }
 
   /* ============================================================================
-   * ٤. تبويب «🌱 بذوري ومهامي» (استجابة ٠ ملي ثانية + نمو دائم لا يذبل أبداً!)
+   * ٤. تبويب «أحواض بذوري» (استجابة ٠ ملي ثانية + نمو دائم لا يذبل أبداً!)
    * ============================================================================ */
   function getSproutMapKey(childId) {
     return "hadaiq_kid_sprouts_" + childId;
@@ -1962,9 +2266,8 @@
         ? state.config.confirmed[nowParts.dateStr]
         : [];
 
-    // إذا أكّدها الأهل اليوم فهي مكتملة ومباركة
     if (confirmedToday.indexOf(taskId) !== -1) {
-      showToast("✨ هذه المهمة مباركة وأكّدها أهلك اليوم!");
+      showToast("هذه المهمة مباركة وأكّدها أهلك اليوم!");
       return;
     }
 
@@ -1977,7 +2280,6 @@
       doneMap[taskId] = true;
       writeJsonLS(doneKey, doneMap);
 
-      // تنمو البذرة (0 -> 1 -> 2 -> 3) ولا تتراجع أو تذبل أبداً
       if (!grownTodayMap[taskId]) {
         growSproutStageOnce(childId, taskId);
         grownTodayMap[taskId] = true;
@@ -1991,7 +2293,6 @@
         task: taskId
       });
     } else {
-      // إلغاء علامة اليوم فقط عند اللمس بالخطأ — مع بقاء مرحلة النبتة دون أي انكماش!
       delete doneMap[taskId];
       writeJsonLS(doneKey, doneMap);
       queueEvent({
@@ -2026,18 +2327,18 @@
     });
 
     let html =
-      '<section class="seeds-header-card">' +
-      "<div>" +
-      '<h1 class="hero-banner-title" style="margin-bottom:0.3rem">🌱 بستان بذوري ومهامي — يوم ' +
-      weekdayAr +
-      "</h1>" +
-      '<p class="hero-banner-sub">كل مهمة جميلة تنجزها تسقي نبتتك فتنمو خطوة جديدة، ونباتات بستانك لا تذبل أبداً.</p>' +
+      '<div class="room-container">' +
+      '<section class="room-split-header">' +
+      '<div class="room-split-copy">' +
+      '<h1 class="room-hero-title">بستان بذوري ومهامي · يوم ' + weekdayAr + "</h1>" +
+      '<p class="room-hero-sub">كل مهمة جميلة تنجزها تسقي نبتتك فتنمو خطوة جديدة.</p>' +
+      '<span class="seeds-progress-text">' +
+      ICONS.check +
+      "<span>أنجزت اليوم " + toAr(completedCount) + " من " + toAr(tasks.length) + "</span>" +
+      "</span>" +
       "</div>" +
-      '<div class="seeds-progress-badge">' +
-      "أنجزت اليوم " +
-      toAr(completedCount) +
-      " من " +
-      toAr(tasks.length) +
+      '<div class="room-vignette-frame">' +
+      '<img class="room-vignette-img" src="/assets/world/room_beds.png" alt="أحواض البستان المرفوعة">' +
       "</div>" +
       "</section>";
 
@@ -2070,18 +2371,18 @@
           '" aria-pressed="' +
           (isDone ? "true" : "false") +
           '">' +
-          '<img class="seed-task-icon" src="/assets/tasks/' +
-          iconKey +
-          '.png" alt="">' +
+          '<div class="seed-task-icon-box">' +
+          '<img class="seed-task-icon" src="/assets/tasks/' + iconKey + '.png" alt="">' +
+          "</div>" +
           '<div class="seed-bed-info">' +
           '<span class="seed-bed-title">' +
           escapeHtml(task.title) +
           "</span>" +
-          '<span class="seed-bed-status">' +
-          (isDone ? "✓ سُقيت البذرة اليوم بنجاح" : "المس الحوض عند إتمام المهمة") +
-          "</span>" +
+          (isDone
+            ? '<span class="seed-bed-status">' + ICONS.check + "<span>سُقيت البذرة اليوم</span></span>"
+            : "") +
           (isConfirmed
-            ? '<span class="parent-confirmed-badge">أكّدها أهلي ✨</span>'
+            ? '<span class="parent-confirmed-note">' + ICONS.star + "<span>أكّدها أهلي</span></span>"
             : "") +
           "</div>" +
           '<div class="seed-sprout-box">' +
@@ -2099,6 +2400,7 @@
       html += "</div>";
     }
 
+    html += "</div>";
     stage.innerHTML = html;
 
     const bedBtns = stage.querySelectorAll("[data-seed-task]");
@@ -2119,12 +2421,23 @@
   }
 
   function bindGlobalUiControls() {
-    // أزرار شاشة الاقتران
     document.getElementById("btn-refresh-pair").addEventListener("click", function () {
       startNewPairingCode();
     });
     document.getElementById("btn-preview-offline").addEventListener("click", function () {
       enterPreviewMode();
+    });
+
+    // شريط رسائل الأسرة
+    document.getElementById("btn-speak-ticker").addEventListener("click", function () {
+      const txtEl = document.getElementById("ticker-text");
+      if (txtEl && txtEl.textContent) {
+        speakArabicNote(txtEl.textContent);
+      }
+    });
+    document.getElementById("btn-dismiss-ticker").addEventListener("click", function () {
+      const id = this.getAttribute("data-msg-id");
+      if (id) dismissParentMessage(id);
     });
 
     // أزرار مشغّل الفيديو
@@ -2134,18 +2447,17 @@
     });
     document.getElementById("btn-video-play").addEventListener("click", function () {
       const videoEl = document.getElementById("kid-video-el");
-      const playLabel = document.getElementById("btn-video-play-label");
       if (videoEl.dataset.simMode === "1") {
         const playing = videoEl.dataset.simPlaying === "1";
         if (playing) {
           videoEl.dataset.simPlaying = "0";
-          playLabel.textContent = "▶ تشغيل";
+          setVideoPlayButtonUi(false, false);
         } else {
           if (Number(videoEl.dataset.simCurrent || 0) >= Number(videoEl.dataset.simTotal || 180)) {
             videoEl.dataset.simCurrent = "0";
           }
           videoEl.dataset.simPlaying = "1";
-          playLabel.textContent = "⏸ إيقاف مؤقت";
+          setVideoPlayButtonUi(true, false);
         }
         return;
       }
@@ -2225,7 +2537,7 @@
 
     // مراقبة حالة الشبكة وعودة الجهاز من السكون
     window.addEventListener("online", async function () {
-      renderShellHeader();
+      renderShellChrome();
       if (state.token && !state.isPreview) {
         await flushOutbox();
         await syncChildConfig();
@@ -2235,7 +2547,7 @@
     });
 
     window.addEventListener("offline", function () {
-      renderShellHeader();
+      renderShellChrome();
     });
 
     window.addEventListener("pagehide", function () {
@@ -2280,7 +2592,7 @@
       }
     }, 60000);
 
-    // إذا كان مقترناً ولديه نسخة محفوظة محلياً، يقلع فوراً في ٠ ملي ثانية حتى في وضع الطيران!
+    // إذا كان مقترناً ولديه نسخة محفوظة محلياً، يقلع فوراً في ٠ ملي ثانية حتى في وضع الطيران
     if (state.token) {
       const cachedCfg = readJsonLS(LS_CONFIG, null);
       if (cachedCfg && cachedCfg.paired !== false) {
@@ -2290,7 +2602,6 @@
         await syncChildConfig();
         return;
       }
-      // لا يوجد كاش محلي بعد — نجلب الإعدادات من الخادم
       await flushOutbox();
       const ok = await syncChildConfig();
       if (ok && state.config) {

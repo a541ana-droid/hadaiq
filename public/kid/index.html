@@ -17,80 +17,131 @@
 <body>
   <!-- ١. شاشة الاقتران الهادئة (تظهر فقط عند عدم الاقتران — بلا أي إعدادات مخفية) -->
   <section id="pairing-screen" class="pairing-screen" hidden aria-labelledby="pairing-heading">
+    <div class="pairing-backdrop" aria-hidden="true">
+      <img class="pairing-bg-img" src="/assets/art/night.jpg" alt="">
+      <div class="pairing-bg-vignette"></div>
+    </div>
+
     <div class="pairing-card">
-      <div class="pairing-illustration" aria-hidden="true">
-        <svg viewBox="0 0 120 120" width="84" height="84" role="img" aria-label="فانوس ونبتة">
-          <rect x="8" y="8" width="104" height="104" rx="28" fill="#211A16" stroke="#FF9A3C" stroke-width="3"/>
-          <path d="M60 22 L72 34 L48 34 Z" fill="#FF9A3C"/>
-          <rect x="44" y="34" width="32" height="6" rx="3" fill="#D9C8B4"/>
-          <path d="M46 40 L74 40 L78 74 L42 74 Z" fill="#372C25" stroke="#FF9A3C" stroke-width="2.5"/>
-          <circle cx="60" cy="57" r="9" fill="#FFC94A"/>
-          <rect x="40" y="74" width="40" height="7" rx="3.5" fill="#FF9A3C"/>
-          <path d="M60 98 L60 85" stroke="#46D3B4" stroke-width="3.5" stroke-linecap="round"/>
-          <path d="M60 91 C50 91 46 84 46 84 C54 82 60 87 60 91 Z" fill="#46D3B4"/>
-          <path d="M60 91 C70 91 74 84 74 84 C66 82 60 87 60 91 Z" fill="#46D3B4"/>
-        </svg>
-      </div>
-      <h1 id="pairing-heading" class="pairing-title">ربط جهاز الحديقة</h1>
-      <p class="pairing-desc">
-        أعطِ هذا الرمز لأمّك أو أبيك لإدخاله في بوابة الأسرة فتفتح حديقتك الخاصة.
-      </p>
-
-      <div id="pairing-code-box" class="pairing-code-box" aria-live="polite">
-        <span id="pairing-code-text" class="pairing-code-digits">--- ---</span>
+      <div class="pairing-gate-hero">
+        <img class="pairing-gate-img" src="/assets/art/hero.jpg" alt="بوابة واحة حدائق">
+        <div class="pairing-gate-scrim" aria-hidden="true"></div>
+        <div class="pairing-crest-badge" aria-hidden="true">
+          <svg class="i-stroke" viewBox="0 0 24 24" width="32" height="32">
+            <path d="M12 21v-9"/>
+            <path d="M12 12c-4.5 0-7-3.2-7-6.5 3.6 0 6.2 2.2 7 6.5Z"/>
+            <path d="M12 14c4.5 0 7-3.2 7-6.5-3.6 0-6.2 2.2-7 6.5Z"/>
+            <path d="M6 21h12"/>
+          </svg>
+        </div>
       </div>
 
-      <p id="pairing-status-text" class="pairing-status" aria-live="polite">
-        جاري تحضير رمز الاقتران...
-      </p>
+      <div class="pairing-body">
+        <h1 id="pairing-heading" class="pairing-title">ربط جهاز الحديقة</h1>
+        <p class="pairing-desc">
+          أعطِ هذا الرمز لأمّك أو أبيك لإدخاله في جهاز أمّك أو أبيك فتفتح حديقتك الخاصة.
+        </p>
 
-      <div class="pairing-actions">
-        <button id="btn-refresh-pair" type="button" class="kid-btn kid-btn-secondary">
-          <span>🔄 إصدار رمز جديد</span>
-        </button>
-        <button id="btn-preview-offline" type="button" class="kid-btn kid-btn-preview" hidden>
-          <span>معاينة حديقة تجريبية أوفلاين</span>
-        </button>
+        <div id="pairing-code-box" class="pairing-code-box" aria-live="polite">
+          <span class="pairing-code-caption">رمز الربط (من اليسار إلى اليمين)</span>
+          <span id="pairing-code-text" class="pairing-code-digits" dir="ltr">--- ---</span>
+        </div>
+
+        <p id="pairing-status-text" class="pairing-status" aria-live="polite">
+          جاري تحضير رمز الربط...
+        </p>
+
+        <div class="pairing-actions">
+          <button id="btn-refresh-pair" type="button" class="kid-btn kid-btn-secondary">
+            <svg class="i-stroke" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+              <path d="M21 3v6h-6"/>
+            </svg>
+            <span>إصدار رمز جديد</span>
+          </button>
+          <button id="btn-preview-offline" type="button" class="kid-btn kid-btn-preview" hidden>
+            <svg class="i-stroke" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+              <path d="M12 20v-8"/>
+              <path d="M12 12c-4 0-6.5-2.8-6.5-6 3.2 0 5.6 1.8 6.5 6Z"/>
+              <path d="M12 14c4 0 6.5-2.8 6.5-6-3.2 0-5.6 1.8-6.5 6Z"/>
+            </svg>
+            <span>تجربة الحديقة بلا إنترنت</span>
+          </button>
+        </div>
       </div>
     </div>
   </section>
 
   <!-- ٢. هيكل حديقة الطفل المقترنة -->
   <div id="app-shell" class="app-shell" hidden>
-    <header class="top-bar" role="banner">
-      <div class="profile-pill">
-        <span id="child-color-dot" class="child-color-dot" aria-hidden="true"></span>
-        <span id="child-greeting" class="child-greeting">حديقتي</span>
-      </div>
+    <!-- شريط التنقل الجانبي في العرض / السفلي في الطول -->
+    <aside id="kid-rail" class="kid-rail" aria-label="التنقل بين أركان الحديقة">
+      <div id="child-monogram" class="child-monogram" aria-label="ملف الطفل">ح</div>
+      <nav id="kid-nav" class="kid-nav" aria-label="أركان الحديقة"></nav>
+    </aside>
 
-      <div class="top-status-cluster">
-        <span id="offline-indicator" class="status-pill status-offline" hidden>
-          <span>🌙 وضع بلا إنترنت</span>
-        </span>
-        <span id="preview-indicator" class="status-pill status-preview" hidden>
-          <span>🌿 معاينة تجريبية</span>
-        </span>
-        <span id="clock-pill" class="status-pill clock-pill" aria-label="الساعة الحالية">--:--</span>
-      </div>
-    </header>
-
+    <!-- مساحة المشهد الرئيسي -->
     <main id="main-stage" class="main-stage" tabindex="-1">
       <!-- تُركّب هنا فقط الواجهة المسموحة في config.places -->
     </main>
 
-    <!-- شريط التنقل السفلي (الطبقة الأولى للحماية: لا يُرسم أي تبويب غير مفعّل) -->
-    <nav id="kid-nav" class="kid-nav" aria-label="أركان الحديقة"></nav>
+    <!-- شريط رسائل الأسرة السفلي في العرض / العلوي في الطول -->
+    <footer id="family-ticker" class="family-ticker" role="contentinfo" aria-label="رسائل الأسرة والوقت">
+      <span class="ticker-prefix">
+        <svg class="i-stroke" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+          <rect x="3" y="5" width="18" height="14" rx="2.5"/>
+          <path d="M3.5 6.5 12 13l8.5-6.5"/>
+        </svg>
+        <span>من أهلك:</span>
+      </span>
+
+      <p id="ticker-text" class="ticker-text">مرحباً بك في حديقتك الهادئة</p>
+
+      <button id="btn-speak-ticker" type="button" class="ticker-speak-btn" aria-label="استماع لرسالة أهلك">
+        <svg class="i-stroke" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+          <polygon points="11 5 6 9 3 9 3 15 6 15 11 19 11 5"/>
+          <path d="M15.5 8.5a5 5 0 0 1 0 7"/>
+          <path d="M18.5 6a9 9 0 0 1 0 12"/>
+        </svg>
+        <span>استماع</span>
+      </button>
+
+      <button id="btn-dismiss-ticker" type="button" class="ticker-ack-btn" hidden aria-label="تأكيد قراءة الرسالة">
+        <svg class="i-stroke" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <path d="M20 6 9 17l-5-5"/>
+        </svg>
+        <span>قرأتها</span>
+      </button>
+
+      <div class="ticker-meta-cluster">
+        <span id="offline-indicator" class="ticker-state-pill is-offline" hidden>
+          <svg class="i-stroke" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+            <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/>
+          </svg>
+          <span>بلا إنترنت</span>
+        </span>
+        <span id="clock-pill" class="ticker-clock" aria-label="الساعة الحالية">--:--</span>
+      </div>
+    </footer>
   </div>
 
   <!-- ٣. مشغّل الفيديو المدمج الخالي من المشتتات -->
   <section id="video-modal" class="fullscreen-overlay" hidden aria-label="مشغّل المشاهدة الهادئة">
     <div class="overlay-topbar">
       <button id="btn-close-video" type="button" class="kid-btn kid-btn-surface">
-        <span>➔ رجوع للقنوات</span>
+        <svg class="i-stroke" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+          <path d="M9 18l6-6-6-6"/>
+        </svg>
+        <span>رجوع للمسرح</span>
       </button>
       <h2 id="video-modal-title" class="overlay-title">المشاهدة</h2>
       <button id="btn-cache-video-modal" type="button" class="kid-btn kid-btn-secondary">
-        <span>📥 حفظ للمشاهدة بلا إنترنت</span>
+        <svg class="i-stroke" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+          <path d="M12 3v12"/>
+          <path d="m7 10 5 5 5-5"/>
+          <path d="M4 19h16"/>
+        </svg>
+        <span>حفظ بلا إنترنت</span>
       </button>
     </div>
 
@@ -100,15 +151,28 @@
     </div>
 
     <div id="video-controls-bar" class="video-controls-bar">
-      <div class="video-Buttons-row">
+      <div class="video-buttons-row">
         <button id="btn-video-rw" type="button" class="kid-btn kid-btn-surface" aria-label="ترجيع عشر ثوانٍ">
-          <span>⏪ ١٠ ث</span>
+          <svg class="i-stroke" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path d="M11 19l-7-7 7-7"/>
+            <path d="M20 19l-7-7 7-7"/>
+          </svg>
+          <span>١٠ ث</span>
         </button>
         <button id="btn-video-play" type="button" class="kid-btn kid-btn-brand btn-play-main">
-          <span id="btn-video-play-label">▶ تشغيل</span>
+          <span id="btn-video-play-icon" class="btn-icon-slot" aria-hidden="true">
+            <svg class="i-stroke" viewBox="0 0 24 24" width="24" height="24">
+              <polygon points="6 4 20 12 6 20 6 4"/>
+            </svg>
+          </span>
+          <span id="btn-video-play-label">تشغيل</span>
         </button>
         <button id="btn-video-ff" type="button" class="kid-btn kid-btn-surface" aria-label="تقديم عشر ثوانٍ">
-          <span>١٠ ث ⏩</span>
+          <span>١٠ ث</span>
+          <svg class="i-stroke" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path d="M13 19l7-7-7-7"/>
+            <path d="M4 19l7-7-7-7"/>
+          </svg>
         </button>
       </div>
 
@@ -121,34 +185,50 @@
   </section>
 
   <!-- ٤. قارئ الحكايات المصورة بملء الشاشة وأزرار تقليب ٩٦×٩٦ بكسل -->
-  <section id="story-modal" class="fullscreen-overlay" hidden aria-label="قارئ الحكايات المصورة">
+  <section id="story-modal" class="fullscreen-overlay story-modal-shell" hidden aria-label="قارئ الحكايات المصورة">
     <div class="overlay-topbar">
       <button id="btn-close-story" type="button" class="kid-btn kid-btn-surface">
-        <span>➔ رجوع للحكايات</span>
+        <svg class="i-stroke" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+          <path d="M9 18l6-6-6-6"/>
+        </svg>
+        <span>رجوع للحكايات</span>
       </button>
       <h2 id="story-modal-title" class="overlay-title">الحكاية</h2>
       <button id="btn-narrate-story" type="button" class="kid-btn kid-btn-done">
-        <span id="btn-narrate-label">🔊 استمع للقصة</span>
+        <span id="btn-narrate-icon" class="btn-icon-slot" aria-hidden="true">
+          <svg class="i-stroke" viewBox="0 0 24 24" width="22" height="22">
+            <polygon points="11 5 6 9 3 9 3 15 6 15 11 19 11 5"/>
+            <path d="M15.5 8.5a5 5 0 0 1 0 7"/>
+            <path d="M18.5 6a9 9 0 0 1 0 12"/>
+          </svg>
+        </span>
+        <span id="btn-narrate-label">استمع للقصة</span>
       </button>
     </div>
 
     <div id="story-reader-body" class="story-reader-body">
       <button id="btn-story-prev" type="button" class="story-turn-btn" aria-label="الصفحة السابقة">
-        <span class="turn-arrow" aria-hidden="true">❯</span>
+        <svg class="i-stroke turn-svg" viewBox="0 0 24 24" width="32" height="32" aria-hidden="true">
+          <path d="M9 18l6-6-6-6"/>
+        </svg>
         <span class="turn-text">السابق</span>
       </button>
 
-      <article class="story-page-card" aria-live="polite">
+      <article class="story-book-spread" aria-live="polite">
         <div id="story-visual-frame" class="story-visual-frame">
           <img id="story-page-img" class="story-page-img" src="/assets/art/stories.jpg" alt="لوحة الحكاية">
         </div>
         <iframe id="story-pdf-frame" class="story-pdf-frame" hidden title="ملف القصة المصورة" sandbox="allow-scripts allow-same-origin"></iframe>
-        <p id="story-page-text" class="story-page-text"></p>
-        <div id="story-page-counter" class="story-page-counter">صفحة ١ من ١</div>
+        <div class="story-prose-panel">
+          <p id="story-page-text" class="story-page-text"></p>
+          <div id="story-page-counter" class="story-page-counter">صفحة ١ من ١</div>
+        </div>
       </article>
 
       <button id="btn-story-next" type="button" class="story-turn-btn story-turn-next" aria-label="الصفحة التالية">
-        <span class="turn-arrow" aria-hidden="true">❮</span>
+        <svg class="i-stroke turn-svg" viewBox="0 0 24 24" width="32" height="32" aria-hidden="true">
+          <path d="M15 18l-6-6 6-6"/>
+        </svg>
         <span id="btn-story-next-label" class="turn-text">التالي</span>
       </button>
     </div>
@@ -156,12 +236,15 @@
 
   <!-- ٥. مسرح الألعاب الهادئة بملء الشاشة -->
   <section id="game-modal" class="fullscreen-overlay" hidden aria-label="مسرح اللعب الهادئ">
-    <div class="overlay-topbar">
+    <div class="overlay-topbar overlay-topbar-game">
       <button id="btn-close-game" type="button" class="kid-btn kid-btn-surface">
-        <span>➔ رجوع للألعاب</span>
+        <svg class="i-stroke" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+          <path d="M9 18l6-6-6-6"/>
+        </svg>
+        <span>رجوع للألعاب</span>
       </button>
       <h2 id="game-modal-title" class="overlay-title">اللعب الهادئ</h2>
-      <span id="game-modal-badge" class="status-pill">🌿 بلا عجلة</span>
+      <span class="topbar-spacer" aria-hidden="true"></span>
     </div>
     <div id="game-mount" class="game-mount"></div>
   </section>

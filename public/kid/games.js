@@ -45,15 +45,47 @@
     }
   }
 
+  function svgIcon(paths, size) {
+    const s = size || 20;
+    return (
+      '<svg class="i-stroke" viewBox="0 0 24 24" width="' +
+      s +
+      '" height="' +
+      s +
+      '" aria-hidden="true">' +
+      paths +
+      "</svg>"
+    );
+  }
+
+  const UI_ICONS = {
+    refresh: svgIcon('<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>', 20),
+    sprout: svgIcon('<path d="M12 21v-9"/><path d="M12 12c-4.5 0-7-3.2-7-6.5 3.6 0 6.2 2.2 7 6.5Z"/><path d="M12 14c4.5 0 7-3.2 7-6.5-3.6 0-6.2 2.2-7 6.5Z"/>', 20),
+    spark: svgIcon('<path d="M12 3v4"/><path d="M12 17v4"/><path d="M3 12h4"/><path d="M17 12h4"/><path d="m6.3 6.3 2.8 2.8"/><path d="m14.9 14.9 2.8 2.8"/><path d="m17.7 6.3-2.8 2.8"/><path d="m9.1 14.9-2.8 2.8"/>', 20),
+    speaker: svgIcon('<polygon points="11 5 6 9 3 9 3 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 6a9 9 0 0 1 0 12"/>', 20),
+    broom: svgIcon('<path d="M5 19l6-6"/><path d="M14 4l6 6-7 7-6-6 7-7Z"/><path d="M3 21h8"/>', 20),
+    save: svgIcon('<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/>', 20),
+    chevronNext: svgIcon('<path d="M15 18l-6-6 6-6"/>', 20),
+    star: svgIcon('<polygon points="12 3 14.9 8.9 21.4 9.8 16.7 14.4 17.8 20.9 12 17.8 6.2 20.9 7.3 14.4 2.6 9.8 9.1 8.9 12 3"/>', 20),
+    stampRosette: svgIcon('<rect x="5" y="5" width="14" height="14"/><rect x="5" y="5" width="14" height="14" transform="rotate(45 12 12)"/>', 20),
+    stampLeaf: svgIcon('<path d="M12 20c5-3 7-8 7-14-6 0-11 2-14 7 0 4 3 7 7 7Z"/><path d="M12 20V9"/>', 20),
+    stampCrescent: svgIcon('<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a6.8 6.8 0 0 0 10.5 10.5Z"/>', 20),
+    stampArch: svgIcon('<path d="M5 20V11c0-4 3-7 7-8 4 1 7 4 7 8v9Z"/>', 20),
+    stampWave: svgIcon('<path d="M3 10c2.5-3 5.5-3 8 0s5.5 3 8 0"/><path d="M3 16c2.5-3 5.5-3 8 0s5.5 3 8 0"/>', 20),
+    stampFlower: svgIcon('<circle cx="12" cy="12" r="2.5"/><circle cx="12" cy="6" r="2.2"/><circle cx="17" cy="9.5" r="2.2"/><circle cx="17" cy="14.5" r="2.2"/><circle cx="12" cy="18" r="2.2"/><circle cx="7" cy="14.5" r="2.2"/><circle cx="7" cy="9.5" r="2.2"/>', 20)
+  };
+
   /* ============================================================================
    * رسوم نباتية وهندسية خالية ١٠٠٪ من أي وجوه أو عيون أو شخصيات
    * ============================================================================ */
   const BOTANICAL_SVGS = {
     backPattern:
-      '<svg viewBox="0 0 96 96" width="66" height="66" aria-hidden="true">' +
-      '<rect x="6" y="6" width="84" height="84" rx="18" fill="#211A16" stroke="#665143" stroke-width="2.5"/>' +
-      '<polygon points="48,18 56,38 78,38 60,51 67,72 48,59 29,72 36,51 18,38 40,38" fill="none" stroke="#FF9A3C" stroke-width="2.5" stroke-linejoin="round"/>' +
-      '<circle cx="48" cy="48" r="7" fill="#46D3B4"/>' +
+      '<svg viewBox="0 0 96 96" width="84" height="84" aria-hidden="true">' +
+      '<rect x="6" y="6" width="84" height="84" rx="20" fill="#211A16" stroke="#665143" stroke-width="2.5"/>' +
+      '<rect x="14" y="14" width="68" height="68" rx="14" fill="none" stroke="#4A3B31" stroke-width="1.5"/>' +
+      '<polygon points="48,18 57,37 78,37 61,50 67,71 48,58 29,71 35,50 18,37 39,37" fill="none" stroke="#FF9A3C" stroke-width="2.5" stroke-linejoin="round"/>' +
+      '<circle cx="48" cy="48" r="10" fill="#2A221D" stroke="#46D3B4" stroke-width="2.5"/>' +
+      '<circle cx="48" cy="48" r="4" fill="#46D3B4"/>' +
       "</svg>",
 
     sprout:
@@ -239,17 +271,23 @@
         '<button type="button" class="filter-pill ' + (cardCount === 6 ? "is-active" : "") + '" data-level="6">٦ بطاقات</button>' +
         '<button type="button" class="filter-pill ' + (cardCount === 12 ? "is-active" : "") + '" data-level="12">١٢ بطاقة</button>' +
         "</div>" +
-        '<div style="display:flex;align-items:center;gap:0.65rem;flex-wrap:wrap">' +
-        '<span class="status-pill">الأزواج المكتشفة: ' + toAr(matchedPairs) + " من " + toAr(totalPairs) + "</span>" +
-        '<button type="button" class="kid-btn kid-btn-surface" data-action="restart">🔄 جولة جديدة</button>' +
+        '<div style="display:flex;align-items:center;gap:0.85rem;flex-wrap:wrap">' +
+        '<span class="game-counter-text">الأزواج المكتشفة: ' + toAr(matchedPairs) + " من " + toAr(totalPairs) + "</span>" +
+        '<button type="button" class="kid-btn kid-btn-surface" data-action="restart">' +
+        UI_ICONS.refresh +
+        "<span>جولة جديدة</span></button>" +
         "</div>" +
         "</div>";
 
       if (allDone) {
         html +=
           '<div class="game-celebration-banner">' +
-          "<span>🌸 ما شاء الله! تفتّحت جميع بطاقات بستان الذاكرة بهدوء.</span>" +
-          '<button type="button" class="kid-btn kid-btn-done" data-action="restart">🌿 جولة جديدة</button>' +
+          '<span style="display:inline-flex;align-items:center;gap:0.5rem">' +
+          UI_ICONS.stampFlower +
+          "<span>ما شاء الله! تفتّحت جميع بطاقات بستان الذاكرة بهدوء.</span></span>" +
+          '<button type="button" class="kid-btn kid-btn-done" data-action="restart">' +
+          UI_ICONS.sprout +
+          "<span>جولة جديدة</span></button>" +
           "</div>";
       }
 
@@ -267,7 +305,7 @@
           '">' +
           (revealed
             ? card.svg + '<span class="memory-card-label">' + card.label + "</span>"
-            : BOTANICAL_SVGS.backPattern + '<span class="memory-card-label">حدائق</span>') +
+            : BOTANICAL_SVGS.backPattern) +
           "</button>";
       });
       html += "</div>";
@@ -443,7 +481,6 @@
     const r = sizeRadius;
 
     if (stampKey === "rosette") {
-      // نجمة إسلامية ثمانية
       for (let rot = 0; rot < 2; rot++) {
         ctx.save();
         ctx.rotate((rot * Math.PI) / 4);
@@ -454,7 +491,6 @@
       ctx.arc(0, 0, r * 0.24, 0, Math.PI * 2);
       ctx.fill();
     } else if (stampKey === "leaf") {
-      // ورقة نباتية بعروق
       ctx.beginPath();
       ctx.moveTo(0, r);
       ctx.quadraticCurveTo(-r * 0.9, 0, 0, -r);
@@ -469,14 +505,12 @@
       ctx.lineTo(r * 0.36, -r * 0.42);
       ctx.stroke();
     } else if (stampKey === "crescent") {
-      // هلال عربي متناسق
       ctx.beginPath();
       ctx.arc(0, 0, r * 0.85, 0.35 * Math.PI, 1.85 * Math.PI, false);
       ctx.arc(r * 0.32, -r * 0.12, r * 0.68, 1.78 * Math.PI, 0.45 * Math.PI, true);
       ctx.closePath();
       ctx.fill();
     } else if (stampKey === "arch") {
-      // قوس معماري مدبب
       ctx.beginPath();
       ctx.moveTo(-r * 0.72, r * 0.85);
       ctx.lineTo(-r * 0.72, -r * 0.05);
@@ -486,7 +520,6 @@
       ctx.closePath();
       ctx.stroke();
     } else if (stampKey === "wave") {
-      // موجة بحر هادئة مزدوجة
       for (let dy = -6; dy <= 6; dy += 12) {
         ctx.beginPath();
         ctx.moveTo(-r, dy);
@@ -495,7 +528,6 @@
         ctx.stroke();
       }
     } else if (stampKey === "flower") {
-      // زهرة سداسية هندسية
       for (let i = 0; i < 6; i++) {
         const ang = (i * Math.PI) / 3;
         const px = Math.cos(ang) * r * 0.52;
@@ -531,22 +563,24 @@
     ];
 
     const STAMPS = [
-      { id: "rosette", label: "✶ نجمة ثمانية" },
-      { id: "leaf", label: "🌿 ورقة شجر" },
-      { id: "crescent", label: "🌙 هلال" },
-      { id: "arch", label: "🏛 قوس معماري" },
-      { id: "wave", label: "🌊 موجة" },
-      { id: "flower", label: "✿ زهرة" }
+      { id: "rosette", label: "نجمة ثمانية", icon: UI_ICONS.stampRosette },
+      { id: "leaf", label: "ورقة شجر", icon: UI_ICONS.stampLeaf },
+      { id: "crescent", label: "هلال", icon: UI_ICONS.stampCrescent },
+      { id: "arch", label: "قوس معماري", icon: UI_ICONS.stampArch },
+      { id: "wave", label: "موجة", icon: UI_ICONS.stampWave },
+      { id: "flower", label: "زهرة", icon: UI_ICONS.stampFlower }
     ];
 
     const PAPER_BG = "#1E1713";
     let activeColor = COLORS[1].hex;
-    let activeMode = "mid"; // thin | mid | wide | eraser | stamp:<id>
+    let activeMode = "mid";
     let clearArmed = false;
     let clearTimer = null;
     let isDrawing = false;
     let lastPt = null;
     let savedList = [];
+
+    const clearLabelHtml = UI_ICONS.broom + "<span>مسح اللوحة</span>";
 
     container.innerHTML =
       '<div class="canvas-studio-layout">' +
@@ -560,11 +594,15 @@
       '<div class="game-toolbar">' +
       '<span id="cc-status" class="status-pill">اختر لوناً أو ختم زخرفة وارسم بهدوء</span>' +
       '<div style="display:flex;gap:0.6rem;flex-wrap:wrap">' +
-      '<button type="button" id="cc-clear-btn" class="kid-btn kid-btn-secondary">🧹 مسح اللوحة</button>' +
-      '<button type="button" id="cc-save-btn" class="kid-btn kid-btn-done">✨ حفظ لوحتي</button>' +
+      '<button type="button" id="cc-clear-btn" class="kid-btn kid-btn-secondary">' +
+      clearLabelHtml +
+      "</button>" +
+      '<button type="button" id="cc-save-btn" class="kid-btn kid-btn-done">' +
+      UI_ICONS.save +
+      "<span>حفظ لوحتي</span></button>" +
       "</div>" +
       "</div>" +
-      '<div>' +
+      "<div>" +
       '<h3 style="margin:0.2rem 0 0.6rem;font-size:1.05rem;color:var(--text-2)">لوحاتي المحفوظة بلا إنترنت (حتى ١٢ لوحة)</h3>' +
       '<div id="cc-gallery" class="saved-gallery-strip"></div>' +
       "</div>" +
@@ -646,8 +684,10 @@
           '" data-mode="' +
           modeId +
           '">' +
+          s.icon +
+          "<span>" +
           s.label +
-          "</button>";
+          "</span></button>";
       });
       toolsRow.innerHTML = tHtml;
 
@@ -798,13 +838,13 @@
         clearBtn.textContent = "تأكيد مسح اللوحة؟";
         clearTimer = setTimeout(function () {
           clearArmed = false;
-          clearBtn.textContent = "🧹 مسح اللوحة";
+          clearBtn.innerHTML = clearLabelHtml;
         }, 3500);
         return;
       }
       clearArmed = false;
       if (clearTimer) clearTimeout(clearTimer);
-      clearBtn.textContent = "🧹 مسح اللوحة";
+      clearBtn.innerHTML = clearLabelHtml;
       const rect = canvas.getBoundingClientRect();
       ctx.fillStyle = PAPER_BG;
       ctx.fillRect(0, 0, rect.width, rect.height);
@@ -818,7 +858,7 @@
         const labelAr = "لوحة " + toAr(now.getHours() % 12 || 12) + ":" + toAr(String(now.getMinutes()).padStart(2, "0"));
         savedList = await saveDrawingEntry(dataUrl, labelAr);
         renderGallery();
-        statusEl.textContent = "✨ حُفظت لوحتك في معرضك بلا إنترنت! (" + toAr(savedList.length) + " من ١٢)";
+        statusEl.textContent = "حُفظت لوحتك في معرضك بلا إنترنت (" + toAr(savedList.length) + " من ١٢)";
         if (callbacks && typeof callbacks.onRoundComplete === "function") {
           callbacks.onRoundComplete("calm-canvas");
         }
@@ -916,7 +956,6 @@
         return { ch: ch, origIdx: i };
       });
       scrambledTiles = shuffleArray(base);
-      // نتأكد ألا تظهر الكلمة مرتبة سلفاً
       if (
         scrambledTiles.every(function (t, i) {
           return t.ch === w.letters[i];
@@ -950,7 +989,7 @@
         chosenTileIndices.push(tileIdx);
         hintedTileIdx = -1;
         if (chosenTileIndices.length === w.letters.length) {
-          gentleFeedback = "🌱 أحسنت! أزهرت كلمة «" + w.vowelized + "» في بستانك.";
+          gentleFeedback = "أحسنت! أزهرت كلمة «" + w.vowelized + "» في بستانك.";
           speakArabicCalm(w.vowelized);
           if (callbacks && typeof callbacks.onRoundComplete === "function") {
             callbacks.onRoundComplete("arabic-garden");
@@ -981,7 +1020,7 @@
       for (let i = 0; i < scrambledTiles.length; i++) {
         if (chosenTileIndices.indexOf(i) === -1 && scrambledTiles[i].ch === expectedLetter) {
           hintedTileIdx = i;
-          gentleFeedback = "✨ أضاء الحرف المطلوب باللون العنبري.";
+          gentleFeedback = "أضاء الحرف المطلوب بلون البستان المميز.";
           render();
           break;
         }
@@ -997,9 +1036,16 @@
         '<div class="game-toolbar">' +
         '<span class="status-pill">الكلمة ' + toAr(wordIndex + 1) + " من " + toAr(WORDS.length) + "</span>" +
         '<div style="display:flex;gap:0.55rem;flex-wrap:wrap">' +
-        '<button type="button" class="kid-btn kid-btn-secondary" id="ag-hint-btn">✨ تلميح لطيف</button>' +
-        '<button type="button" class="kid-btn kid-btn-surface" id="ag-speak-btn">🔊 نطق الكلمة</button>' +
-        '<button type="button" class="kid-btn kid-btn-secondary" id="ag-next-top">الكلمة التالية ❯</button>' +
+        '<button type="button" class="kid-btn kid-btn-secondary" id="ag-hint-btn">' +
+        UI_ICONS.spark +
+        "<span>تلميح لطيف</span></button>" +
+        '<button type="button" class="kid-btn kid-btn-surface" id="ag-speak-btn">' +
+        UI_ICONS.speaker +
+        "<span>نطق الكلمة</span></button>" +
+        '<button type="button" class="kid-btn kid-btn-secondary" id="ag-next-top">' +
+        "<span>الكلمة التالية</span>" +
+        UI_ICONS.chevronNext +
+        "</button>" +
         "</div>" +
         "</div>";
 
@@ -1016,11 +1062,10 @@
         "</div>" +
         "</div>";
 
-      // خانات الحروف المرتبة من اليمين لليسار
       html += '<div class="word-slots-row" aria-label="خانات الكلمة">';
       for (let i = 0; i < w.letters.length; i++) {
         const filled = i < chosenTileIndices.length;
-        const ch = filled ? scrambledTiles[chosenTileIndices[i]].ch : "·";
+        const ch = filled ? scrambledTiles[chosenTileIndices[i]].ch : "؟";
         html +=
           '<button type="button" class="letter-slot-btn ' +
           (filled ? "is-filled" : "") +
@@ -1037,8 +1082,12 @@
       if (isComplete) {
         html +=
           '<div class="game-celebration-banner" style="width:100%;max-width:620px">' +
-          "<span>🌸 الكلمة المكتملة: " + w.vowelized + "</span>" +
-          '<button type="button" class="kid-btn kid-btn-done" id="ag-next-win">🌱 الكلمة التالية</button>' +
+          '<span style="display:inline-flex;align-items:center;gap:0.5rem">' +
+          UI_ICONS.stampFlower +
+          "<span>الكلمة المكتملة: " + w.vowelized + "</span></span>" +
+          '<button type="button" class="kid-btn kid-btn-done" id="ag-next-win">' +
+          UI_ICONS.sprout +
+          "<span>الكلمة التالية</span></button>" +
           "</div>";
       } else {
         html += '<div class="word-tiles-row" aria-label="حروف للاختيار">';
@@ -1195,7 +1244,7 @@
           return Boolean(placedIds[p.id]);
         });
         if (allPlaced) {
-          guideMsg = "✨ اكتمل تركيب «" + puzzle.title + "» بنجاح!";
+          guideMsg = "اكتمل تركيب «" + puzzle.title + "» بنجاح!";
           if (callbacks && typeof callbacks.onRoundComplete === "function") {
             callbacks.onRoundComplete("lantern-tangram");
           }
@@ -1230,17 +1279,21 @@
       if (allDone) {
         html +=
           '<div class="game-celebration-banner">' +
-          "<span>🌟 ما شاء الله! اكتملت فسيفساء «" + puzzle.title + "» الهندسية.</span>" +
-          '<button type="button" class="kid-btn kid-btn-done" id="tg-next-btn">الشكل التالي ❮</button>' +
+          '<span style="display:inline-flex;align-items:center;gap:0.5rem">' +
+          UI_ICONS.star +
+          "<span>ما شاء الله! اكتملت فسيفساء «" + puzzle.title + "» الهندسية.</span></span>" +
+          '<button type="button" class="kid-btn kid-btn-done" id="tg-next-btn">' +
+          "<span>الشكل التالي</span>" +
+          UI_ICONS.chevronNext +
+          "</button>" +
           "</div>";
       }
 
       html += '<div class="tangram-layout">';
 
-      // لوحة التركيب SVG
       html +=
         '<div class="tangram-board-card">' +
-        '<div style="display:flex;justify-content:space-between;align-items:center;width:100%;max-width:480px;gap:0.5rem;flex-wrap:wrap">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;width:100%;max-width:460px;gap:0.5rem;flex-wrap:wrap">' +
         '<span class="status-pill">' + guideMsg + "</span>" +
         '<span class="status-pill">' + toAr(placedCount) + " / " + toAr(totalCount) + "</span>" +
         "</div>" +
@@ -1270,12 +1323,13 @@
 
       html += "</svg></div>";
 
-      // صندوق القطع الهندسية
       html +=
         '<div class="tangram-tray-card">' +
         '<div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem">' +
         '<strong style="font-size:1.05rem">القطع الهندسية</strong>' +
-        '<button type="button" class="kid-btn kid-btn-secondary" id="tg-reset-btn">🔄 إعادة</button>' +
+        '<button type="button" class="kid-btn kid-btn-secondary" id="tg-reset-btn">' +
+        UI_ICONS.refresh +
+        "<span>إعادة</span></button>" +
         "</div>" +
         '<div class="tangram-pieces-grid">';
 
@@ -1346,7 +1400,6 @@
         });
       }
 
-      // دعم السحب أو النقر القريب على لوحة SVG لتسهيل اللمس للصغار
       const svgBoard = container.querySelector("#tg-svg-board");
       if (svgBoard) {
         svgBoard.addEventListener("click", function (evt) {

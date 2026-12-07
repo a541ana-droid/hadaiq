@@ -26,11 +26,17 @@ import {
   syncFamilyDriveFolder,
   type FamilyDriveFolderRole,
 } from "../drive/connector";
-import type { ChildPlaces, Env, PlaceKey } from "../types";
+import {
+  CHILD_PROFILE_COLORS,
+  type ChildPlaces,
+  type Env,
+  type PlaceKey,
+} from "../types";
 import {
   answerCallbackQuery,
   editMessageText,
   sendMessage,
+  type TelegramButtonStyle,
   type TelegramCallbackQuery,
   type TelegramInlineKeyboardButton,
   type TelegramInlineKeyboardMarkup,
@@ -82,28 +88,143 @@ const NEW_VIDEO_CHANNEL_PRESETS: Record<string, string> = {
 };
 
 const ENCOURAGEMENT_PRESETS: Record<string, string> = {
-  "1": "بارك الله فيك يا بطل، فخورون بإنجازك الجميل اليوم! 🌟",
-  "2": "أحسنت العمل يا حبيبي، نبتتك تزداد تألقاً وجمالاً! 🌱",
-  "3": "شكراً لاهتمامك ومثابرتك الطيبة اليوم 💚",
+  "1": "بارك الله فيك يا بطل، فخورون بإنجازك الجميل اليوم.",
+  "2": "أحسنت العمل يا حبيبي، نبتتك تزداد تألقاً وجمالاً.",
+  "3": "شكراً لاهتمامك ومثابرتك الطيبة اليوم.",
 };
 
-const PLACE_BUTTON_LABELS: Record<
-  Exclude<PlaceKey, "channels">,
-  { emoji: string; label: string }
-> = {
-  watch: { emoji: "🎬", label: "المقاطع" },
-  stories: { emoji: "📖", label: "القصص" },
-  games: { emoji: "🎮", label: "الألعاب" },
-  seeds: { emoji: "🌱", label: "المهام" },
+const PLACE_BUTTON_LABELS: Record<Exclude<PlaceKey, "channels">, string> = {
+  watch: "المسرح",
+  stories: "شجرة الحكايات",
+  games: "ركن الألعاب",
+  seeds: "أحواض بذوري",
 };
+
+const SPROUT_STAGE_LABELS = [
+  "بذرة في التراب",
+  "برعم أخضر",
+  "نبتة مورقة",
+  "نبتة مزهرة",
+] as const;
+
+function computeSproutStageLabel(child: FamilyChildProfile): string {
+  const total = child.tasks.length;
+  const doneCount = child.todayCompletedTasks.length;
+  const confCount = child.todayConfirmedTasks.length;
+  if (total === 0 || (doneCount === 0 && confCount === 0)) {
+    return SPROUT_STAGE_LABELS[0];
+  }
+  if (confCount === 0) {
+    return SPROUT_STAGE_LABELS[1];
+  }
+  if (confCount < total) {
+    return SPROUT_STAGE_LABELS[2];
+  }
+  return SPROUT_STAGE_LABELS[3];
+}
 
 const ARABIC_DIGITS = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"];
 function toArabicDigits(input: number | string): string {
   return String(input).replace(/[0-9]/g, (d) => ARABIC_DIGITS[Number(d)]);
 }
 
+const utf8Encoder = new TextEncoder();
+
+function fitCallbackData(raw: string): string {
+  if (utf8Encoder.encode(raw).length <= 64) {
+    return raw;
+  }
+  let out = "";
+  for (const ch of raw) {
+    const next = out + ch;
+    if (utf8Encoder.encode(next).length > 64) break;
+    out = next;
+  }
+  return out;
+}
+
+function truncateText(input: string, maxChars: number): string {
+  const chars = Array.from((input || "").trim());
+  if (chars.length <= maxChars) return chars.join("");
+  return `${chars.slice(0, Math.max(1, maxChars - 1)).join("")}…`;
+}
+
 function cleanOriginUrl(appOrigin: string): string {
   return (appOrigin || "").trim().replace(/\/+$/, "");
+}
+
+function buildWebAppUrl(appOrigin: string, pathAndQuery: string): string | null {
+  const origin = cleanOriginUrl(appOrigin);
+  if (!origin) return null;
+  const suffix = pathAndQuery.startsWith("/") ? pathAndQuery : `/${pathAndQuery}`;
+  const full = `${origin}${suffix}`;
+  return full.startsWith("https://") ? full : null;
+}
+
+function safeWebAppButton(
+  text: string,
+  appOrigin: string,
+  pathAndQuery: string,
+  style?: TelegramButtonStyle
+): TelegramInlineKeyboardButton | null {
+  const url = buildWebAppUrl(appOrigin, pathAndQuery);
+  if (!url) return null;
+  return {
+    text,
+    web_app: { url },
+    ...(style ? { style } : {}),
+  };
+}
+
+function safeUrlButton(
+  text: string,
+  fullUrl: string,
+  style?: TelegramButtonStyle
+): TelegramInlineKeyboardButton | null {
+  if (!fullUrl.startsWith("https://")) return null;
+  return {
+    text,
+    url: fullUrl,
+    ...(style ? { style } : {}),
+  };
+}
+
+function buildActionFooterMarkup(
+  appOrigin: string,
+  tabQuery: string,
+  backAction?: { text: string; callbackData: string }
+): TelegramInlineKeyboardMarkup | undefined {
+  const row: TelegramInlineKeyboardButton[] = [];
+  if (backAction) {
+    row.push({
+      text: backAction.text,
+      callback_data: fitCallbackData(backAction.callbackData),
+    });
+  }
+  const portalBtn = safeWebAppButton(
+    "بوابة ولي الأمر",
+    appOrigin,
+    `/parent/${tabQuery}`,
+    "primary"
+  );
+  if (portalBtn) {
+    row.push(portalBtn);
+  }
+  return row.length > 0 ? { inline_keyboard: [row] } : undefined;
+}
+
+async function createChildWithPalette(
+  db: D1Database,
+  familyId: string,
+  existingCount: number,
+  name?: string
+): Promise<FamilyChildProfile> {
+  const nextNum = toArabicDigits(existingCount + 1);
+  const color = CHILD_PROFILE_COLORS[existingCount % CHILD_PROFILE_COLORS.length];
+  return createChildProfile(db, familyId, {
+    name: name || `الطفل ${nextNum}`,
+    color,
+  });
 }
 
 function mintShortUploadId(): string {
@@ -146,19 +267,19 @@ function classifyImageFromCaption(captionOrName: string): {
   if (/شعار|ايقونة|أيقونة/.test(s)) {
     return {
       role: "CHANNEL_LOGO",
-      hintAr: "💡 يبدو من الوصف أنها <b>شعار لقناة مقاطع</b>.",
+      hintAr: "يبدو من الوصف أنها <b>شعار لقناة مقاطع</b>.",
     };
   }
   if (/غلاف/.test(s)) {
     return {
       role: "STORY_COVER",
-      hintAr: "💡 يبدو من الوصف أنها <b>غلاف لقصة مصورة</b>.",
+      hintAr: "يبدو من الوصف أنها <b>غلاف لقصة مصورة</b>.",
     };
   }
-  if (/قصة|قصه|صفحة|صفحه|حكاية|حكايه/.test(s)) {
+  if (/قصة|قصه|قصص|صفحة|صفحه|حكاية|حكايه/.test(s)) {
     return {
       role: "STORY_PAGE",
-      hintAr: "💡 يبدو من الوصف أنها <b>صفحة أو قصة مصورة</b>.",
+      hintAr: "يبدو من الوصف أنها <b>صفحة أو قصة مصورة</b>.",
     };
   }
   return { role: "UNSPECIFIED", hintAr: "" };
@@ -288,29 +409,38 @@ async function consumePendingBotUpload(
 /* -------------------- Keyboards & Views Builders -------------------- */
 
 function buildWelcomeHomeMarkup(appOrigin: string): TelegramInlineKeyboardMarkup {
-  const origin = cleanOriginUrl(appOrigin);
   const rows: TelegramInlineKeyboardButton[][] = [];
 
-  if (origin) {
-    rows.push([
-      {
-        text: "🛡 فتح لوحة تحكم ولي الأمر ومتجر حدائق",
-        web_app: { url: `${origin}/parent/` },
-        style: "primary",
-      },
-    ]);
+  const portalBtn = safeWebAppButton(
+    "بوابة ولي الأمر",
+    appOrigin,
+    "/parent/",
+    "primary"
+  );
+  if (portalBtn) {
+    rows.push([portalBtn]);
   }
 
   rows.push([
     {
-      text: "📱 رابط شاشة الطفل للتثبيت على التابلت",
-      callback_data: "kidlink",
+      text: "اليوم والبستان",
+      callback_data: fitCallbackData("menu:garden"),
+    },
+    {
+      text: "الإعدادات والوقت",
+      callback_data: fitCallbackData("menu:kids"),
     },
   ]);
 
   rows.push([
-    { text: "🎮 متجر الألعاب والقصص", callback_data: "menu:store" },
-    { text: "📁 ربط جوجل درايف (١٥ جيجا)", callback_data: "menu:drive" },
+    {
+      text: "المكتبة والمتجر",
+      callback_data: fitCallbackData("menu:store"),
+    },
+    {
+      text: "ربط الأجهزة",
+      callback_data: fitCallbackData("kidlink"),
+    },
   ]);
 
   return { inline_keyboard: rows };
@@ -321,16 +451,19 @@ function buildKidsQuickControlView(
   selectedChild: FamilyChildProfile,
   appOrigin: string
 ): { text: string; reply_markup: TelegramInlineKeyboardMarkup } {
-  const origin = cleanOriginUrl(appOrigin);
   const doneCount = selectedChild.todayCompletedTasks.length;
   const confCount = selectedChild.todayConfirmedTasks.length;
+  const watchedMin = Math.round((selectedChild.todayWatchedSec || 0) / 60);
+  const quotaDay = selectedChild.rules.quota_min.day;
+  const isQuiet = Boolean(selectedChild.rules.quiet_mode);
 
   const text =
-    `👨‍👩‍👧 <b>إدارة ملف «${escapeHtml(selectedChild.name)}» السريعة</b>\n\n` +
-    `• الحصة اليومية للشاشة: <b>${toArabicDigits(selectedChild.rules.quota_min.day)} دقيقة</b>\n` +
+    `<b>إعدادات «${escapeHtml(selectedChild.name)}» السريعة</b>\n\n` +
     `• الأجهزة المرتبطة: <b>${toArabicDigits(selectedChild.devices.length)}</b>\n` +
-    `• إنجاز المهام اليوم: <b>${toArabicDigits(doneCount)}</b> (المؤكد منها: <b>${toArabicDigits(confCount)}</b>)\n\n` +
-    `اضغط على أي قسم أدناه لإظهاره أو إخفائه فوراً على شاشة «${escapeHtml(selectedChild.name)}»:`;
+    `• وقت الشاشة اليوم: <b>${toArabicDigits(watchedMin)} من ${toArabicDigits(quotaDay)} دقيقة</b>\n` +
+    `• وضع الهدوء: <b>${isQuiet ? "مفعّل" : "عادي"}</b>\n` +
+    `• مهام اليوم: المنجز <b>${toArabicDigits(doneCount)}</b> · المؤكد <b>${toArabicDigits(confCount)}</b>\n\n` +
+    `تحكّم بالأقسام والوقت ووضع الهدوء لشاشة «${escapeHtml(selectedChild.name)}»:`;
 
   const rows: TelegramInlineKeyboardButton[][] = [];
 
@@ -338,37 +471,204 @@ function buildKidsQuickControlView(
     const switcherRow: TelegramInlineKeyboardButton[] = children
       .slice(0, 4)
       .map((ch) => ({
-        text: ch.id === selectedChild.id ? `● ${ch.name}` : ch.name,
-        callback_data: `kidv:${ch.id}`,
+        text:
+          ch.id === selectedChild.id
+            ? `● ${truncateText(ch.name, 16)}`
+            : truncateText(ch.name, 16),
+        callback_data: fitCallbackData(`kidv:${ch.id}`),
       }));
     rows.push(switcherRow);
   }
 
-  const placeBtn = (key: Exclude<PlaceKey, "channels">): TelegramInlineKeyboardButton => {
-    const meta = PLACE_BUTTON_LABELS[key];
+  const placeBtn = (
+    key: Exclude<PlaceKey, "channels">
+  ): TelegramInlineKeyboardButton => {
+    const label = PLACE_BUTTON_LABELS[key];
     const isOn = selectedChild.places[key] !== false;
     return {
-      text: `${isOn ? "✅" : "🚫"} ${meta.emoji} ${meta.label}`,
-      callback_data: `tab:${selectedChild.id}:${key}`,
+      text: `${isOn ? "●" : "○"} ${label}`,
+      callback_data: fitCallbackData(`tab:${selectedChild.id}:${key}`),
+      ...(isOn ? { style: "success" as const } : {}),
     };
   };
 
   rows.push([placeBtn("watch"), placeBtn("stories")]);
   rows.push([placeBtn("games"), placeBtn("seeds")]);
 
+  const presetBtn = (mins: number): TelegramInlineKeyboardButton => ({
+    text: `${toArabicDigits(mins)} د`,
+    callback_data: fitCallbackData(`qtp:${selectedChild.id}:${mins}`),
+    ...(quotaDay === mins ? { style: "primary" as const } : {}),
+  });
+
   rows.push([
-    { text: "➕ إضافة ملف طفل جديد", callback_data: "addchild" },
-    { text: "💌 إرسال تشجيع", callback_data: `enc:${selectedChild.id}` },
+    {
+      text: "−١٥ د",
+      callback_data: fitCallbackData(`qtstep:${selectedChild.id}:-15`),
+    },
+    presetBtn(30),
+    presetBtn(60),
+    presetBtn(90),
+    {
+      text: "+١٥ د",
+      callback_data: fitCallbackData(`qtstep:${selectedChild.id}:+15`),
+    },
   ]);
 
-  if (origin) {
+  rows.push([
+    {
+      text: isQuiet ? "● وضع الهدوء" : "وضع الهدوء",
+      callback_data: fitCallbackData(`quiet:${selectedChild.id}`),
+      ...(isQuiet ? { style: "danger" as const } : {}),
+    },
+    {
+      text: "حالة البستان",
+      callback_data: fitCallbackData(`garden:${selectedChild.id}`),
+    },
+    {
+      text: "رسالة تشجيع",
+      callback_data: fitCallbackData(`enc:${selectedChild.id}`),
+    },
+  ]);
+
+  const portalBtn = safeWebAppButton(
+    "بوابة ولي الأمر",
+    appOrigin,
+    `/parent/?tab=controls&child=${selectedChild.id}`,
+    "primary"
+  );
+  if (portalBtn) {
+    rows.push([portalBtn]);
+  }
+
+  rows.push([
+    { text: "إضافة طفل جديد", callback_data: fitCallbackData("addchild") },
+  ]);
+
+  return { text, reply_markup: { inline_keyboard: rows } };
+}
+
+function buildGardenView(
+  children: FamilyChildProfile[],
+  selectedChild: FamilyChildProfile,
+  appOrigin: string
+): { text: string; reply_markup: TelegramInlineKeyboardMarkup } {
+  const doneSet = new Set(selectedChild.todayCompletedTasks);
+  const confSet = new Set(selectedChild.todayConfirmedTasks);
+  const stageLabel = computeSproutStageLabel(selectedChild);
+
+  const taskLines =
+    selectedChild.tasks.length > 0
+      ? selectedChild.tasks
+          .map((t) => {
+            const stateText = confSet.has(t.id)
+              ? "مؤكدة"
+              : doneSet.has(t.id)
+              ? "بانتظار التأكيد"
+              : "لم تُنجز بعد";
+            const marker = confSet.has(t.id) ? "●" : "○";
+            return `${marker} ${escapeHtml(t.title)} · ${stateText}`;
+          })
+          .join("\n")
+      : "• لا توجد مهام مسجلة لهذا اليوم.";
+
+  const unconfirmedTasks = selectedChild.tasks.filter(
+    (t) => !confSet.has(t.id)
+  );
+
+  const text =
+    `<b>اليوم وبستان «${escapeHtml(selectedChild.name)}»</b>\n\n` +
+    `• مرحلة النبتة الحالية: <b>${stageLabel}</b>\n` +
+    `• المهام اليوم: المنجز <b>${toArabicDigits(doneSet.size)}</b> · المؤكد <b>${toArabicDigits(confSet.size)}</b> من <b>${toArabicDigits(selectedChild.tasks.length)}</b>\n\n` +
+    `${taskLines}`;
+
+  const rows: TelegramInlineKeyboardButton[][] = [];
+
+  if (children.length > 1) {
+    rows.push(
+      children.slice(0, 4).map((ch) => ({
+        text:
+          ch.id === selectedChild.id
+            ? `● ${truncateText(ch.name, 16)}`
+            : truncateText(ch.name, 16),
+        callback_data: fitCallbackData(`garden:${ch.id}`),
+      }))
+    );
+  }
+
+  for (const task of unconfirmedTasks.slice(0, 6)) {
     rows.push([
       {
-        text: "🛡 فتح بوابة ولي الأمر الكاملة",
-        web_app: { url: `${origin}/parent/` },
-        style: "primary",
+        text: `تأكيد · ${truncateText(task.title, 26)}`,
+        callback_data: fitCallbackData(`cf:${selectedChild.id}:${task.id}`),
+        style: "success",
       },
     ]);
+  }
+
+  rows.push([
+    {
+      text: "رسالة تشجيع",
+      callback_data: fitCallbackData(`enc:${selectedChild.id}`),
+    },
+    {
+      text: "الإعدادات السريعة",
+      callback_data: fitCallbackData(`kidv:${selectedChild.id}`),
+    },
+  ]);
+
+  const portalBtn = safeWebAppButton(
+    "بوابة ولي الأمر",
+    appOrigin,
+    `/parent/?tab=today&child=${selectedChild.id}`,
+    "primary"
+  );
+  if (portalBtn) {
+    rows.push([portalBtn]);
+  }
+
+  return { text, reply_markup: { inline_keyboard: rows } };
+}
+
+function buildQuietControlView(
+  children: FamilyChildProfile[],
+  appOrigin: string
+): { text: string; reply_markup: TelegramInlineKeyboardMarkup } {
+  const statusLines = children
+    .map((ch) => {
+      const isQuiet = Boolean(ch.rules.quiet_mode);
+      return `${isQuiet ? "●" : "○"} <b>${escapeHtml(ch.name)}</b> · ${isQuiet ? "مفعّل" : "عادي"}`;
+    })
+    .join("\n");
+
+  const text =
+    `<b>وضع الهدوء الفوري</b>\n\n` +
+    `عند تفعيل وضع الهدوء الفوري يتوقف قسم المسرح والمقاطع وركن الألعاب مؤقتاً لتهدئة وقت الشاشة، مع بقاء شجرة الحكايات وأحواض بذوري متاحة.\n\n` +
+    `${statusLines}`;
+
+  const rows: TelegramInlineKeyboardButton[][] = children
+    .slice(0, 6)
+    .map((ch) => {
+      const isQuiet = Boolean(ch.rules.quiet_mode);
+      return [
+        {
+          text: `${isQuiet ? "● إيقاف الهدوء" : "○ تفعيل الهدوء"} · ${truncateText(ch.name, 18)}`,
+          callback_data: fitCallbackData(`quiet:${ch.id}`),
+          ...(isQuiet ? { style: "danger" as const } : {}),
+        },
+      ];
+    });
+
+  if (children[0]) {
+    const portalBtn = safeWebAppButton(
+      "بوابة ولي الأمر",
+      appOrigin,
+      `/parent/?tab=controls&child=${children[0].id}`,
+      "primary"
+    );
+    if (portalBtn) {
+      rows.push([portalBtn]);
+    }
   }
 
   return { text, reply_markup: { inline_keyboard: rows } };
@@ -379,19 +679,33 @@ async function buildStoreQuickControlView(
   familyId: string,
   children: FamilyChildProfile[],
   selectedChild: FamilyChildProfile,
-  appOrigin: string
+  appOrigin: string,
+  page = 0
 ): Promise<{ text: string; reply_markup: TelegramInlineKeyboardMarkup }> {
-  const origin = cleanOriginUrl(appOrigin);
   const lib = await listStoreAndFamilyLibraryForChild(
     db,
     familyId,
     selectedChild.id
   );
-  const enabledCount = lib.storeItems.filter((i) => i.enabled).length;
+  const allItems = lib.allItems;
+  const enabledCount = allItems.filter((i) => i.enabled).length;
+
+  const PAGE_SIZE = 6;
+  const totalPages = Math.max(1, Math.ceil(allItems.length / PAGE_SIZE));
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const pageItems = allItems.slice(
+    safePage * PAGE_SIZE,
+    (safePage + 1) * PAGE_SIZE
+  );
+
+  const pageLine =
+    totalPages > 1
+      ? ` · صفحة <b>${toArabicDigits(safePage + 1)}</b> من <b>${toArabicDigits(totalPages)}</b>`
+      : "";
 
   const text =
-    `🏪 <b>متجر ومكتبة حدائق المشترك · لملف «${escapeHtml(selectedChild.name)}»</b>\n\n` +
-    `المتاح حالياً لطفلك: <b>${toArabicDigits(enabledCount)}</b> من أصل <b>${toArabicDigits(lib.storeItems.length)}</b> من القصص المشكولة والألعاب والقنوات المنتقاة.\n` +
+    `<b>المكتبة والمتجر · «${escapeHtml(selectedChild.name)}»</b>\n\n` +
+    `المتاح لطفلك: <b>${toArabicDigits(enabledCount)}</b> من أصل <b>${toArabicDigits(allItems.length)}</b> (متجر حدائق: ${toArabicDigits(lib.storeItems.length)} · مكتبة العائلة: ${toArabicDigits(lib.familyItems.length)})${pageLine}\n` +
     `اضغط على أي عنوان لتثبيته أو إخفائه فوراً:`;
 
   const rows: TelegramInlineKeyboardButton[][] = [];
@@ -399,35 +713,58 @@ async function buildStoreQuickControlView(
   if (children.length > 1) {
     rows.push(
       children.slice(0, 4).map((ch) => ({
-        text: ch.id === selectedChild.id ? `● ${ch.name}` : ch.name,
-        callback_data: `stv:${ch.id}`,
+        text:
+          ch.id === selectedChild.id
+            ? `● ${truncateText(ch.name, 16)}`
+            : truncateText(ch.name, 16),
+        callback_data: fitCallbackData(`stv:${ch.id}`),
       }))
     );
   }
 
-  for (const item of lib.storeItems.slice(0, 8)) {
-    const kindIcon =
+  for (const item of pageItems) {
+    const kindLabel =
       item.itemKind === "GAME"
-        ? "🎮"
+        ? "لعبة"
         : item.itemKind === "STORY"
-        ? "📖"
-        : "🎬";
+        ? "قصة"
+        : "قناة";
     rows.push([
       {
-        text: `${item.enabled ? "✅ متاح" : "➕ تثبيت"} · ${kindIcon} ${item.title}`,
-        callback_data: `st:${selectedChild.id}:${item.id}`,
+        text: `${item.enabled ? "●" : "○"} ${truncateText(item.title, 26)} · ${kindLabel}`,
+        callback_data: fitCallbackData(
+          `st:${selectedChild.id}:${safePage}:${item.id}`
+        ),
+        ...(item.enabled ? { style: "success" as const } : {}),
       },
     ]);
   }
 
-  if (origin) {
-    rows.push([
-      {
-        text: "🏪 تصفح المتجر المصور الكامل",
-        web_app: { url: `${origin}/parent/?tab=store` },
-        style: "primary",
-      },
-    ]);
+  if (totalPages > 1) {
+    const navRow: TelegramInlineKeyboardButton[] = [];
+    if (safePage > 0) {
+      navRow.push({
+        text: "السابق",
+        callback_data: fitCallbackData(`stp:${selectedChild.id}:${safePage - 1}`),
+      });
+    }
+    if (safePage < totalPages - 1) {
+      navRow.push({
+        text: "التالي",
+        callback_data: fitCallbackData(`stp:${selectedChild.id}:${safePage + 1}`),
+      });
+    }
+    if (navRow.length > 0) rows.push(navRow);
+  }
+
+  const portalBtn = safeWebAppButton(
+    "المكتبة الكاملة في بوابة ولي الأمر",
+    appOrigin,
+    `/parent/?tab=library&child=${selectedChild.id}`,
+    "primary"
+  );
+  if (portalBtn) {
+    rows.push([portalBtn]);
   }
 
   return { text, reply_markup: { inline_keyboard: rows } };
@@ -441,27 +778,27 @@ function buildKidInstallGuideMessage(appOrigin: string): {
   const kidUrl = origin ? `${origin}/kid/` : "/kid/";
 
   const text =
-    `📱 <b>تثبيت شاشة الطفل على التابلت أو الهاتف</b>\n\n` +
+    `<b>ربط الأجهزة وتثبيت شاشة الطفل</b>\n\n` +
     `١. افتح الرابط التالي في متصفح جهاز طفلك:\n` +
     `<code>${escapeHtml(kidUrl)}</code>\n\n` +
-    `٢. اختر من قائمة المتصفح <b>«إضافة إلى الشاشة الرئيسية»</b> لتعمل الشاشة بملء الجهاز وحتى بدون اتصال بالإنترنت.\n` +
-    `٣. سيظهر لك على شاشة الطفل <b>رمز ربط مكوّن من ٦ أرقام</b> — أرسل الأرقام الستة هنا مباشرة في المحادثة ليرتبط الجهاز فوراً!`;
+    `٢. اختر من قائمة المتصفح <b>«إضافة إلى الشاشة الرئيسية»</b> لتعمل الشاشة بملء الجهاز.\n` +
+    `٣. سيظهر لك على شاشة الطفل <b>رمز ربط مكوّن من ٦ أرقام</b> · أرسله هنا مباشرة ليرتبط الجهاز فوراً.`;
 
   const rows: TelegramInlineKeyboardButton[][] = [];
-  if (origin) {
-    rows.push([
-      {
-        text: "🌐 فتح ومعاينة شاشة الطفل",
-        url: kidUrl,
-      },
-    ]);
-    rows.push([
-      {
-        text: "🛡 فتح بوابة ولي الأمر (رمز المسح الضوئي)",
-        web_app: { url: `${origin}/parent/` },
-        style: "primary",
-      },
-    ]);
+  const openKidBtn = safeUrlButton("فتح ومعاينة شاشة الطفل", kidUrl);
+  if (openKidBtn) {
+    rows.push([openKidBtn]);
+  }
+  const pairPortalBtn = safeWebAppButton(
+    "ربط الأجهزة في بوابة ولي الأمر",
+    appOrigin,
+    "/parent/?tab=pair",
+    "primary"
+  );
+  if (pairPortalBtn) {
+    rows.push([pairPortalBtn]);
+  } else {
+    rows.push([{ text: "العودة للقائمة", callback_data: fitCallbackData("menu:kids") }]);
   }
   return { text, reply_markup: { inline_keyboard: rows } };
 }
@@ -470,23 +807,21 @@ function buildDriveGuideMessage(appOrigin: string): {
   text: string;
   reply_markup: TelegramInlineKeyboardMarkup;
 } {
-  const origin = cleanOriginUrl(appOrigin);
   const text =
-    `📁 <b>ربط جوجل درايف المجاني (١٥ جيجابايت لعائلتك)</b>\n\n` +
-    `يمكنك استخدام مساحتك المجانية في جوجل درايف لمكتبة مقاطع وقصص وألعاب أطفالك في ٣ خطوات بسيطة:\n` +
-    `١. أنشئ مجلداً في جوجل درايف باسم <b>«حديقة البيت»</b> واجعل مشاركته: <b>«أي شخص لديه الرابط · مشاهد»</b>.\n` +
+    `<b>ربط مجلد جوجل درايف المجاني (١٥ جيجابايت)</b>\n\n` +
+    `١. أنشئ مجلداً في جوجل درايف واجعل مشاركته: <b>«أي شخص لديه الرابط · مشاهد»</b>.\n` +
     `٢. ضع داخله مقاطع الفيديو أو قصص PDF أو مجلدات القنوات.\n` +
-    `٣. <b>انسخ رابط المجلد وأرسله هنا مباشرة في المحادثة</b> وسيتعرف عليه البوت تلقائياً ويربطه بحديقة أطفالك!`;
+    `٣. <b>انسخ رابط المجلد وأرسله هنا مباشرة</b> ليُربط بمكتبة العائلة.`;
 
   const rows: TelegramInlineKeyboardButton[][] = [];
-  if (origin) {
-    rows.push([
-      {
-        text: "📁 فتح قسم مكتبتي وجوجل درايف",
-        web_app: { url: `${origin}/parent/?tab=drive` },
-        style: "primary",
-      },
-    ]);
+  const driveBtn = safeWebAppButton(
+    "مكتبة العائلة في بوابة ولي الأمر",
+    appOrigin,
+    "/parent/?tab=drive",
+    "primary"
+  );
+  if (driveBtn) {
+    rows.push([driveBtn]);
   }
   return { text, reply_markup: { inline_keyboard: rows } };
 }
@@ -512,7 +847,7 @@ async function handleIncomingMessage(
   const rawText = (msg.text || "").trim();
   const caption = (msg.caption || "").trim();
 
-  // 1. Slash Commands (/start, /kids, /store, /drive, /pair, /help)
+  // 1. Slash Commands (/start, /kids, /garden, /quiet, /store, /drive, /pair, /help)
   if (rawText.startsWith("/")) {
     const [rawCmd, ...argParts] = rawText.split(/\s+/);
     const cmd = rawCmd.toLowerCase().split("@")[0];
@@ -530,12 +865,9 @@ async function handleIncomingMessage(
       const children = await listFamilyChildren(env.DB, familyId);
       const firstChildName = children[0]?.name || "طفلك";
       const welcomeText =
-        `🌱 <b>أهلاً بك في «حدائق · قنوات البيت الآمنة»</b>\n\n` +
-        `${familyInfo.isNew ? "تم تجهيز" : "مرحباً بعودتك إلى"} <b>${escapeHtml(familyInfo.familyTitle)}</b> المعزولة بالكامل لعائلتك:\n` +
-        `• <b>مجانية للأبد (٠ ريال/دولار)</b> وبلا أي إعلانات أو خوارزميات عشوائية.\n` +
-        `• <b>تعمل دون إنترنت</b> على تابلت الطفل للقصص والألعاب والمهام اليومية.\n` +
-        `• <b>تصنيف ذكي في المحادثة:</b> أرسل هنا أي مقطع فيديو، قصة PDF، صورة، رابط جوجل درايف، أو رمز ربط من ٦ أرقام وسيتولى البوت الباقي!\n\n` +
-        `ملف الطفل الجاهز الآن: <b>«${escapeHtml(firstChildName)}»</b> — اختر ما تود البدء به:`;
+        `<b>أهلاً بك في «حدائق»</b>\n\n` +
+        `${familyInfo.isNew ? "أصبحت مساحة" : "مرحباً بعودتك إلى مساحة"} <b>${escapeHtml(familyInfo.familyTitle)}</b> جاهزة لـ <b>«${escapeHtml(firstChildName)}»</b>.\n` +
+        `أرسل هنا مقطعاً أو قصة PDF أو صورة أو رابط جوجل درايف أو رمز الربط، أو افتح بوابة ولي الأمر للتحكم الكامل.`;
 
       await sendMessage(env, chatId, welcomeText, {
         reply_markup: buildWelcomeHomeMarkup(appOrigin),
@@ -546,10 +878,33 @@ async function handleIncomingMessage(
     if (cmd === "/kids") {
       const children = await listFamilyChildren(env.DB, familyId);
       const active =
-        children[0] ||
-        (await createChildProfile(env.DB, familyId, { name: "الطفل ١" }));
+        children[0] || (await createChildWithPalette(env.DB, familyId, 0));
       const all = children.length ? children : [active];
       const view = buildKidsQuickControlView(all, active, appOrigin);
+      await sendMessage(env, chatId, view.text, {
+        reply_markup: view.reply_markup,
+      });
+      return;
+    }
+
+    if (cmd === "/garden") {
+      const children = await listFamilyChildren(env.DB, familyId);
+      const active =
+        children[0] || (await createChildWithPalette(env.DB, familyId, 0));
+      const all = children.length ? children : [active];
+      const view = buildGardenView(all, active, appOrigin);
+      await sendMessage(env, chatId, view.text, {
+        reply_markup: view.reply_markup,
+      });
+      return;
+    }
+
+    if (cmd === "/quiet") {
+      const children = await listFamilyChildren(env.DB, familyId);
+      const active =
+        children[0] || (await createChildWithPalette(env.DB, familyId, 0));
+      const all = children.length ? children : [active];
+      const view = buildQuietControlView(all, appOrigin);
       await sendMessage(env, chatId, view.text, {
         reply_markup: view.reply_markup,
       });
@@ -559,15 +914,15 @@ async function handleIncomingMessage(
     if (cmd === "/store") {
       const children = await listFamilyChildren(env.DB, familyId);
       const active =
-        children[0] ||
-        (await createChildProfile(env.DB, familyId, { name: "الطفل ١" }));
+        children[0] || (await createChildWithPalette(env.DB, familyId, 0));
       const all = children.length ? children : [active];
       const view = await buildStoreQuickControlView(
         env.DB,
         familyId,
         all,
         active,
-        appOrigin
+        appOrigin,
+        0
       );
       await sendMessage(env, chatId, view.text, {
         reply_markup: view.reply_markup,
@@ -595,21 +950,31 @@ async function handleIncomingMessage(
           return;
         }
       }
+      const pairRows: TelegramInlineKeyboardButton[][] = [
+        [
+          {
+            text: "عرض رابط تثبيت شاشة الطفل",
+            callback_data: fitCallbackData("kidlink"),
+          },
+        ],
+      ];
+      const pairPortalBtn = safeWebAppButton(
+        "ربط الأجهزة في بوابة ولي الأمر",
+        appOrigin,
+        "/parent/?tab=pair",
+        "primary"
+      );
+      if (pairPortalBtn) {
+        pairRows.push([pairPortalBtn]);
+      }
       await sendMessage(
         env,
         chatId,
-        `🔗 <b>ربط جهاز الطفل في ثوانٍ</b>\n\n` +
-          `افتح شاشة الطفل على التابلت، ثم <b>أرسل الرمز المكوّن من ٦ أرقام هنا مباشرة في المحادثة</b> (مثال: <code>٤٨٢٩١٠</code>) دون الحاجة لأي أمر إضافي.`,
+        `<b>ربط أجهزة الأطفال في ثوانٍ</b>\n\n` +
+          `افتح شاشة الطفل على التابلت، ثم <b>أرسل الرمز المكوّن من ٦ أرقام هنا مباشرة في المحادثة</b> (مثال: <code>٤٨٢٩١٠</code>).`,
         {
           reply_markup: {
-            inline_keyboard: [
-              [
-                {
-                  text: "📱 عرض رابط تثبيت شاشة الطفل",
-                  callback_data: "kidlink",
-                },
-              ],
-            ],
+            inline_keyboard: pairRows,
           },
         }
       );
@@ -620,15 +985,15 @@ async function handleIncomingMessage(
     await sendMessage(
       env,
       chatId,
-      `💡 <b>دليل الاستخدام السريع في «حدائق»</b>\n\n` +
-        `لا تحتاج لحفظ أوامر معقدة — فقط أرسل للبوت مباشرةً أيّاً مما يلي:\n` +
-        `• 🔢 <b>رمز من ٦ أرقام:</b> لربط تابلت أو هاتف طفلك فوراً.\n` +
-        `• 📁 <b>رابط جوجل درايف:</b> لربط مجلد مقاطع أو قصص أو ألعاب (١٥ جيجا مجانية).\n` +
-        `• 🎬 <b>مقطع فيديو:</b> ليضعه البوت في القناة التي تختارها لأطفالك.\n` +
-        `• 📖 <b>ملف PDF:</b> ليتعرف عليه كقصة مصورة ويضيفه لمكتبة القصص.\n` +
-        `• 🎮 <b>ملف لعبة خفيفة:</b> ليضيفه لقسم الألعاب التفاعلية.\n` +
-        `• 🖼 <b>صورة:</b> لجعلها شعار قناة، أو قصة مصورة، أو بطاقة تشجيع لشاشة طفلك!\n\n` +
-        `الأوامر المتاحة: /start · /kids · /store · /drive · /pair`,
+      `<b>دليل الاستخدام السريع في «حدائق»</b>\n\n` +
+        `أرسل مباشرةً في المحادثة أياً مما يلي:\n` +
+        `• <b>رمز من ٦ أرقام:</b> لربط جهاز طفلك فوراً.\n` +
+        `• <b>رابط جوجل درايف:</b> لربط مجلد مقاطع أو قصص أو ألعاب (١٥ جيجا مجانية).\n` +
+        `• <b>مقطع فيديو:</b> لإضافته إلى القناة التي تختارها في المسرح.\n` +
+        `• <b>ملف PDF:</b> لإضافته كقصة مصورة في شجرة الحكايات.\n` +
+        `• <b>ملف لعبة خفيفة:</b> لإضافته إلى ركن الألعاب.\n` +
+        `• <b>صورة:</b> لجعلها شعار قناة، أو قصة مصورة، أو رسالة تشجيع.\n\n` +
+        `الأوامر المتاحة: /start · /kids · /garden · /quiet · /store · /drive · /pair · /help`,
       { reply_markup: buildWelcomeHomeMarkup(appOrigin) }
     );
     return;
@@ -718,33 +1083,33 @@ async function handleIncomingMessage(
     for (const ch of channels.slice(0, 6)) {
       rows.push([
         {
-          text: `📺 ${ch.title}`,
-          callback_data: `upv:${uploadId}:${ch.id}`,
+          text: truncateText(ch.title, 28),
+          callback_data: fitCallbackData(`upv:${uploadId}:${ch.id}`),
         },
       ]);
     }
     rows.push([
       {
-        text: "🌿 قناة الطبيعة والعلوم (جديدة)",
-        callback_data: `upvn:${uploadId}:nat`,
+        text: "قناة الطبيعة والعلوم (جديدة)",
+        callback_data: fitCallbackData(`upvn:${uploadId}:nat`),
       },
     ]);
     rows.push([
       {
-        text: "📚 قناة الحكايات (جديدة)",
-        callback_data: `upvn:${uploadId}:tal`,
+        text: "قناة الحكايات (جديدة)",
+        callback_data: fitCallbackData(`upvn:${uploadId}:tal`),
       },
     ]);
 
     const sizeNotice =
       byteSize > 20 * 1024 * 1024
-        ? `\n\n⚠️ <i>ملاحظة: حجم المقطع يتجاوز ٢٠ ميجابايت، لذا يُنصح برفع المقاطع الطويلة في مجلد جوجل درايف المجاني (١٥ جيجا) لضمان التشغيل السلس.</i>`
+        ? `\n\n<i>ملاحظة: حجم المقطع يتجاوز ٢٠ ميجابايت، لذا يُنصح برفع المقاطع الطويلة في مجلد جوجل درايف المجاني (١٥ جيجا) لضمان التشغيل السلس.</i>`
         : "";
 
     await sendMessage(
       env,
       chatId,
-      `🎬 وصل المقطع «<b>${escapeHtml(title)}</b>» — في أي قناة تريد وضعه لأطفالك؟${sizeNotice}`,
+      `وصل المقطع «<b>${escapeHtml(title)}</b>» · في أي قناة تريد وضعه لأطفالك؟${sizeNotice}`,
       { reply_markup: { inline_keyboard: rows } }
     );
     return;
@@ -789,21 +1154,21 @@ async function handleIncomingMessage(
       await sendMessage(
         env,
         chatId,
-        `📖 تعرّف البوت على ملف PDF كقصة مصورة («<b>${escapeHtml(title)}</b>» · تصنيف: <b>${escapeHtml(category)}</b>) — هل نضيفها لمكتبة القصص؟`,
+        `وصل ملف PDF جاهز للإضافة كقصة مصورة («<b>${escapeHtml(title)}</b>» · ${escapeHtml(category)}) · هل نضيفها إلى شجرة الحكايات؟`,
         {
           reply_markup: {
             inline_keyboard: [
               [
                 {
-                  text: "✅ نعم، أضفها لقسم القصص المصورة",
-                  callback_data: `upf:${uploadId}:add`,
+                  text: "نعم، أضفها لشجرة الحكايات",
+                  callback_data: fitCallbackData(`upf:${uploadId}:add`),
                   style: "success",
                 },
               ],
               [
                 {
-                  text: "🔄 تغيير التصنيف",
-                  callback_data: `upf:${uploadId}:cat`,
+                  text: "تغيير التصنيف",
+                  callback_data: fitCallbackData(`upf:${uploadId}:cat`),
                 },
               ],
             ],
@@ -814,21 +1179,21 @@ async function handleIncomingMessage(
       await sendMessage(
         env,
         chatId,
-        `🎮 تعرّف البوت على الملف كلعبة تفاعلية («<b>${escapeHtml(title)}</b>» · تصنيف: <b>${escapeHtml(category)}</b>) — هل نضيفها لمكتبة الألعاب؟`,
+        `وصل ملف لعبة تفاعلية جاهز للإضافة («<b>${escapeHtml(title)}</b>» · ${escapeHtml(category)}) · هل نضيفها إلى ركن الألعاب؟`,
         {
           reply_markup: {
             inline_keyboard: [
               [
                 {
-                  text: "✅ نعم، أضفها لقسم الألعاب",
-                  callback_data: `upf:${uploadId}:add`,
+                  text: "نعم، أضفها لركن الألعاب",
+                  callback_data: fitCallbackData(`upf:${uploadId}:add`),
                   style: "success",
                 },
               ],
               [
                 {
-                  text: "🔄 تغيير التصنيف",
-                  callback_data: `upf:${uploadId}:cat`,
+                  text: "تغيير التصنيف",
+                  callback_data: fitCallbackData(`upf:${uploadId}:cat`),
                 },
               ],
             ],
@@ -879,14 +1244,14 @@ async function handleIncomingMessage(
     await sendMessage(
       env,
       chatId,
-      `🖼 وصلت الصورة${caption ? ` («<b>${escapeHtml(title)}</b>»)` : ""} — اختر مكانها المناسب:${hintLine}`,
+      `وصلت الصورة${caption ? ` («<b>${escapeHtml(title)}</b>»)` : ""} · اختر مكانها المناسب:${hintLine}`,
       {
         reply_markup: {
           inline_keyboard: [
             [
               {
-                text: "🏷 شعار لقناة مقاطع",
-                callback_data: `upi:${uploadId}:logo`,
+                text: "شعار لقناة مقاطع",
+                callback_data: fitCallbackData(`upi:${uploadId}:logo`),
                 ...(imgHint.role === "CHANNEL_LOGO"
                   ? { style: "primary" as const }
                   : {}),
@@ -894,8 +1259,8 @@ async function handleIncomingMessage(
             ],
             [
               {
-                text: "📕 قصة مصورة جديدة",
-                callback_data: `upi:${uploadId}:story`,
+                text: "قصة مصورة جديدة",
+                callback_data: fitCallbackData(`upi:${uploadId}:story`),
                 ...(imgHint.role === "STORY_COVER" ||
                 imgHint.role === "STORY_PAGE"
                   ? { style: "primary" as const }
@@ -904,8 +1269,8 @@ async function handleIncomingMessage(
             ],
             [
               {
-                text: "💌 بطاقة تشجيع تصل لشاشة طفلي",
-                callback_data: `upi:${uploadId}:enc`,
+                text: "رسالة تشجيع لشاشة طفلي",
+                callback_data: fitCallbackData(`upi:${uploadId}:enc`),
               },
             ],
           ],
@@ -919,8 +1284,8 @@ async function handleIncomingMessage(
   await sendMessage(
     env,
     chatId,
-    `🌿 <b>أهلاً بك في «حدائق»</b>\n\n` +
-      `يمكنك إرسال <b>رمز الربط المكوّن من ٦ أرقام</b> الظاهر على جهاز طفلك، أو إرسال أي <b>مقطع فيديو، قصة PDF، صورة، أو رابط جوجل درايف</b> لترتيبه في حديقة أطفالك فوراً.`,
+    `<b>أهلاً بك في «حدائق»</b>\n\n` +
+      `أرسل <b>رمز الربط المكوّن من ٦ أرقام</b> الظاهر على جهاز طفلك، أو أرسل أي <b>مقطع فيديو أو قصة PDF أو صورة أو رابط جوجل درايف</b>.`,
     { reply_markup: buildWelcomeHomeMarkup(appOrigin) }
   );
 }
@@ -933,9 +1298,7 @@ async function handleSixDigitPairingCode(
 ): Promise<void> {
   let children = await listFamilyChildren(env.DB, familyId);
   if (children.length === 0) {
-    const starter = await createChildProfile(env.DB, familyId, {
-      name: "الطفل ١",
-    });
+    const starter = await createChildWithPalette(env.DB, familyId, 0);
     children = [starter];
   }
 
@@ -944,20 +1307,20 @@ async function handleSixDigitPairingCode(
     await sendMessage(
       env,
       chatId,
-      `🔗 تم استلام رمز الربط <code>${escapeHtml(toArabicDigits(code6))}</code>\n\n` +
+      `تم استلام رمز الربط <code>${escapeHtml(toArabicDigits(code6))}</code>\n\n` +
         `هل تريد ربط هذا الجهاز بملف <b>«${escapeHtml(onlyChild.name)}»</b> أم إنشاء ملف لطفل جديد؟`,
       {
         reply_markup: {
           inline_keyboard: [
             [
               {
-                text: `🔗 ربط بجهاز «${onlyChild.name}»`,
-                callback_data: `pair:${code6}:${onlyChild.id}`,
+                text: `ربط بـ «${truncateText(onlyChild.name, 16)}»`,
+                callback_data: fitCallbackData(`pair:${code6}:${onlyChild.id}`),
                 style: "primary",
               },
               {
-                text: "➕ طفل جديد",
-                callback_data: `pairnew:${code6}`,
+                text: "طفل جديد",
+                callback_data: fitCallbackData(`pairnew:${code6}`),
               },
             ],
           ],
@@ -969,21 +1332,21 @@ async function handleSixDigitPairingCode(
 
   const rows: TelegramInlineKeyboardButton[][] = children.map((child) => [
     {
-      text: `🔗 ربط بجهاز «${child.name}»`,
-      callback_data: `pair:${code6}:${child.id}`,
+      text: `ربط بـ «${truncateText(child.name, 20)}»`,
+      callback_data: fitCallbackData(`pair:${code6}:${child.id}`),
     },
   ]);
   rows.push([
     {
-      text: "➕ إنشاء ملف طفل جديد وربطه",
-      callback_data: `pairnew:${code6}`,
+      text: "إنشاء ملف طفل جديد وربطه",
+      callback_data: fitCallbackData(`pairnew:${code6}`),
     },
   ]);
 
   await sendMessage(
     env,
     chatId,
-    `🔗 تم استلام رمز الربط <code>${escapeHtml(toArabicDigits(code6))}</code> — اختر الطفل الذي يستخدم هذا الجهاز:`,
+    `تم استلام رمز الربط <code>${escapeHtml(toArabicDigits(code6))}</code> · اختر الطفل الذي يستخدم هذا الجهاز:`,
     { reply_markup: { inline_keyboard: rows } }
   );
 }
@@ -1001,7 +1364,7 @@ async function handleDriveLinkDrop(
     await sendMessage(
       env,
       chatId,
-      `⚠️ تعذر قراءة معرّف جوجل درايف من الرابط المرسل. يرجى التأكد من نسخ رابط المجلد أو الملف كاملاً من جوجل درايف.`
+      `تعذر قراءة معرّف جوجل درايف من الرابط المرسل. يرجى التأكد من نسخ رابط المجلد أو الملف كاملاً من جوجل درايف.`
     );
     return;
   }
@@ -1025,28 +1388,28 @@ async function handleDriveLinkDrop(
   await sendMessage(
     env,
     chatId,
-    `📁 تم التعرف على رابط جوجل درايف — أين نربطه في حديقة أطفالك؟`,
+    `تم استلام رابط جوجل درايف · أين نربطه في مكتبة العائلة؟`,
     {
       reply_markup: {
         inline_keyboard: [
           [
             {
-              text: "🎬 مجلد مقاطع وقنوات",
-              callback_data: `upd:${uploadId}:VIDEOS`,
+              text: "مجلد المسرح والقنوات",
+              callback_data: fitCallbackData(`upd:${uploadId}:VIDEOS`),
             },
             {
-              text: "📖 مجلد قصص مصورة",
-              callback_data: `upd:${uploadId}:STORIES`,
+              text: "مجلد شجرة الحكايات",
+              callback_data: fitCallbackData(`upd:${uploadId}:STORIES`),
             },
           ],
           [
             {
-              text: "🎮 مجلد ألعاب",
-              callback_data: `upd:${uploadId}:GAMES`,
+              text: "مجلد ركن الألعاب",
+              callback_data: fitCallbackData(`upd:${uploadId}:GAMES`),
             },
             {
-              text: "🌳 المجلد الرئيسي الشامل",
-              callback_data: `upd:${uploadId}:ROOT`,
+              text: "المجلد الرئيسي الشامل",
+              callback_data: fitCallbackData(`upd:${uploadId}:ROOT`),
             },
           ],
         ],
@@ -1088,7 +1451,7 @@ async function handleCallbackQuery(
       return;
     }
 
-    // 2. Quick Menu Navigation (`menu:store`, `menu:drive`, `menu:kids`)
+    // 2. Quick Menu Navigation (`menu:store`, `menu:drive`, `menu:kids`, `menu:garden`, `menu:quiet`)
     if (data.startsWith("menu:")) {
       const sub = data.slice(5);
       await answerCallbackQuery(env, cb.id);
@@ -1103,8 +1466,7 @@ async function handleCallbackQuery(
 
       const children = await listFamilyChildren(env.DB, familyId);
       const active =
-        children[0] ||
-        (await createChildProfile(env.DB, familyId, { name: "الطفل ١" }));
+        children[0] || (await createChildWithPalette(env.DB, familyId, 0));
       const all = children.length ? children : [active];
 
       if (sub === "store") {
@@ -1113,8 +1475,25 @@ async function handleCallbackQuery(
           familyId,
           all,
           active,
-          appOrigin
+          appOrigin,
+          0
         );
+        await sendMessage(env, chatId, view.text, {
+          reply_markup: view.reply_markup,
+        });
+        return;
+      }
+
+      if (sub === "garden") {
+        const view = buildGardenView(all, active, appOrigin);
+        await sendMessage(env, chatId, view.text, {
+          reply_markup: view.reply_markup,
+        });
+        return;
+      }
+
+      if (sub === "quiet") {
+        const view = buildQuietControlView(all, appOrigin);
         await sendMessage(env, chatId, view.text, {
           reply_markup: view.reply_markup,
         });
@@ -1131,10 +1510,11 @@ async function handleCallbackQuery(
     // 3. Add New Child Quick Action
     if (data === "addchild") {
       const existing = await listFamilyChildren(env.DB, familyId);
-      const nextNum = toArabicDigits(existing.length + 1);
-      const created = await createChildProfile(env.DB, familyId, {
-        name: `الطفل ${nextNum}`,
-      });
+      const created = await createChildWithPalette(
+        env.DB,
+        familyId,
+        existing.length
+      );
       await answerCallbackQuery(env, cb.id, `تم إنشاء ملف «${created.name}»`);
       const all = await listFamilyChildren(env.DB, familyId);
       const view = buildKidsQuickControlView(all, created, appOrigin);
@@ -1150,8 +1530,15 @@ async function handleCallbackQuery(
       return;
     }
 
-    // 4. Child Switcher in `/kids` (`kidv:<childId>`) & Tab Toggle (`tab:<childId>:<placeKey>`)
-    if (data.startsWith("kidv:") || data.startsWith("tab:")) {
+    // 4. Child Switcher (`kidv:<childId>`), Tab Toggle (`tab:<childId>:<placeKey>`), Quota (`qtp:` / `qtstep:`), Quiet (`quiet:`), Garden (`garden:`)
+    if (
+      data.startsWith("kidv:") ||
+      data.startsWith("tab:") ||
+      data.startsWith("qtp:") ||
+      data.startsWith("qtstep:") ||
+      data.startsWith("quiet:") ||
+      data.startsWith("garden:")
+    ) {
       const parts = data.split(":");
       const childId = parts[1];
       let children = await listFamilyChildren(env.DB, familyId);
@@ -1173,17 +1560,88 @@ async function handleCallbackQuery(
             places: patchPlaces,
           });
           children = await listFamilyChildren(env.DB, familyId);
-          const meta = PLACE_BUTTON_LABELS[placeKey];
+          const label = PLACE_BUTTON_LABELS[placeKey];
           await answerCallbackQuery(
             env,
             cb.id,
             nextVal
-              ? `تم إظهار قسم ${meta.label} لـ «${target.name}»`
-              : `تم إخفاء قسم ${meta.label} عن «${target.name}»`
+              ? `تم إظهار قسم ${label} لـ «${target.name}»`
+              : `تم إخفاء قسم ${label} عن «${target.name}»`
           );
         } else {
           await answerCallbackQuery(env, cb.id);
         }
+      } else if (data.startsWith("qtp:") || data.startsWith("qtstep:")) {
+        const rawVal = Number(parts[2]);
+        if (Number.isFinite(rawVal)) {
+          const nextDay = data.startsWith("qtstep:")
+            ? Math.max(15, Math.min(180, target.rules.quota_min.day + rawVal))
+            : Math.max(15, Math.min(180, rawVal));
+          target = await updateChildProfile(env.DB, familyId, target.id, {
+            rules: {
+              quota_min: { day: nextDay, week: nextDay * 6 },
+              windows: target.rules.windows,
+              ...(target.rules.quiet_mode !== undefined
+                ? { quiet_mode: target.rules.quiet_mode }
+                : {}),
+            },
+          });
+          children = await listFamilyChildren(env.DB, familyId);
+          await answerCallbackQuery(
+            env,
+            cb.id,
+            `تم ضبط الحصة اليومية لـ «${target.name}» على ${toArabicDigits(nextDay)} دقيقة`
+          );
+        } else {
+          await answerCallbackQuery(env, cb.id);
+        }
+      } else if (data.startsWith("quiet:")) {
+        const nextQuiet = !Boolean(target.rules.quiet_mode);
+        target = await updateChildProfile(env.DB, familyId, target.id, {
+          rules: {
+            quota_min: target.rules.quota_min,
+            windows: target.rules.windows,
+            quiet_mode: nextQuiet,
+          },
+        });
+        children = await listFamilyChildren(env.DB, familyId);
+        await answerCallbackQuery(
+          env,
+          cb.id,
+          nextQuiet
+            ? `تم تفعيل وضع الهدوء لـ «${target.name}»`
+            : `تم إيقاف وضع الهدوء لـ «${target.name}»`
+        );
+
+        const isQuietCard = Boolean(
+          cb.message?.text?.includes("وضع الهدوء الفوري")
+        );
+        const view = isQuietCard
+          ? buildQuietControlView(children, appOrigin)
+          : buildKidsQuickControlView(children, target, appOrigin);
+        if (messageId) {
+          await editMessageText(env, chatId, messageId, view.text, {
+            reply_markup: view.reply_markup,
+          });
+        } else {
+          await sendMessage(env, chatId, view.text, {
+            reply_markup: view.reply_markup,
+          });
+        }
+        return;
+      } else if (data.startsWith("garden:")) {
+        await answerCallbackQuery(env, cb.id);
+        const view = buildGardenView(children, target, appOrigin);
+        if (messageId) {
+          await editMessageText(env, chatId, messageId, view.text, {
+            reply_markup: view.reply_markup,
+          });
+        } else {
+          await sendMessage(env, chatId, view.text, {
+            reply_markup: view.reply_markup,
+          });
+        }
+        return;
       } else {
         await answerCallbackQuery(env, cb.id);
       }
@@ -1193,12 +1651,20 @@ async function handleCallbackQuery(
         await editMessageText(env, chatId, messageId, view.text, {
           reply_markup: view.reply_markup,
         });
+      } else {
+        await sendMessage(env, chatId, view.text, {
+          reply_markup: view.reply_markup,
+        });
       }
       return;
     }
 
-    // 5. Child Switcher in `/store` (`stv:<childId>`) & Store Item Toggle (`st:<childId>:<itemId>`)
-    if (data.startsWith("stv:") || data.startsWith("st:")) {
+    // 5. Child Switcher (`stv:<childId>`), Pagination (`stp:<childId>:<page>`), & Library Toggle (`st:<childId>:<page>:<itemId>`)
+    if (
+      data.startsWith("stv:") ||
+      data.startsWith("stp:") ||
+      data.startsWith("st:")
+    ) {
       const parts = data.split(":");
       const childId = parts[1];
       const children = await listFamilyChildren(env.DB, familyId);
@@ -1208,20 +1674,26 @@ async function handleCallbackQuery(
         return;
       }
 
-      if (data.startsWith("st:")) {
-        const itemId = parts.slice(2).join(":");
+      let page = 0;
+      if (data.startsWith("stp:")) {
+        page = Math.max(0, Number(parts[2]) || 0);
+        await answerCallbackQuery(env, cb.id);
+      } else if (data.startsWith("st:")) {
+        const hasPage = parts.length >= 4 && /^\d+$/.test(parts[2]);
+        page = hasPage ? Math.max(0, Number(parts[2]) || 0) : 0;
+        const itemId = hasPage ? parts.slice(3).join(":") : parts.slice(2).join(":");
         const currentLib = await listStoreAndFamilyLibraryForChild(
           env.DB,
           familyId,
           target.id
         );
-        const found = currentLib.storeItems.find((i) => i.id === itemId);
+        const found = currentLib.allItems.find((i) => i.id === itemId);
         const nextEnabled = found ? !found.enabled : true;
         await setChildItemPermission(
           env.DB,
           familyId,
           target.id,
-          "STORE",
+          found?.itemSource ?? "STORE",
           itemId,
           nextEnabled
         );
@@ -1229,7 +1701,7 @@ async function handleCallbackQuery(
           env,
           cb.id,
           nextEnabled
-            ? `تمت إتاحة المحتوى على شاشة «${target.name}» ✅`
+            ? `تمت إتاحة المحتوى على شاشة «${target.name}»`
             : `تم إخفاء المحتوى عن شاشة «${target.name}»`
         );
       } else {
@@ -1241,7 +1713,8 @@ async function handleCallbackQuery(
         familyId,
         children,
         target,
-        appOrigin
+        appOrigin,
+        page
       );
       if (messageId) {
         await editMessageText(env, chatId, messageId, view.text, {
@@ -1278,10 +1751,11 @@ async function handleCallbackQuery(
           return;
         }
         const existing = await listFamilyChildren(env.DB, familyId);
-        const nextNum = toArabicDigits(existing.length + 1);
-        targetChild = await createChildProfile(env.DB, familyId, {
-          name: `الطفل ${nextNum}`,
-        });
+        targetChild = await createChildWithPalette(
+          env.DB,
+          familyId,
+          existing.length
+        );
       } else {
         const [, rawCode, childId] = data.split(":");
         code6 = rawCode;
@@ -1301,18 +1775,23 @@ async function handleCallbackQuery(
         code6,
         `جهاز ${targetChild.name}`
       );
-      await answerCallbackQuery(env, cb.id, "تم ربط الجهاز بنجاح! 🎉");
+      await answerCallbackQuery(env, cb.id, "تم ربط الجهاز بنجاح");
 
       const doneText =
-        `✅ <b>تم ربط جهاز «${escapeHtml(targetChild.name)}» بنجاح!</b>\n\n` +
+        `<b>تم ربط جهاز «${escapeHtml(targetChild.name)}» بنجاح</b>\n\n` +
         `ستنتقل شاشة الطفل الآن تلقائياً إلى حديقته الآمنة مع القصص والألعاب والمهام اليومية.`;
+      const footer = buildActionFooterMarkup(
+        appOrigin,
+        `?tab=pair&child=${targetChild.id}`,
+        { text: "إعدادات الطفل", callbackData: `kidv:${targetChild.id}` }
+      );
       if (messageId) {
         await editMessageText(env, chatId, messageId, doneText, {
-          reply_markup: buildWelcomeHomeMarkup(appOrigin),
+          ...(footer ? { reply_markup: footer } : {}),
         });
       } else {
         await sendMessage(env, chatId, doneText, {
-          reply_markup: buildWelcomeHomeMarkup(appOrigin),
+          ...(footer ? { reply_markup: footer } : {}),
         });
       }
       return;
@@ -1336,25 +1815,66 @@ async function handleCallbackQuery(
       await answerCallbackQuery(
         env,
         cb.id,
-        `تم تأكيد المهمة وأضاءت نبتة «${child.name}»! 🌱✨`
+        `تم تأكيد المهمة وأضاءت نبتة «${child.name}»`
+      );
+
+      if (cb.message?.text?.includes("بستان")) {
+        const updatedChildren = await listFamilyChildren(env.DB, familyId);
+        const updatedChild =
+          updatedChildren.find((c) => c.id === child.id) || child;
+        const view = buildGardenView(updatedChildren, updatedChild, appOrigin);
+        if (messageId) {
+          await editMessageText(env, chatId, messageId, view.text, {
+            reply_markup: view.reply_markup,
+          });
+        }
+        return;
+      }
+
+      // Preserve any remaining unconfirmed `cf:` task buttons if this came from a batched push alert
+      const existingRows = (cb.message as { reply_markup?: TelegramInlineKeyboardMarkup } | undefined)
+        ?.reply_markup?.inline_keyboard ?? [];
+      const remainingTaskRows = existingRows.filter((row) =>
+        row.some(
+          (btn) =>
+            btn.callback_data?.startsWith("cf:") &&
+            btn.callback_data !== data
+        )
       );
 
       const confirmedMsg =
-        `✨ <b>تم تأكيد المهمة وإضاءة نبتة «${escapeHtml(child.name)}»!</b>\n` +
-        `المهمة المؤكدة: «<b>${escapeHtml(taskTitle)}</b>» 🌱`;
+        remainingTaskRows.length > 0
+          ? `<b>تم تأكيد «${escapeHtml(taskTitle)}» وإضاءة نبتة «${escapeHtml(child.name)}»</b>\n` +
+            `تبقّى <b>${toArabicDigits(remainingTaskRows.length)}</b> مهام بانتظار تأكيدك:`
+          : `<b>تم تأكيد المهمة وإضاءة نبتة «${escapeHtml(child.name)}»</b>\n` +
+            `المهمة المؤكدة: «<b>${escapeHtml(taskTitle)}</b>»`;
+
+      const replyRows: TelegramInlineKeyboardButton[][] = [
+        ...remainingTaskRows,
+        [
+          {
+            text: "حالة البستان",
+            callback_data: fitCallbackData(`garden:${child.id}`),
+          },
+          {
+            text: "رسالة تشجيع",
+            callback_data: fitCallbackData(`enc:${child.id}`),
+          },
+        ],
+      ];
+      const portalBtn = safeWebAppButton(
+        "بوابة ولي الأمر",
+        appOrigin,
+        `/parent/?tab=today&child=${child.id}`,
+        "primary"
+      );
+      if (portalBtn) {
+        replyRows.push([portalBtn]);
+      }
 
       if (messageId) {
         await editMessageText(env, chatId, messageId, confirmedMsg, {
-          reply_markup: {
-            inline_keyboard: [
-              [
-                {
-                  text: "💌 إرسال تشجيع دافئ لشاشة الطفل",
-                  callback_data: `enc:${child.id}`,
-                },
-              ],
-            ],
-          },
+          reply_markup: { inline_keyboard: replyRows },
         });
       }
       return;
@@ -1370,33 +1890,41 @@ async function handleCallbackQuery(
         return;
       }
       await answerCallbackQuery(env, cb.id);
+      const encRows: TelegramInlineKeyboardButton[][] = [
+        [
+          {
+            text: "بارك الله فيك يا بطل، فخورون بك",
+            callback_data: fitCallbackData(`encm:${child.id}:1`),
+          },
+        ],
+        [
+          {
+            text: "أحسنت العمل، نبتتك تزداد تألقاً",
+            callback_data: fitCallbackData(`encm:${child.id}:2`),
+          },
+        ],
+        [
+          {
+            text: "شكراً لاهتمامك ومثابرتك الطيبة اليوم",
+            callback_data: fitCallbackData(`encm:${child.id}:3`),
+          },
+        ],
+      ];
+      const customPortalBtn = safeWebAppButton(
+        "كتابة رسالة خاصة في بوابة ولي الأمر",
+        appOrigin,
+        `/parent/?tab=today&child=${child.id}`,
+        "primary"
+      );
+      if (customPortalBtn) {
+        encRows.push([customPortalBtn]);
+      }
       await sendMessage(
         env,
         chatId,
-        `💌 اختر بطاقة التشجيع التي تود إظهارها الآن على شاشة «<b>${escapeHtml(child.name)}</b>»:`,
+        `اختر رسالة التشجيع التي تود إظهارها الآن على شاشة «<b>${escapeHtml(child.name)}</b>»:`,
         {
-          reply_markup: {
-            inline_keyboard: [
-              [
-                {
-                  text: "🌟 بارك الله فيك يا بطل، فخورون بك!",
-                  callback_data: `encm:${child.id}:1`,
-                },
-              ],
-              [
-                {
-                  text: "🌱 أحسنت العمل، نبتتك تزداد تألقاً!",
-                  callback_data: `encm:${child.id}:2`,
-                },
-              ],
-              [
-                {
-                  text: "💚 شكراً لاهتمامك ومثابرتك الطيبة اليوم",
-                  callback_data: `encm:${child.id}:3`,
-                },
-              ],
-            ],
-          },
+          reply_markup: { inline_keyboard: encRows },
         }
       );
       return;
@@ -1409,13 +1937,19 @@ async function handleCallbackQuery(
       const updated = await updateChildProfile(env.DB, familyId, childId, {
         appendMessage: msgText,
       });
-      await answerCallbackQuery(env, cb.id, "وصلت بطاقة التشجيع! 💌");
+      await answerCallbackQuery(env, cb.id, "وصلت رسالة التشجيع");
+      const footer = buildActionFooterMarkup(
+        appOrigin,
+        `?tab=today&child=${updated.id}`,
+        { text: "حالة البستان", callbackData: `garden:${updated.id}` }
+      );
       if (messageId) {
         await editMessageText(
           env,
           chatId,
           messageId,
-          `💌 <b>وصلت بطاقة التشجيع إلى شاشة «${escapeHtml(updated.name)}»:</b>\n«${escapeHtml(msgText)}»`
+          `<b>وصلت رسالة التشجيع إلى شاشة «${escapeHtml(updated.name)}»:</b>\n«${escapeHtml(msgText)}»`,
+          { ...(footer ? { reply_markup: footer } : {}) }
         );
       }
       return;
@@ -1444,9 +1978,9 @@ async function handleCallbackQuery(
       }
 
       const roleArMap: Record<FamilyDriveFolderRole, string> = {
-        VIDEOS: "مجلد مقاطع وقنوات",
-        STORIES: "مجلد قصص مصورة",
-        GAMES: "مجلد ألعاب",
+        VIDEOS: "مجلد المسرح والقنوات",
+        STORIES: "مجلد شجرة الحكايات",
+        GAMES: "مجلد ركن الألعاب",
         ROOT: "المجلد الرئيسي الشامل",
       };
 
@@ -1463,13 +1997,18 @@ async function handleCallbackQuery(
           enableForAllChildren: true,
         });
         await consumePendingBotUpload(env.DB, uploadId, familyId);
-        await answerCallbackQuery(env, cb.id, "تمت إضافة الملف بنجاح! ✅");
+        await answerCallbackQuery(env, cb.id, "تمت إضافة الملف بنجاح");
+        const footer = buildActionFooterMarkup(appOrigin, "?tab=drive", {
+          text: "المكتبة والمتجر",
+          callbackData: "menu:store",
+        });
         if (messageId) {
           await editMessageText(
             env,
             chatId,
             messageId,
-            `✅ تمت إضافة «<b>${escapeHtml(pending.suggested_title)}</b>» من جوجل درايف إلى <b>${roleArMap[role]}</b> في حديقة أطفالك!`
+            `تمت إضافة «<b>${escapeHtml(pending.suggested_title)}</b>» من جوجل درايف إلى <b>${roleArMap[role]}</b> في مكتبة العائلة.`,
+            { ...(footer ? { reply_markup: footer } : {}) }
           );
         }
         return;
@@ -1502,32 +2041,85 @@ async function handleCallbackQuery(
           enableForAllChildren: true,
         });
         await consumePendingBotUpload(env.DB, uploadId, familyId);
-        await answerCallbackQuery(env, cb.id, "تمت إضافة الملف بنجاح! ✅");
+        await answerCallbackQuery(env, cb.id, "تمت إضافة الملف بنجاح");
+        const footer = buildActionFooterMarkup(appOrigin, "?tab=drive", {
+          text: "المكتبة والمتجر",
+          callbackData: "menu:store",
+        });
         if (messageId) {
           await editMessageText(
             env,
             chatId,
             messageId,
-            `✅ تمت إضافة «<b>${escapeHtml(pending.suggested_title)}</b>» من جوجل درايف إلى <b>${roleArMap[role]}</b> في حديقة أطفالك!`
+            `تمت إضافة «<b>${escapeHtml(pending.suggested_title)}</b>» من جوجل درايف إلى <b>${roleArMap[role]}</b> في مكتبة العائلة.`,
+            { ...(footer ? { reply_markup: footer } : {}) }
+          );
+        }
+        return;
+      }
+
+      const driveAccessBlocked =
+        Boolean(syncRes.error) ||
+        (!env.GOOGLE_DRIVE_API_KEY && syncRes.syncedItems === 0);
+
+      if (driveAccessBlocked) {
+        await answerCallbackQuery(
+          env,
+          cb.id,
+          "تعذر قراءة ملفات المجلد، تحقق من إعدادات المشاركة"
+        );
+        const retryFooter = buildActionFooterMarkup(appOrigin, "?tab=drive", {
+          text: "إعادة الفحص",
+          callbackData: `upd:${uploadId}:${role}`,
+        });
+        if (messageId) {
+          await editMessageText(
+            env,
+            chatId,
+            messageId,
+            `حُفظ معرّف المجلد، لكن تعذّر قراءة الملفات بداخله حالياً. تأكد من ضبط مشاركة المجلد في جوجل درايف على «أي شخص لديه الرابط · مشاهد» ثم أعد المحاولة.`,
+            { ...(retryFooter ? { reply_markup: retryFooter } : {}) }
+          );
+        }
+        return;
+      }
+
+      if (syncRes.syncedItems === 0) {
+        await answerCallbackQuery(
+          env,
+          cb.id,
+          "تم ربط المجلد لكنه لا يحتوي ملفات مدعومة حالياً"
+        );
+        const retryFooter = buildActionFooterMarkup(appOrigin, "?tab=drive", {
+          text: "إعادة الفحص",
+          callbackData: `upd:${uploadId}:${role}`,
+        });
+        if (messageId) {
+          await editMessageText(
+            env,
+            chatId,
+            messageId,
+            `تم ربط المجلد، لكنه فارغ حالياً أو لا يحتوي على ملفات مدعومة (MP4 / PDF / HTML / صور).`,
+            { ...(retryFooter ? { reply_markup: retryFooter } : {}) }
           );
         }
         return;
       }
 
       await consumePendingBotUpload(env.DB, uploadId, familyId);
-      await answerCallbackQuery(env, cb.id, "تم ربط مجلد جوجل درايف! 📁");
+      await answerCallbackQuery(env, cb.id, "تمت مزامنة مجلد جوجل درايف");
 
-      const detailsLine =
-        syncRes.syncedItems > 0
-          ? `تمت مزامنة <b>${toArabicDigits(syncRes.syncedItems)}</b> مادة داخل <b>${toArabicDigits(syncRes.syncedChannels)}</b> قنوات/أقسام.`
-          : `تم حفظ ربط المجلد بنجاح في إعدادات عائلتك.`;
-
+      const footer = buildActionFooterMarkup(appOrigin, "?tab=drive", {
+        text: "المكتبة والمتجر",
+        callbackData: "menu:store",
+      });
       if (messageId) {
         await editMessageText(
           env,
           chatId,
           messageId,
-          `✅ <b>تم ربط ${roleArMap[role]} بجوجل درايف بنجاح!</b>\n${detailsLine}`
+          `<b>تم ربط ${roleArMap[role]} بجوجل درايف</b>\nتمت مزامنة <b>${toArabicDigits(syncRes.syncedItems)}</b> مادة داخل <b>${toArabicDigits(syncRes.syncedChannels)}</b> قنوات أو أقسام.`,
+          { ...(footer ? { reply_markup: footer } : {}) }
         );
       }
       return;
@@ -1566,7 +2158,7 @@ async function handleCallbackQuery(
       });
 
       await consumePendingBotUpload(env.DB, uploadId, familyId);
-      await answerCallbackQuery(env, cb.id, "تمت إضافة المقطع للقناة! 🎬");
+      await answerCallbackQuery(env, cb.id, "تمت إضافة المقطع للقناة");
 
       let channelLabel = newChannelTitle || "القناة المختارة";
       if (!isNew) {
@@ -1575,12 +2167,17 @@ async function handleCallbackQuery(
         if (found) channelLabel = found.title;
       }
 
+      const footer = buildActionFooterMarkup(appOrigin, "?tab=library", {
+        text: "المكتبة والمتجر",
+        callbackData: "menu:store",
+      });
       if (messageId) {
         await editMessageText(
           env,
           chatId,
           messageId,
-          `✅ <b>تمت إضافة المقطع «${escapeHtml(added.title)}»</b> إلى <b>«${escapeHtml(channelLabel)}»</b> وأصبح متاحاً لأطفالك!`
+          `<b>تمت إضافة المقطع «${escapeHtml(added.title)}»</b> إلى <b>«${escapeHtml(channelLabel)}»</b> وأصبح متاحاً لأطفالك.`,
+          { ...(footer ? { reply_markup: footer } : {}) }
         );
       }
       return;
@@ -1612,13 +2209,18 @@ async function handleCallbackQuery(
           mimeType: pending.mime_type || "image/jpeg",
         });
         await consumePendingBotUpload(env.DB, uploadId, familyId);
-        await answerCallbackQuery(env, cb.id, "تم تحديث شعار القناة! 🏷");
+        await answerCallbackQuery(env, cb.id, "تم تحديث شعار القناة");
+        const footer = buildActionFooterMarkup(appOrigin, "?tab=library", {
+          text: "المكتبة والمتجر",
+          callbackData: "menu:store",
+        });
         if (messageId) {
           await editMessageText(
             env,
             chatId,
             messageId,
-            `✅ <b>تم اعتماد الصورة شعاراً للقناة بنجاح!</b>`
+            `<b>تم اعتماد الصورة شعاراً للقناة بنجاح.</b>`,
+            { ...(footer ? { reply_markup: footer } : {}) }
           );
         }
         return;
@@ -1643,13 +2245,18 @@ async function handleCallbackQuery(
             mimeType: pending.mime_type || "image/jpeg",
           });
           await consumePendingBotUpload(env.DB, uploadId, familyId);
-          await answerCallbackQuery(env, cb.id, "تم إنشاء القناة وتعيين الشعار!");
+          await answerCallbackQuery(env, cb.id, "تم إنشاء القناة وتعيين الشعار");
+          const footer = buildActionFooterMarkup(appOrigin, "?tab=library", {
+            text: "المكتبة والمتجر",
+            callbackData: "menu:store",
+          });
           if (messageId) {
             await editMessageText(
               env,
               chatId,
               messageId,
-              `✅ <b>تم إنشاء قناة جديدة وتعيين الصورة شعاراً لها بنجاح!</b>`
+              `<b>تم إنشاء قناة جديدة وتعيين الصورة شعاراً لها بنجاح.</b>`,
+              { ...(footer ? { reply_markup: footer } : {}) }
             );
           }
           return;
@@ -1665,13 +2272,18 @@ async function handleCallbackQuery(
             mimeType: pending.mime_type || "image/jpeg",
           });
           await consumePendingBotUpload(env.DB, uploadId, familyId);
-          await answerCallbackQuery(env, cb.id, "تم تعيين شعار القناة!");
+          await answerCallbackQuery(env, cb.id, "تم تعيين شعار القناة");
+          const footer = buildActionFooterMarkup(appOrigin, "?tab=library", {
+            text: "المكتبة والمتجر",
+            callbackData: "menu:store",
+          });
           if (messageId) {
             await editMessageText(
               env,
               chatId,
               messageId,
-              `✅ <b>تم تعيين الصورة شعاراً لقناة «${escapeHtml(videoChannels[0].title)}»!</b>`
+              `<b>تم تعيين الصورة شعاراً لقناة «${escapeHtml(videoChannels[0].title)}».</b>`,
+              { ...(footer ? { reply_markup: footer } : {}) }
             );
           }
           return;
@@ -1683,13 +2295,13 @@ async function handleCallbackQuery(
             env,
             chatId,
             messageId,
-            `🏷 اختر القناة التي تريد وضع هذا الشعار لها:`,
+            `اختر القناة التي تريد وضع هذا الشعار لها:`,
             {
               reply_markup: {
                 inline_keyboard: videoChannels.slice(0, 6).map((ch) => [
                   {
-                    text: `📺 ${ch.title}`,
-                    callback_data: `upil:${uploadId}:${ch.id}`,
+                    text: truncateText(ch.title, 28),
+                    callback_data: fitCallbackData(`upil:${uploadId}:${ch.id}`),
                   },
                 ]),
               },
@@ -1717,13 +2329,18 @@ async function handleCallbackQuery(
           enableForAllChildren: true,
         });
         await consumePendingBotUpload(env.DB, uploadId, familyId);
-        await answerCallbackQuery(env, cb.id, "تمت إضافة القصة المصورة! 📕");
+        await answerCallbackQuery(env, cb.id, "تمت إضافة القصة المصورة");
+        const footer = buildActionFooterMarkup(appOrigin, "?tab=library", {
+          text: "المكتبة والمتجر",
+          callbackData: "menu:store",
+        });
         if (messageId) {
           await editMessageText(
             env,
             chatId,
             messageId,
-            `✅ <b>تمت إضافة «${escapeHtml(added.title)}» إلى مكتبة القصص المصورة لأطفالك!</b>`
+            `<b>تمت إضافة «${escapeHtml(added.title)}» إلى شجرة الحكايات لأطفالك.</b>`,
+            { ...(footer ? { reply_markup: footer } : {}) }
           );
         }
         return;
@@ -1734,20 +2351,25 @@ async function handleCallbackQuery(
         const encText =
           pending.suggested_title && pending.suggested_title !== "صورة عائلية"
             ? pending.suggested_title
-            : "بطاقة محبة وتشجيع من والديك 🌟";
+            : "رسالة محبة وتشجيع من والديك.";
         for (const ch of children) {
           await updateChildProfile(env.DB, familyId, ch.id, {
             appendMessage: encText,
           });
         }
         await consumePendingBotUpload(env.DB, uploadId, familyId);
-        await answerCallbackQuery(env, cb.id, "وصلت بطاقة التشجيع! 💌");
+        await answerCallbackQuery(env, cb.id, "وصلت رسالة التشجيع");
+        const footer = buildActionFooterMarkup(appOrigin, "?tab=today", {
+          text: "اليوم والبستان",
+          callbackData: "menu:garden",
+        });
         if (messageId) {
           await editMessageText(
             env,
             chatId,
             messageId,
-            `💌 <b>تم إرسال بطاقة التشجيع إلى شاشة أطفالك بنجاح:</b>\n«${escapeHtml(encText)}»`
+            `<b>تم إرسال رسالة التشجيع إلى شاشة أطفالك بنجاح:</b>\n«${escapeHtml(encText)}»`,
+            { ...(footer ? { reply_markup: footer } : {}) }
           );
         }
         return;
@@ -1776,28 +2398,28 @@ async function handleCallbackQuery(
             env,
             chatId,
             messageId,
-            `🔄 اختر التصنيف المناسب لـ «<b>${escapeHtml(pending.suggested_title)}</b>» لإضافته فوراً:`,
+            `اختر التصنيف المناسب لـ «<b>${escapeHtml(pending.suggested_title)}</b>» لإضافته فوراً:`,
             {
               reply_markup: {
                 inline_keyboard: [
                   [
                     {
-                      text: "🔬 علوم",
-                      callback_data: `upfc:${uploadId}:sci`,
+                      text: "علوم",
+                      callback_data: fitCallbackData(`upfc:${uploadId}:sci`),
                     },
                     {
-                      text: "🌿 طبيعة",
-                      callback_data: `upfc:${uploadId}:nat`,
+                      text: "طبيعة",
+                      callback_data: fitCallbackData(`upfc:${uploadId}:nat`),
                     },
                   ],
                   [
                     {
-                      text: "🕌 آداب",
-                      callback_data: `upfc:${uploadId}:eth`,
+                      text: "آداب",
+                      callback_data: fitCallbackData(`upfc:${uploadId}:eth`),
                     },
                     {
-                      text: "📚 قصص",
-                      callback_data: `upfc:${uploadId}:sto`,
+                      text: "قصص",
+                      callback_data: fitCallbackData(`upfc:${uploadId}:sto`),
                     },
                   ],
                 ],
@@ -1833,17 +2455,22 @@ async function handleCallbackQuery(
       await answerCallbackQuery(
         env,
         cb.id,
-        isStory ? "تمت إضافة القصة المصورة! 📖" : "تمت إضافة اللعبة التفاعلية! 🎮"
+        isStory ? "تمت إضافة القصة المصورة" : "تمت إضافة اللعبة التفاعلية"
       );
 
+      const footer = buildActionFooterMarkup(appOrigin, "?tab=library", {
+        text: "المكتبة والمتجر",
+        callbackData: "menu:store",
+      });
       if (messageId) {
         await editMessageText(
           env,
           chatId,
           messageId,
           isStory
-            ? `✅ <b>تمت إضافة القصة المصورة «${escapeHtml(added.title)}»</b> (تصنيف: <b>${escapeHtml(chosenCategory)}</b>) إلى مكتبة القصص لأطفالك!`
-            : `✅ <b>تمت إضافة اللعبة التفاعلية «${escapeHtml(added.title)}»</b> (تصنيف: <b>${escapeHtml(chosenCategory)}</b>) إلى قسم الألعاب لأطفالك!`
+            ? `<b>تمت إضافة القصة المصورة «${escapeHtml(added.title)}»</b> (تصنيف: <b>${escapeHtml(chosenCategory)}</b>) إلى شجرة الحكايات لأطفالك.`
+            : `<b>تمت إضافة اللعبة التفاعلية «${escapeHtml(added.title)}»</b> (تصنيف: <b>${escapeHtml(chosenCategory)}</b>) إلى ركن الألعاب لأطفالك.`,
+          { ...(footer ? { reply_markup: footer } : {}) }
         );
       }
       return;
@@ -1874,52 +2501,97 @@ export async function notifyParentsOfTaskDone(
   if (!Array.isArray(notifications) || notifications.length === 0) {
     return 0;
   }
-  const origin = cleanOriginUrl(appOrigin);
   let sentCount = 0;
 
-  for (const item of notifications) {
-    let parentIds = Array.isArray(item.parentTelegramIds)
-      ? item.parentTelegramIds.filter((id) => Number.isFinite(id) && id > 0)
-      : [];
+  interface GroupedChildBatch {
+    familyId: string;
+    childId: string;
+    childName: string;
+    parentIds: Set<number>;
+    tasks: Array<{ taskId: string; taskTitle: string }>;
+    seenTaskIds: Set<string>;
+  }
 
-    if (parentIds.length === 0 && item.familyId) {
+  const batches = new Map<string, GroupedChildBatch>();
+  for (const item of notifications) {
+    const key = `${item.familyId}::${item.childId}`;
+    let group = batches.get(key);
+    if (!group) {
+      group = {
+        familyId: item.familyId,
+        childId: item.childId,
+        childName: item.childName,
+        parentIds: new Set<number>(),
+        tasks: [],
+        seenTaskIds: new Set<string>(),
+      };
+      batches.set(key, group);
+    }
+    if (Array.isArray(item.parentTelegramIds)) {
+      for (const pid of item.parentTelegramIds) {
+        if (Number.isFinite(pid) && pid > 0) {
+          group.parentIds.add(pid);
+        }
+      }
+    }
+    if (!group.seenTaskIds.has(item.taskId)) {
+      group.seenTaskIds.add(item.taskId);
+      group.tasks.push({ taskId: item.taskId, taskTitle: item.taskTitle });
+    }
+  }
+
+  for (const group of batches.values()) {
+    if (group.parentIds.size === 0 && group.familyId) {
       const rows = await env.DB.prepare(
         "SELECT telegram_user_id FROM family_parents WHERE family_id = ?1"
       )
-        .bind(item.familyId)
+        .bind(group.familyId)
         .all<{ telegram_user_id: number }>();
-      parentIds = (rows.results || []).map((r) => r.telegram_user_id);
+      for (const r of rows.results || []) {
+        if (Number.isFinite(r.telegram_user_id) && r.telegram_user_id > 0) {
+          group.parentIds.add(r.telegram_user_id);
+        }
+      }
     }
 
-    const uniqueParentIds = Array.from(new Set(parentIds));
-    const text = `🌱 خبر مفرح! أنجز «<b>${escapeHtml(item.childName)}</b>» مهمة: «<b>${escapeHtml(item.taskTitle)}</b>»`;
+    const text =
+      group.tasks.length === 1
+        ? `خبر مفرح · أنجز «<b>${escapeHtml(group.childName)}</b>» مهمة: «<b>${escapeHtml(group.tasks[0].taskTitle)}</b>»`
+        : `خبر مفرح · أنجز «<b>${escapeHtml(group.childName)}</b>» ${toArabicDigits(group.tasks.length)} مهام اليوم (أكّد كل مهمة لإضاءة نبتته):\n` +
+          group.tasks.map((t) => `• ${escapeHtml(t.taskTitle)}`).join("\n");
 
-    const inlineRows: TelegramInlineKeyboardButton[][] = [
-      [
+    const inlineRows: TelegramInlineKeyboardButton[][] = group.tasks
+      .slice(0, 6)
+      .map((t) => [
         {
-          text: "✅ تأكيد المهمة وإضاءة النبتة ✨",
-          callback_data: `cf:${item.childId}:${item.taskId}`,
+          text: `تأكيد · ${truncateText(t.taskTitle, 26)}`,
+          callback_data: fitCallbackData(`cf:${group.childId}:${t.taskId}`),
           style: "success",
         },
-      ],
-      [
-        {
-          text: "💌 إرسال تشجيع دافئ",
-          callback_data: `enc:${item.childId}`,
-        },
-      ],
-    ];
-
-    if (origin) {
-      inlineRows.push([
-        {
-          text: "🛡 فتح بوابة ولي الأمر",
-          web_app: { url: `${origin}/parent/?tab=tasks` },
-        },
       ]);
+
+    inlineRows.push([
+      {
+        text: "رسالة تشجيع",
+        callback_data: fitCallbackData(`enc:${group.childId}`),
+      },
+      {
+        text: "حالة البستان",
+        callback_data: fitCallbackData(`garden:${group.childId}`),
+      },
+    ]);
+
+    const portalBtn = safeWebAppButton(
+      "بوابة ولي الأمر",
+      appOrigin,
+      `/parent/?tab=today&child=${group.childId}`,
+      "primary"
+    );
+    if (portalBtn) {
+      inlineRows.push([portalBtn]);
     }
 
-    for (const parentTgId of uniqueParentIds) {
+    for (const parentTgId of group.parentIds) {
       const res = await sendMessage(env, parentTgId, text, {
         reply_markup: { inline_keyboard: inlineRows },
       });

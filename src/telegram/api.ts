@@ -143,12 +143,14 @@ export interface BotCommandSpec {
 }
 
 export const HADAIQ_ARABIC_COMMANDS: readonly BotCommandSpec[] = [
-  { command: "start", description: "🌱 البداية وفتح حديقة العائلة الآمنة" },
-  { command: "kids", description: "👨‍👩‍👧 أطفالي والتحكم السريع بالتبويبات" },
-  { command: "store", description: "🏪 متجر حدائق للألعاب والقصص والقنوات" },
-  { command: "drive", description: "📁 ربط جوجل درايف المجاني (١٥ جيجا)" },
-  { command: "pair", description: "🔗 ربط جهاز أو تابلت الطفل برمز ٦ أرقام" },
-  { command: "help", description: "💡 طريقة إرسال المقاطع والقصص والألعاب" },
+  { command: "start", description: "البداية وفتح بوابة ولي الأمر" },
+  { command: "kids", description: "ملفات الأطفال والوقت والإعدادات" },
+  { command: "garden", description: "حالة البستان وتأكيد مهام اليوم" },
+  { command: "quiet", description: "تفعيل أو إيقاف وضع الهدوء الفوري" },
+  { command: "store", description: "متجر حدائق ومكتبة العائلة" },
+  { command: "drive", description: "ربط مجلد جوجل درايف المجاني" },
+  { command: "pair", description: "ربط أجهزة الأطفال برمز ٦ أرقام" },
+  { command: "help", description: "دليل الاستخدام السريع" },
 ] as const;
 
 function resolveBotToken(tokenOrEnv: TokenOrEnv): string {
@@ -193,7 +195,7 @@ export async function tgCall<T = unknown>(
   options: { maxRetries?: number } = {},
 ): Promise<TelegramApiResponse<T>> {
   const token = resolveBotToken(tokenOrEnv);
-  const maxRetries = Math.max(0, Math.min(options.maxRetries ?? 3, 5));
+  const maxRetries = Math.max(0, Math.min(options.maxRetries ?? 2, 2));
   const endpoint = `https://api.telegram.org/bot${token}/${method}`;
 
   let attempt = 0;
@@ -215,7 +217,7 @@ export async function tgCall<T = unknown>(
           data?.parameters?.retry_after ?? res.headers.get("retry-after") ?? 1,
         );
         if (attempt < maxRetries) {
-          const waitMs = Math.min(Math.max(retryAfterSec * 1000 + 120, 350), 12_000);
+          const waitMs = Math.min(Math.max(retryAfterSec * 1000, 250), 2_500);
           attempt += 1;
           await sleep(waitMs);
           continue;
@@ -223,7 +225,7 @@ export async function tgCall<T = unknown>(
       }
 
       if (res.status >= 500 && attempt < maxRetries) {
-        const backoffMs = Math.min(400 * Math.pow(2, attempt), 4_000);
+        const backoffMs = Math.min(350 * Math.pow(2, attempt), 1_500);
         attempt += 1;
         await sleep(backoffMs);
         continue;
@@ -240,7 +242,7 @@ export async function tgCall<T = unknown>(
       };
     } catch (err) {
       if (attempt < maxRetries) {
-        const backoffMs = Math.min(350 * Math.pow(2, attempt), 3_000);
+        const backoffMs = Math.min(300 * Math.pow(2, attempt), 1_200);
         attempt += 1;
         await sleep(backoffMs);
         continue;
@@ -414,7 +416,10 @@ export async function downloadTelegramFile(
       }),
       {
         status,
-        headers: { "content-type": "application/json; charset=utf-8" },
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "no-store",
+        },
       },
     );
     return Object.assign(errRes, { filePath: "", fileSize: 0 });
@@ -442,7 +447,10 @@ export async function downloadTelegramFile(
       ? upstreamType
       : inferMimeFromPath(filePath));
   outHeaders.set("content-type", inferredMime);
-  outHeaders.set("cache-control", "private, max-age=86400");
+  outHeaders.set(
+    "cache-control",
+    upstream.ok || upstream.status === 206 ? "private, max-age=86400" : "no-store",
+  );
   outHeaders.set("accept-ranges", "bytes");
 
   const contentLength = upstream.headers.get("content-length");
@@ -473,7 +481,7 @@ function inferMimeFromPath(filePath: string): string {
 }
 
 /**
- * Registers clean Arabic `/` commands (`/start`, `/kids`, `/store`, `/drive`, `/pair`, `/help`),
+ * Registers clean Arabic `/` commands (`/start`, `/kids`, `/garden`, `/quiet`, `/store`, `/drive`, `/pair`, `/help`),
  * warm Arabic bot descriptions, and sets the persistent Menu Button `بوابة ولي الأمر` -> `${appOrigin}/parent/`.
  */
 export async function configureHadaiqBotProfile(
@@ -484,12 +492,13 @@ export async function configureHadaiqBotProfile(
   ok: boolean;
   commandsOk: boolean;
   menuButtonOk: boolean;
+  descriptionsOk: boolean;
   webhookOk?: boolean;
 }> {
   const cleanOrigin = appOrigin.replace(/\/+$/, "");
   const parentPortalUrl = `${cleanOrigin}/parent/`;
 
-  const [defaultCmds, arCmds, menuBtn] = await Promise.all([
+  const [defaultCmds, arCmds, menuBtn, shortDesc, fullDesc] = await Promise.all([
     tgCall<boolean>(tokenOrEnv, "setMyCommands", {
       commands: HADAIQ_ARABIC_COMMANDS,
     }),
@@ -498,20 +507,23 @@ export async function configureHadaiqBotProfile(
       language_code: "ar",
     }),
     tgCall<boolean>(tokenOrEnv, "setChatMenuButton", {
-      menu_button: {
-        type: "web_app",
-        text: "بوابة ولي الأمر",
-        web_app: { url: parentPortalUrl },
-      },
+      menu_button: parentPortalUrl.startsWith("https://")
+        ? {
+            type: "web_app",
+            text: "بوابة ولي الأمر",
+            web_app: { url: parentPortalUrl },
+          }
+        : { type: "commands" },
     }),
     tgCall<boolean>(tokenOrEnv, "setMyShortDescription", {
-      short_description: "حدائق · قنوات البيت الآمنة لأطفالك مجاناً وبلا إعلانات، مع عملٍ كامل دون إنترنت.",
+      short_description:
+        "حدائق · قنوات البيت الآمنة لأطفالك مجاناً وبلا إعلانات، مع عملٍ دون إنترنت للقصص والألعاب المحفوظة.",
     }),
     tgCall<boolean>(tokenOrEnv, "setMyDescription", {
       description:
-        "مرحباً بك في «حدائق · قنوات البيت الآمنة» 🌱\n" +
-        "مساحة عائلية هادئة ومجانية بالكامل وبلا أي إعلانات: مقاطع مختارة، قصص مصورة، ألعاب تفاعلية نافعة، ومهام يومية تُزهر معها نبتة طفلك.\n" +
-        "اضغط «بدء» لإنشاء حديقة عائلتك الخاصة في ثوانٍ.",
+        "مرحباً بك في «حدائق · قنوات البيت الآمنة»\n" +
+        "مساحة عائلية هادئة وبلا إعلانات: مقاطع مختارة، قصص مصورة، ألعاب تفاعلية نافعة، ومهام يومية تنمو معها نبتة طفلك.\n" +
+        "اضغط «بدء» لتهيئة مساحة عائلتك في ثوانٍ.",
     }),
   ]);
 
@@ -528,10 +540,12 @@ export async function configureHadaiqBotProfile(
 
   const commandsOk = Boolean(defaultCmds.ok && arCmds.ok);
   const menuButtonOk = Boolean(menuBtn.ok);
+  const descriptionsOk = Boolean(shortDesc.ok && fullDesc.ok);
   return {
-    ok: commandsOk && menuButtonOk && (webhookOk ?? true),
+    ok: commandsOk && menuButtonOk && descriptionsOk && (webhookOk ?? true),
     commandsOk,
     menuButtonOk,
+    descriptionsOk,
     ...(webhookOk !== undefined ? { webhookOk } : {}),
   };
 }

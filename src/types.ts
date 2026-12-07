@@ -39,6 +39,7 @@ export interface ChildRules {
     week: number;
   };
   windows: Partial<Record<WeekdayKey, Array<[string, string]>>>;
+  quiet_mode?: boolean;
 }
 
 export interface ChildMessage {

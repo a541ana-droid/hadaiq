@@ -1,8 +1,8 @@
 /* حدائق — عامل الخدمة للعمل الكامل بلا إنترنت (Service Worker) */
 "use strict";
 
-const STATIC_CACHE = "hadaiq-static-v1";
-const DYNAMIC_CACHE = "hadaiq-dynamic-v1";
+const STATIC_CACHE = "hadaiq-static-v4";
+const DYNAMIC_CACHE = "hadaiq-dynamic-v4";
 const OFFLINE_MEDIA_CACHE = "hadaiq-offline-media-v1";
 
 const PRECACHE_URLS = [
@@ -46,7 +46,24 @@ const PRECACHE_URLS = [
   "/assets/art/science.jpg",
   "/assets/art/sea.jpg",
   "/assets/art/space.jpg",
-  "/assets/art/stories.jpg"
+  "/assets/art/stories.jpg",
+  "/assets/world/bg_land.png",
+  "/assets/world/bg_port.png",
+  "/assets/world/room_theater.png",
+  "/assets/world/room_stories.png",
+  "/assets/world/room_beds.png",
+  "/assets/world/room_playroom.jpg",
+  "/assets/world/story_book.png",
+  "/assets/world/sign_wide.png",
+  "/assets/world/sign_small.png",
+  "/assets/world/next.png",
+  "/assets/world/play.png",
+  "/assets/world/pause.png",
+  "/assets/world/close.png",
+  "/assets/world/back.png",
+  "/assets/world/confirm.png",
+  "/assets/world/undo.png",
+  "/assets/world/logo.png"
 ];
 
 self.addEventListener("install", (event) => {

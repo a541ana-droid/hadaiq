@@ -599,6 +599,23 @@ export default {
           return json({ ok: true, ...added });
         }
 
+        // DELETE /api/parent/library-item/:itemId
+        const delLibMatch = path.match(/^\/api\/parent\/library-item\/([^/]+)$/);
+        if (delLibMatch && req.method === "DELETE") {
+          const itemId = decodeURIComponent(delLibMatch[1]);
+          await env.DB.batch([
+            env.DB.prepare(
+              `DELETE FROM child_item_permissions WHERE item_source = 'FAMILY' AND item_id = ?1
+               AND child_id IN (SELECT id FROM children WHERE family_id = ?2)`,
+            ).bind(itemId, parent.familyId),
+            env.DB.prepare(`DELETE FROM family_items WHERE id = ?1 AND family_id = ?2`).bind(
+              itemId,
+              parent.familyId,
+            ),
+          ]);
+          return json({ ok: true });
+        }
+
         return errJson(404, "NOT_FOUND", `المسار غير موجود: ${path}`);
       }
 

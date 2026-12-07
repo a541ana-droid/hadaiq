@@ -34,13 +34,15 @@
       --bg-raised: #211A16;
       --surface: #2A221D;
       --surface-hi: #372C25;
+      --line: rgba(255, 255, 255, 0.08);
       --border: #4A3B31;
       --text: #FFF4E6;
       --text-2: #D9C8B4;
+      --text-3: #A08D7A;
       --brand: #FF9A3C;
-      --brand-deep: #2B1A0B;
+      --brand-ink: #2B1706;
       --done: #46D3B4;
-      --rose: #FF7A9C;
+      --done-ink: #08332B;
       --radius-lg: 22px;
       --radius-md: 16px;
     }
@@ -56,109 +58,113 @@
       background-color: var(--bg);
       color: var(--text);
       font-family: "Readex Pro", system-ui, sans-serif;
-      line-height: 1.7;
+      line-height: 1.55;
       overflow-wrap: break-word;
+      -webkit-font-smoothing: antialiased;
     }
 
-    img {
+    img, svg {
       max-inline-size: 100%;
-      block-size: auto;
       display: block;
     }
 
+    .i-stroke {
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex-shrink: 0;
+    }
+
     .page-shell {
-      max-inline-size: 1040px;
+      max-inline-size: 1080px;
       margin-inline: auto;
-      padding: max(1.25rem, env(safe-area-inset-top, 0px))
+      padding: max(0.9rem, env(safe-area-inset-top, 0px))
                max(1.25rem, env(safe-area-inset-right, 0px))
-               max(2.5rem, env(safe-area-inset-bottom, 0px))
+               max(1rem, env(safe-area-inset-bottom, 0px))
                max(1.25rem, env(safe-area-inset-left, 0px));
     }
 
     .hero-card {
       position: relative;
       background-color: var(--bg-raised);
-      border: 2px solid var(--border);
+      border: 1px solid var(--line);
       border-radius: var(--radius-lg);
       overflow: hidden;
-      margin-block-end: 1.5rem;
+      margin-block-end: 0.95rem;
+    }
+
+    .hero-visual {
+      position: relative;
+      block-size: 132px;
+      overflow: hidden;
     }
 
     .hero-banner {
       inline-size: 100%;
-      block-size: 220px;
+      block-size: 100%;
       object-fit: cover;
-      border-block-end: 2px solid var(--border);
+    }
+
+    .hero-scrim {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(180deg, rgba(23, 18, 15, 0.08) 0%, #211A16 98%);
     }
 
     .hero-body {
-      padding: 1.5rem;
+      padding: 0.45rem 1.35rem 1.05rem;
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 1.25rem;
+      gap: 1.05rem;
     }
 
     .app-crest {
-      inline-size: 76px;
-      block-size: 76px;
-      border-radius: 20px;
+      inline-size: 64px;
+      block-size: 64px;
+      border-radius: 18px;
       border: 2px solid var(--brand);
       flex-shrink: 0;
       background-color: var(--surface);
-      padding: 4px;
+      padding: 3px;
     }
 
     .hero-copy {
-      flex: 1 1 260px;
+      flex: 1 1 280px;
       min-inline-size: 0;
     }
 
-    .eyebrow {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.45rem;
-      background-color: var(--surface-hi);
-      color: var(--brand);
-      border: 1px solid var(--border);
-      border-radius: 999px;
-      padding: 0.25rem 0.85rem;
-      font-size: 0.9rem;
-      font-weight: 500;
-      margin-block-end: 0.5rem;
-    }
-
     h1 {
-      margin: 0 0 0.4rem;
-      font-size: clamp(1.6rem, 3.6vw, 2.25rem);
+      margin: 0 0 0.25rem;
+      font-size: clamp(1.45rem, 2.8vw, 1.9rem);
       font-weight: 600;
-      line-height: 1.4;
-      text-wrap: balance;
+      line-height: 1.32;
     }
 
     .subtitle {
       margin: 0;
       color: var(--text-2);
-      font-size: 1.05rem;
-      text-wrap: pretty;
+      font-size: 0.96rem;
     }
 
     .gateways-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
-      gap: 1.25rem;
-      margin-block-end: 1.75rem;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+      gap: 0.95rem;
+      margin-block-end: 0.95rem;
     }
 
     .gateway-card {
       background-color: var(--surface);
-      border: 2px solid var(--border);
+      border: 1px solid var(--border);
       border-radius: var(--radius-lg);
-      padding: 1.5rem;
+      padding: 1.15rem 1.25rem;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      gap: 1.25rem;
+      gap: 0.9rem;
     }
 
     .gateway-card.kid-gateway {
@@ -169,57 +175,41 @@
       border-color: var(--done);
     }
 
-    .gateway-badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.5rem;
-      font-size: 0.92rem;
-      font-weight: 600;
-      padding: 0.3rem 0.85rem;
-      border-radius: 999px;
-      inline-size: fit-content;
-    }
-
-    .kid-gateway .gateway-badge {
-      background-color: #3A2716;
-      color: var(--brand);
-    }
-
-    .parent-gateway .gateway-badge {
-      background-color: #16332D;
-      color: var(--done);
-    }
-
     .gateway-card h2 {
-      margin: 0.6rem 0 0.5rem;
-      font-size: 1.35rem;
-      line-height: 1.45;
-      text-wrap: balance;
+      margin: 0 0 0.3rem;
+      font-size: 1.24rem;
+      line-height: 1.35;
     }
 
     .gateway-card p {
       margin: 0;
       color: var(--text-2);
-      font-size: 0.98rem;
+      font-size: 0.93rem;
     }
 
     .gateway-actions {
-      display: flex;
-      flex-direction: column;
-      gap: 0.75rem;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.65rem;
+    }
+
+    @media (max-width: 520px) {
+      .gateway-actions {
+        grid-template-columns: 1fr;
+      }
     }
 
     .btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 0.6rem;
-      min-block-size: 56px;
-      min-inline-size: 56px;
-      padding: 0.75rem 1.2rem;
-      border-radius: var(--radius-md);
+      gap: 0.5rem;
+      min-block-size: 64px;
+      min-inline-size: 64px;
+      padding: 0.65rem 1rem;
+      border-radius: 999px;
       font-family: inherit;
-      font-size: 1.04rem;
+      font-size: 0.95rem;
       font-weight: 600;
       text-decoration: none;
       text-align: center;
@@ -239,12 +229,12 @@
 
     .btn-brand {
       background-color: var(--brand);
-      color: var(--brand-deep);
+      color: var(--brand-ink);
     }
 
     .btn-done {
       background-color: var(--done);
-      color: #09221D;
+      color: var(--done-ink);
     }
 
     .btn-outline {
@@ -252,7 +242,7 @@
       color: var(--text);
       border-color: var(--border);
       font-weight: 500;
-      font-size: 0.96rem;
+      font-size: 0.92rem;
     }
 
     .btn-outline:hover {
@@ -262,47 +252,53 @@
     .pillars {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
-      gap: 1rem;
+      gap: 0.85rem;
     }
 
     .pillar {
       background-color: var(--bg-raised);
-      border: 1px solid var(--border);
+      border: 1px solid var(--line);
       border-radius: var(--radius-md);
-      padding: 1.1rem 1.2rem;
+      padding: 0.85rem 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.3rem;
+    }
+
+    .pillar-head {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      color: var(--brand);
     }
 
     .pillar h3 {
-      margin: 0 0 0.35rem;
-      font-size: 1.05rem;
+      margin: 0;
+      font-size: 0.98rem;
+      font-weight: 600;
       color: var(--brand);
     }
 
     .pillar p {
       margin: 0;
-      font-size: 0.93rem;
+      font-size: 0.86rem;
       color: var(--text-2);
-    }
-
-    .footer-note {
-      margin-block-start: 1.75rem;
-      text-align: center;
-      color: var(--text-2);
-      font-size: 0.9rem;
     }
   </style>
 </head>
 <body>
   <main class="page-shell">
     <section class="hero-card" aria-labelledby="main-title">
-      <img class="hero-banner" src="/assets/art/hero.jpg" alt="مشهد طبيعي هادئ لواحة حدائق عند المساء">
+      <div class="hero-visual">
+        <img class="hero-banner" src="/assets/art/hero.jpg" alt="مشهد طبيعي هادئ لواحة حدائق عند المساء">
+        <div class="hero-scrim" aria-hidden="true"></div>
+      </div>
       <div class="hero-body">
         <img class="app-crest" src="/assets/art/app-icon.png" alt="شعار تطبيق حدائق">
         <div class="hero-copy">
-          <span class="eyebrow">🌿 واحة رقمية هادئة تعمل حتى بلا إنترنت</span>
           <h1 id="main-title">حدائق · قنوات البيت الآمنة</h1>
           <p class="subtitle">
-            بيئة عربية دافئة للأطفال تجمع المشاهدة المنتقاة بإشراف الأهل، والحكايات المصورة المشكولة، والألعاب الهادئة، وبستان المهام اليومية دون إعلانات أو ضجيج.
+            بيئة عربية دافئة للأطفال تعمل بلا إنترنت، وتجمع المشاهدة المنتقاة والحكايات المشكولة والألعاب الهادئة وبستان المهام اليومية.
           </p>
         </div>
       </div>
@@ -311,36 +307,47 @@
     <section class="gateways-grid" aria-label="بوابات الدخول">
       <article class="gateway-card kid-gateway">
         <div>
-          <span class="gateway-badge">🌱 جهاز الطفل اللوحي</span>
           <h2>شاشة الطفل المستقلة</h2>
-          <p>
-            تُثبّت على جهاز الطفل اللوحي وتقترن برمز من ٦ أرقام، دون أي إعدادات مخفية أو روابط خارجية، مع عمل كامل في وضع الطيران.
-          </p>
+          <p>تقترن برمز من ٦ أرقام على جهاز الطفل اللوحي، وتعمل بكامل أركانها في وضع الطيران.</p>
         </div>
         <div class="gateway-actions">
           <a class="btn btn-brand" href="/kid/">
-            <span>📱 فتح شاشة الطفل (لتثبيتها على جهاز الطفل)</span>
+            <svg class="i-stroke" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="14" rx="3"/>
+              <path d="M8 21h8"/>
+            </svg>
+            <span>فتح شاشة الطفل</span>
           </a>
           <a class="btn btn-outline" href="/kid/?preview=1">
-            <span>🌿 معاينة فورية للتجربة (حديقة تجريبية بلا اقتران)</span>
+            <svg class="i-stroke" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <path d="M12 20v-8"/>
+              <path d="M12 12c-4 0-6.5-2.8-6.5-6 3.2 0 5.6 1.8 6.5 6Z"/>
+              <path d="M12 14c4 0 6.5-2.8 6.5-6-3.2 0-5.6 1.8-6.5 6Z"/>
+            </svg>
+            <span>تجربة الحديقة مباشرة</span>
           </a>
         </div>
       </article>
 
       <article class="gateway-card parent-gateway">
         <div>
-          <span class="gateway-badge">🛡 تحكّم الأسرة</span>
           <h2>بوابة ولي الأمر ومتجر حدائق</h2>
-          <p>
-            إدارة أوقات المشاهدة، واختيار القنوات والحكايات والألعاب المسموحة لكل طفل، وتأكيد مهام البذور اليومية من هاتفك مباشرة.
-          </p>
+          <p>تحكّم كامل بأوقات المشاهدة والقنوات والحكايات والألعاب وتأكيد مهام البذور اليومية.</p>
         </div>
         <div class="gateway-actions">
           <a class="btn btn-done" href="https://t.me/hadaiq_home_bot" rel="noopener noreferrer">
-            <span>🛡 بوابة ولي الأمر ومتجر حدائق (عبر تيليجرام @hadaiq_home_bot)</span>
+            <svg class="i-stroke" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <path d="M21 5 2 12.5l7 2.2 2.2 6.8L21 5Z"/>
+              <path d="M9 14.7 21 5"/>
+            </svg>
+            <span>فتح بوابة ولي الأمر</span>
           </a>
           <a class="btn btn-outline" href="/parent/">
-            <span>🏮 فتح لوحة ولي الأمر عبر المتصفح</span>
+            <svg class="i-stroke" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="3"/>
+              <path d="M3 10h18"/>
+            </svg>
+            <span>لوحة المتصفح</span>
           </a>
         </div>
       </article>
@@ -348,24 +355,54 @@
 
     <section class="pillars" aria-label="ركائز حدائق التربوية">
       <div class="pillar">
-        <h3>🎬 مشاهدة نقية من اختياركم</h3>
-        <p>قنوات ومقاطع يختارها الوالدان فقط، مع إمكانية حفظ المقاطع للمشاهدة بلا إنترنت ووقت راحة تلقائي هادئ.</p>
+        <div class="pillar-head">
+          <svg class="i-stroke" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <rect x="3" y="5" width="18" height="13" rx="3"/>
+            <polygon points="10 9 16 11.5 10 14 10 9"/>
+          </svg>
+          <h3>مشاهدة نقية</h3>
+        </div>
+        <p>قنوات يختارها الوالدان فقط مع حفظ للمشاهدة بلا إنترنت ووقت راحة هادئ.</p>
       </div>
+
       <div class="pillar">
-        <h3>📖 حكايات مصورة مشكولة</h3>
-        <p>قصص عربية مضبوطة بالشكل الكامل بخط واضح وأزرار تقليب كبيرة مع قراءة صوتية هادئة.</p>
+        <div class="pillar-head">
+          <svg class="i-stroke" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H12v17H4.5A2.5 2.5 0 0 0 2 22Z"/>
+            <path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H12v17h7.5A2.5 2.5 0 0 1 22 22Z"/>
+          </svg>
+          <h3>حكايات مشكولة</h3>
+        </div>
+        <p>قصص مصورة مضبوطة بالشكل الكامل مع تقليب واسع وقراءة صوتية هادئة.</p>
       </div>
+
       <div class="pillar">
-        <h3>🎮 ألعاب هادئة بلا إدمان</h3>
-        <p>بستان الذاكرة، مرسم الزخارف، حديقة الحروف، وتركيب الأشكال الهندسية بلا عدادات ضغط أو عملات وهمية.</p>
+        <div class="pillar-head">
+          <svg class="i-stroke" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <rect x="3" y="6" width="18" height="12" rx="4"/>
+            <path d="M7 12h4"/>
+            <path d="M9 10v4"/>
+            <circle cx="15.5" cy="11" r="1"/>
+            <circle cx="17.5" cy="13" r="1"/>
+          </svg>
+          <h3>ألعاب بلا إدمان</h3>
+        </div>
+        <p>بستان الذاكرة والمرسم والحروف والفسيفساء بلا عدادات ضغط أو عملات وهمية.</p>
       </div>
+
       <div class="pillar">
-        <h3>🌱 بذوري ومهامي اليومية</h3>
-        <p>نبتات تنمو مع كل مهمة يومية جميلة ولا تذبل أبداً، مع وسام تشجيع دافئ عند تأكيد الأهل.</p>
+        <div class="pillar-head">
+          <svg class="i-stroke" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <path d="M12 20v-7"/>
+            <path d="M12 13c-4 0-6.5-2.6-6.5-5.5 3.2 0 5.6 1.8 6.5 5.5Z"/>
+            <path d="M12 15c4 0 6.5-2.6 6.5-5.5-3.2 0-5.6 1.8-6.5 5.5Z"/>
+            <path d="M6 20h12"/>
+          </svg>
+          <h3>بذوري ومهامي</h3>
+        </div>
+        <p>نبتات تنمو مع كل مهمة يومية جميلة ولا تذبل أبداً مع تشجيع الأهل.</p>
       </div>
     </section>
-
-    <p class="footer-note">حدائق · مصممة بعناية لتعمل بسلاسة على الأجهزة اللوحية المنزلية</p>
   </main>
 </body>
 </html>

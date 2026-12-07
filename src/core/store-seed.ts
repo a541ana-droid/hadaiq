@@ -43,7 +43,7 @@ export function buildOfficialStoreItems(
         "قصة مصوّرة مشكولة بالكامل تتتبع نمو البذرة بالماء والشمس والصبر حتى تصبح شجرة وارفة الظلال.",
       category: "طبيعة وتأمل",
       age_range: "٣–٨ سنوات",
-      cover_url: "/assets/stories/seed-journey/p5.png",
+      cover_url: "/assets/stories/seed-journey/p6.png",
       drive_folder_id: null,
       drive_file_id: null,
       builtin_slug: null,

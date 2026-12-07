@@ -276,7 +276,7 @@ describe("Hadaiq Backend Core, Multi-Family ACL & Android-Compatible Kid RPC", (
 
     const seedStory = rows.find((r) => r.id === "story_seed_journey")!;
     expect(seedStory.title).toBe("رحلة البذرة");
-    expect(seedStory.cover_url).toBe("/assets/stories/seed-journey/p5.png");
+    expect(seedStory.cover_url).toBe("/assets/stories/seed-journey/p6.png");
     const seedPages = JSON.parse(seedStory.payload_json).pages;
     expect(seedPages.length).toBe(6);
     expect(seedPages[0]).toEqual({

@@ -311,6 +311,7 @@ function normalizeRules(raw: Partial<ChildRules> | null | undefined): ChildRules
   return {
     quota_min: { day, week },
     windows,
+    ...(typeof raw?.quiet_mode === "boolean" ? { quiet_mode: raw.quiet_mode } : {}),
   };
 }
 
@@ -894,6 +895,10 @@ export async function updateChildProfile(
           patch.rules.windows !== undefined
             ? patch.rules.windows
             : currentRules.windows,
+        quiet_mode:
+          patch.rules.quiet_mode !== undefined
+            ? patch.rules.quiet_mode
+            : currentRules.quiet_mode,
       })
     : currentRules;
 
