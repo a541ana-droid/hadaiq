@@ -16,7 +16,7 @@
   const ARABIC_DIGITS = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"];
 
   const ROOM_ORDER = ["watch", "stories", "games", "seeds"];
-  const NAV_ORDER = ["garden", "watch", "stories", "games", "seeds"];
+  const NAV_ORDER = ["watch", "stories", "games", "seeds"];
 
   function svgStroke(paths, size) {
     const s = size || 24;
@@ -36,7 +36,7 @@
     watch: svgStroke('<rect x="3" y="5" width="18" height="13" rx="3"/><polygon points="10 9 16 11.5 10 14 10 9"/><path d="M8 21h8"/>', 26),
     stories: svgStroke('<path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H12v17H4.5A2.5 2.5 0 0 0 2 22Z"/><path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H12v17h7.5A2.5 2.5 0 0 1 22 22Z"/>', 26),
     games: svgStroke('<rect x="3" y="6" width="18" height="12" rx="4"/><path d="M7 12h4"/><path d="M9 10v4"/><circle cx="15.5" cy="11" r="1"/><circle cx="17.5" cy="13" r="1"/>', 26),
-    seeds: svgStroke('<path d="M12 20v-7"/><path d="M12 13c-4 0-6.5-2.6-6.5-5.5 3.2 0 5.6 1.8 6.5 5.5Z"/><path d="M12 15c4 0 6.5-2.6 6.5-5.5-3.2 0-5.6 1.8-6.5 5.5Z"/><path d="M6 20h12"/>', 26),
+    seeds: svgStroke('<rect x="3" y="4" width="18" height="16" rx="3"/><path d="m8.5 12 2.5 2.5 5-5"/>', 26),
     play: svgStroke('<polygon points="7 4 19 12 7 20 7 4"/>', 22),
     pause: svgStroke('<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>', 22),
     download: svgStroke('<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 19h16"/>', 20),
@@ -50,11 +50,20 @@
   };
 
   const TAB_META = {
-    garden: { icon: ICONS.garden, label: "الحديقة" },
     watch: { icon: ICONS.watch, label: "المسرح" },
-    stories: { icon: ICONS.stories, label: "الحكايات" },
+    stories: { icon: ICONS.stories, label: "القراءة" },
     games: { icon: ICONS.games, label: "الألعاب" },
-    seeds: { icon: ICONS.seeds, label: "بذوري" }
+    seeds: { icon: ICONS.seeds, label: "المهام" }
+  };
+
+  const TASK_SVGS = {
+    pray: svgStroke('<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>', 26),
+    bed: svgStroke('<path d="M2 4v16"/><path d="M2 8h18a2 2 0 0 1 2 2v10"/><path d="M2 17h20"/><path d="M6 8v9"/>', 26),
+    book: svgStroke('<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>', 26),
+    tidy: svgStroke('<rect x="3" y="3" width="18" height="18" rx="3"/><path d="m9 12 2 2 4-4"/>', 26),
+    help: svgStroke('<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>', 26),
+    water: svgStroke('<path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/>', 26),
+    care: svgStroke('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>', 26)
   };
 
   const WEEKDAY_NAMES_AR = {
@@ -341,7 +350,7 @@
       messages: [
         {
           id: "msg_welcome_preview",
-          text: "بارك الله في يومك يا بطل البستان! استمتع بحكاية جميلة ولا تنسَ سقي بذورك اليومية.",
+          text: "يومك مبارك وموفق، استمتع بوقتك ولا تنسَ إنجاز مهامك اليومية.",
           at: new Date().toISOString(),
           until: null
         }
@@ -830,16 +839,10 @@
   }
 
   function isPlaceEnabled(tabKey) {
-    if (tabKey === "garden") {
-      return getEnabledRooms().length >= 2;
-    }
     return isRoomEnabled(tabKey);
   }
 
   function getInitialLandingTab() {
-    if (isPlaceEnabled("garden")) {
-      return "garden";
-    }
     const rooms = getEnabledRooms();
     return rooms.length > 0 ? rooms[0] : null;
   }
@@ -1856,7 +1859,7 @@
       '<p class="room-hero-sub">قصص عربية مشكولة بالحركات الواضحة مع قراءة صوتية هادئة · ' + toAr(stories.length) + " حكايات</p>" +
       "</div>" +
       '<div class="room-vignette-frame">' +
-      '<img class="room-vignette-img" src="/assets/world/room_stories.png" alt="مكتبة شجرة الحكايات">' +
+      '<img class="room-vignette-img" src="/assets/art/stories.jpg" alt="مكتبة القراءة والحكايات">' +
       "</div>" +
       "</section>";
 
@@ -2085,7 +2088,7 @@
       '<p class="room-hero-sub">ألعاب ذكاء ورسم وحروف وهندسة بلا عدادات ضغط · ' + toAr(enabledGames.length) + " ألعاب متاحة</p>" +
       "</div>" +
       '<div class="room-vignette-frame">' +
-      '<img class="room-vignette-img" src="/assets/world/room_playroom.jpg" alt="ركن الألعاب الخشبي الدافئ">' +
+      '<img class="room-vignette-img" src="/assets/art/drawing.jpg" alt="ركن الألعاب الهادئة">' +
       "</div>" +
       "</section>";
 
@@ -2326,19 +2329,24 @@
       }
     });
 
+    const pct = tasks.length > 0 ? Math.round((completedCount / tasks.length) * 100) : 0;
+
     let html =
       '<div class="room-container">' +
       '<section class="room-split-header">' +
       '<div class="room-split-copy">' +
-      '<h1 class="room-hero-title">بستان بذوري ومهامي · يوم ' + weekdayAr + "</h1>" +
-      '<p class="room-hero-sub">كل مهمة جميلة تنجزها تسقي نبتتك فتنمو خطوة جديدة.</p>' +
+      '<h1 class="room-hero-title">مهام اليوم · ' + weekdayAr + "</h1>" +
+      '<p class="room-hero-sub">اضغط على المهمة بعد إنجازها ليظهر تقدمك وتصلك موافقة أهلك.</p>' +
+      '<div class="tasks-progress-wrap">' +
       '<span class="seeds-progress-text">' +
       ICONS.check +
-      "<span>أنجزت اليوم " + toAr(completedCount) + " من " + toAr(tasks.length) + "</span>" +
+      "<span>أنجزت " + toAr(completedCount) + " من " + toAr(tasks.length) + " مهام</span>" +
       "</span>" +
+      '<div class="tasks-progress-bar" aria-hidden="true"><div class="tasks-progress-fill" style="width:' + pct + '%"></div></div>' +
+      "</div>" +
       "</div>" +
       '<div class="room-vignette-frame">' +
-      '<img class="room-vignette-img" src="/assets/world/room_beds.png" alt="أحواض البستان المرفوعة">' +
+      '<img class="room-vignette-img" src="/assets/art/hero.jpg" alt="مهام اليوم">' +
       "</div>" +
       "</section>";
 
@@ -2346,55 +2354,51 @@
       html +=
         '<div class="empty-garden-box">' +
         "<h3>لا توجد مهام مجدولة لهذا اليوم</h3>" +
-        "<p>استمتع بيومك الهادئ، وستظهر مهامك القادمة هنا في موعدها.</p>" +
+        "<p>استمتع بوقتك، وستظهر مهامك القادمة هنا في موعدها.</p>" +
         "</div>";
     } else {
       html += '<div class="seeds-beds-list">';
       tasks.forEach(function (task) {
         const isConfirmed = confirmedToday.indexOf(task.id) !== -1;
         const isDone = Boolean(doneMap[task.id]) || isConfirmed;
-        let sproutStage = getSproutStage(childId, task.id);
-        if (isConfirmed && sproutStage < 3) {
-          sproutStage = ensureSproutAtLeast(childId, task.id, 3);
-        } else if (isDone && sproutStage < 1) {
-          sproutStage = ensureSproutAtLeast(childId, task.id, 1);
-        }
-
-        const iconKey = VALID_TASK_ICONS[task.icon] ? task.icon : "water";
-        const stageLabel = SPROUT_STAGE_LABELS[sproutStage] || SPROUT_STAGE_LABELS[0];
+        const iconKey = VALID_TASK_ICONS[task.icon] ? task.icon : "tidy";
+        const iconSvg = TASK_SVGS[iconKey] || TASK_SVGS.tidy;
+        const statusLabel = isConfirmed
+          ? "مؤكدة من الأهل"
+          : isDone
+            ? "أنجزتها اليوم"
+            : "بانتظار الإنجاز";
 
         html +=
           '<button type="button" class="seed-bed-card ' +
           (isDone ? "is-done" : "") +
+          (isConfirmed ? " is-confirmed" : "") +
           '" data-seed-task="' +
           escapeHtml(task.id) +
           '" aria-pressed="' +
           (isDone ? "true" : "false") +
           '">' +
-          '<div class="seed-task-icon-box">' +
-          '<img class="seed-task-icon" src="/assets/tasks/' + iconKey + '.png" alt="">' +
+          '<div class="seed-task-icon-box" aria-hidden="true">' +
+          iconSvg +
           "</div>" +
           '<div class="seed-bed-info">' +
           '<span class="seed-bed-title">' +
           escapeHtml(task.title) +
           "</span>" +
-          (isDone
-            ? '<span class="seed-bed-status">' + ICONS.check + "<span>سُقيت البذرة اليوم</span></span>"
-            : "") +
-          (isConfirmed
-            ? '<span class="parent-confirmed-note">' + ICONS.star + "<span>أكّدها أهلي</span></span>"
-            : "") +
-          "</div>" +
-          '<div class="seed-sprout-box">' +
-          '<img class="seed-sprout-img" src="/assets/sprouts/' +
-          sproutStage +
-          '.png" alt="' +
-          stageLabel +
+          '<span class="' +
+          (isConfirmed ? "parent-confirmed-note" : isDone ? "seed-bed-status" : "seed-stage-label") +
           '">' +
-          '<span class="seed-stage-label">' +
-          stageLabel +
+          (isConfirmed ? ICONS.star : isDone ? ICONS.check : "") +
+          "<span>" +
+          statusLabel +
+          "</span>" +
           "</span>" +
           "</div>" +
+          '<span class="task-check-circle ' +
+          (isDone ? "is-checked" : "") +
+          '" aria-hidden="true">' +
+          (isDone ? ICONS.check : "") +
+          "</span>" +
           "</button>";
       });
       html += "</div>";

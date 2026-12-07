@@ -347,11 +347,42 @@ summary:focus-visible,
   flex-wrap: wrap;
 }
 
-.summary-sprout {
+.progress-ring-wrap {
+  position: relative;
   inline-size: 56px;
   block-size: 56px;
-  object-fit: contain;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
+}
+
+.progress-ring-svg {
+  display: block;
+}
+
+.progress-ring-track {
+  stroke: var(--bg-elevated);
+}
+
+.progress-ring-fill {
+  stroke: var(--sage);
+  transition: stroke-dashoffset 0.3s ease, stroke 0.25s ease;
+}
+
+.progress-ring-fill.is-amber {
+  stroke: var(--accent);
+}
+
+.progress-ring-label {
+  position: absolute;
+  font-size: 13px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  direction: ltr;
+  unicode-bidi: isolate;
 }
 
 .summary-text {
@@ -491,14 +522,28 @@ summary:focus-visible,
   color: var(--accent);
 }
 
-.row-task-img {
+.row-task-svg,
+.task-icon-badge {
   inline-size: 40px;
   block-size: 40px;
   border-radius: 10px;
   background: var(--bg-elevated);
-  padding: 4px;
-  object-fit: contain;
+  border: 1px solid var(--line);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
+}
+
+.row-task-svg.is-done {
+  color: var(--sage);
+  border-color: rgba(70, 211, 180, 0.25);
+}
+
+.task-icon-choice.is-selected .task-icon-badge {
+  color: var(--accent);
+  border-color: var(--accent);
 }
 
 .row-copy {

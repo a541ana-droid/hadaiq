@@ -1298,18 +1298,62 @@ input:focus-visible,
   border-color: var(--done);
 }
 
+.tasks-progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  flex-wrap: wrap;
+  margin-top: 0.2rem;
+}
+
+.tasks-progress-bar {
+  width: min(260px, 100%);
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-hi);
+  overflow: hidden;
+}
+
+.tasks-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--done);
+  transition: width 0.25s ease;
+}
+
 .seed-task-icon-box {
-  width: 64px;
-  height: 64px;
+  width: 54px;
+  height: 54px;
+  border-radius: 16px;
+  background: rgba(255, 244, 230, 0.06);
+  border: 1px solid var(--border-hi);
+  color: var(--accent);
   display: grid;
   place-items: center;
   flex-shrink: 0;
 }
 
-.seed-task-icon {
-  width: 60px;
-  height: 60px;
-  object-fit: contain;
+.seed-bed-card.is-done .seed-task-icon-box {
+  background: rgba(70, 211, 180, 0.14);
+  border-color: rgba(70, 211, 180, 0.35);
+  color: var(--done);
+}
+
+.task-check-circle {
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 2px solid var(--border-hi);
+  background: transparent;
+  color: var(--done-ink);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.task-check-circle.is-checked {
+  background: var(--done);
+  border-color: var(--done);
 }
 
 .seed-bed-info {

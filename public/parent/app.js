@@ -4,13 +4,34 @@
   const ALL_WEEKDAYS = ["sat", "sun", "mon", "tue", "wed", "thu", "fri"];
 
   const TASK_ICONS = {
-    bed: { label: "ترتيب السرير", src: "/assets/tasks/bed.png" },
-    pray: { label: "الصلاة والأذكار", src: "/assets/tasks/pray.png" },
-    book: { label: "قراءة ومطالعة", src: "/assets/tasks/book.png" },
-    tidy: { label: "ترتيب الغرفة والألعاب", src: "/assets/tasks/tidy.png" },
-    help: { label: "مساعدة الأهل", src: "/assets/tasks/help.png" },
-    water: { label: "سقي النبات والعناية", src: "/assets/tasks/water.png" },
-    care: { label: "النظافة الشخصية", src: "/assets/tasks/care.png" },
+    pray: {
+      label: "الصلاة والأذكار",
+      svg: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`,
+    },
+    bed: {
+      label: "ترتيب السرير",
+      svg: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4v16"/><path d="M2 8h18a2 2 0 0 1 2 2v10"/><path d="M2 17h20"/><path d="M6 8v9"/></svg>`,
+    },
+    book: {
+      label: "القراءة والمذاكرة",
+      svg: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>`,
+    },
+    tidy: {
+      label: "ترتيب الغرفة والمكتب",
+      svg: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m9 12 2 2 4-4"/></svg>`,
+    },
+    help: {
+      label: "مساعدة الأهل",
+      svg: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>`,
+    },
+    water: {
+      label: "العناية بالمنزل والنبات",
+      svg: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>`,
+    },
+    care: {
+      label: "العناية الشخصية",
+      svg: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>`,
+    },
   };
 
   const EVENT_LABELS_AR = {
@@ -779,7 +800,10 @@
         quotaBarEl.classList.remove("is-near", "is-over");
       }
       if (progressEl) progressEl.textContent = "";
-      if (sproutImg) sproutImg.setAttribute("src", "/assets/sprouts/0.png");
+      const ringFillEmpty = document.getElementById("todayProgressRingFill");
+      const ringLabelEmpty = document.getElementById("todayProgressRingLabel");
+      if (ringFillEmpty) ringFillEmpty.setAttribute("stroke-dashoffset", "144.51");
+      if (ringLabelEmpty) ringLabelEmpty.textContent = "٠/٠";
       if (quietBtn) quietBtn.hidden = true;
       if (pendingBadge) pendingBadge.hidden = true;
       if (msgPreviewEl) msgPreviewEl.textContent = "أرسل كلمة دافئة تظهر أعلى شاشة طفلك";
@@ -856,12 +880,16 @@
       }
     }
 
-    const sproutStage =
-      tasks.length === 0
-        ? 1
-        : Math.min(3, Math.max(0, Math.round((confirmedCount / tasks.length) * 3)));
-    if (sproutImg) {
-      sproutImg.setAttribute("src", `/assets/sprouts/${sproutStage}.png`);
+    const ringFill = document.getElementById("todayProgressRingFill");
+    const ringLabel = document.getElementById("todayProgressRingLabel");
+    const ringCircumference = 144.51;
+    const taskRatio = tasks.length ? confirmedCount / tasks.length : 0;
+    if (ringFill) {
+      ringFill.setAttribute("stroke-dashoffset", String((ringCircumference * (1 - taskRatio)).toFixed(2)));
+      ringFill.classList.toggle("is-amber", awaitingConfirmCount > 0 && confirmedCount === 0);
+    }
+    if (ringLabel) {
+      ringLabel.textContent = `${toArabicDigits(confirmedCount)}/${toArabicDigits(tasks.length)}`;
     }
     if (progressEl) {
       progressEl.textContent = tasks.length
@@ -898,7 +926,7 @@
 
             return `<div class="inset-row task-row">
               <button type="button" class="row-main-tap" data-action="edit-task" data-task-id="${escapeHtml(task.id)}">
-                <img src="${escapeHtml(meta.src)}" alt="" class="row-task-img" width="40" height="40" />
+                <span class="row-task-svg${isConfirmed ? " is-done" : ""}" aria-hidden="true">${meta.svg}</span>
                 <span class="row-copy">
                   <span class="row-title">${escapeHtml(task.title)}</span>
                   <span class="row-meta ${statusClass}">${escapeHtml(statusText)}</span>

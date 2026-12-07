@@ -95,9 +95,9 @@ const ENCOURAGEMENT_PRESETS: Record<string, string> = {
 
 const PLACE_BUTTON_LABELS: Record<Exclude<PlaceKey, "channels">, string> = {
   watch: "المسرح",
-  stories: "شجرة الحكايات",
-  games: "ركن الألعاب",
-  seeds: "أحواض بذوري",
+  stories: "القراءة والحكايات",
+  games: "الألعاب",
+  seeds: "المهام اليومية",
 };
 
 const SPROUT_STAGE_LABELS = [
@@ -643,7 +643,7 @@ function buildQuietControlView(
 
   const text =
     `<b>وضع الهدوء الفوري</b>\n\n` +
-    `عند تفعيل وضع الهدوء الفوري يتوقف قسم المسرح والمقاطع وركن الألعاب مؤقتاً لتهدئة وقت الشاشة، مع بقاء شجرة الحكايات وأحواض بذوري متاحة.\n\n` +
+    `عند تفعيل وضع الهدوء الفوري يتوقف قسم المسرح والمقاطع والألعاب مؤقتاً لتهدئة وقت الشاشة، مع بقاء القراءة والحكايات والمهام اليومية متاحة.\n\n` +
     `${statusLines}`;
 
   const rows: TelegramInlineKeyboardButton[][] = children
@@ -990,7 +990,7 @@ async function handleIncomingMessage(
         `• <b>رمز من ٦ أرقام:</b> لربط جهاز طفلك فوراً.\n` +
         `• <b>رابط جوجل درايف:</b> لربط مجلد مقاطع أو قصص أو ألعاب (١٥ جيجا مجانية).\n` +
         `• <b>مقطع فيديو:</b> لإضافته إلى القناة التي تختارها في المسرح.\n` +
-        `• <b>ملف PDF:</b> لإضافته كقصة مصورة في شجرة الحكايات.\n` +
+        `• <b>ملف PDF:</b> لإضافته كقصة أو كتاب مصور في قسم القراءة والحكايات.\n` +
         `• <b>ملف لعبة خفيفة:</b> لإضافته إلى ركن الألعاب.\n` +
         `• <b>صورة:</b> لجعلها شعار قناة، أو قصة مصورة، أو رسالة تشجيع.\n\n` +
         `الأوامر المتاحة: /start · /kids · /garden · /quiet · /store · /drive · /pair · /help`,
@@ -1154,13 +1154,13 @@ async function handleIncomingMessage(
       await sendMessage(
         env,
         chatId,
-        `وصل ملف PDF جاهز للإضافة كقصة مصورة («<b>${escapeHtml(title)}</b>» · ${escapeHtml(category)}) · هل نضيفها إلى شجرة الحكايات؟`,
+        `وصل ملف PDF جاهز للإضافة («<b>${escapeHtml(title)}</b>» · ${escapeHtml(category)}) · هل نضيفه إلى قسم القراءة والحكايات؟`,
         {
           reply_markup: {
             inline_keyboard: [
               [
                 {
-                  text: "نعم، أضفها لشجرة الحكايات",
+                  text: "نعم، أضفه لقسم القراءة",
                   callback_data: fitCallbackData(`upf:${uploadId}:add`),
                   style: "success",
                 },
@@ -1398,7 +1398,7 @@ async function handleDriveLinkDrop(
               callback_data: fitCallbackData(`upd:${uploadId}:VIDEOS`),
             },
             {
-              text: "مجلد شجرة الحكايات",
+              text: "مجلد القراءة والحكايات",
               callback_data: fitCallbackData(`upd:${uploadId}:STORIES`),
             },
           ],
@@ -1815,7 +1815,7 @@ async function handleCallbackQuery(
       await answerCallbackQuery(
         env,
         cb.id,
-        `تم تأكيد المهمة وأضاءت نبتة «${child.name}»`
+        `تم تأكيد المهمة في سجل «${child.name}»`
       );
 
       if (cb.message?.text?.includes("بستان")) {
@@ -1844,9 +1844,9 @@ async function handleCallbackQuery(
 
       const confirmedMsg =
         remainingTaskRows.length > 0
-          ? `<b>تم تأكيد «${escapeHtml(taskTitle)}» وإضاءة نبتة «${escapeHtml(child.name)}»</b>\n` +
+          ? `<b>تم تأكيد «${escapeHtml(taskTitle)}» في سجل «${escapeHtml(child.name)}»</b>\n` +
             `تبقّى <b>${toArabicDigits(remainingTaskRows.length)}</b> مهام بانتظار تأكيدك:`
-          : `<b>تم تأكيد المهمة وإضاءة نبتة «${escapeHtml(child.name)}»</b>\n` +
+          : `<b>تم تأكيد المهمة في سجل «${escapeHtml(child.name)}»</b>\n` +
             `المهمة المؤكدة: «<b>${escapeHtml(taskTitle)}</b>»`;
 
       const replyRows: TelegramInlineKeyboardButton[][] = [
@@ -1979,7 +1979,7 @@ async function handleCallbackQuery(
 
       const roleArMap: Record<FamilyDriveFolderRole, string> = {
         VIDEOS: "مجلد المسرح والقنوات",
-        STORIES: "مجلد شجرة الحكايات",
+        STORIES: "مجلد القراءة والحكايات",
         GAMES: "مجلد ركن الألعاب",
         ROOT: "المجلد الرئيسي الشامل",
       };
@@ -2339,7 +2339,7 @@ async function handleCallbackQuery(
             env,
             chatId,
             messageId,
-            `<b>تمت إضافة «${escapeHtml(added.title)}» إلى شجرة الحكايات لأطفالك.</b>`,
+            `<b>تمت إضافة «${escapeHtml(added.title)}» إلى قسم القراءة والحكايات.</b>`,
             { ...(footer ? { reply_markup: footer } : {}) }
           );
         }
@@ -2468,7 +2468,7 @@ async function handleCallbackQuery(
           chatId,
           messageId,
           isStory
-            ? `<b>تمت إضافة القصة المصورة «${escapeHtml(added.title)}»</b> (تصنيف: <b>${escapeHtml(chosenCategory)}</b>) إلى شجرة الحكايات لأطفالك.`
+            ? `<b>تمت إضافة «${escapeHtml(added.title)}»</b> (تصنيف: <b>${escapeHtml(chosenCategory)}</b>) إلى قسم القراءة والحكايات.`
             : `<b>تمت إضافة اللعبة التفاعلية «${escapeHtml(added.title)}»</b> (تصنيف: <b>${escapeHtml(chosenCategory)}</b>) إلى ركن الألعاب لأطفالك.`,
           { ...(footer ? { reply_markup: footer } : {}) }
         );
