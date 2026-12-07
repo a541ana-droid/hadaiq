@@ -1,8 +1,8 @@
 /* حدائق — عامل الخدمة للعمل الكامل بلا إنترنت (Service Worker) */
 "use strict";
 
-const STATIC_CACHE = "hadaiq-static-v7";
-const DYNAMIC_CACHE = "hadaiq-dynamic-v7";
+const STATIC_CACHE = "hadaiq-static-v8";
+const DYNAMIC_CACHE = "hadaiq-dynamic-v8";
 const OFFLINE_MEDIA_CACHE = "hadaiq-offline-media-v1";
 
 const PRECACHE_URLS = [
