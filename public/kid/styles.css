@@ -1298,46 +1298,678 @@ input:focus-visible,
   border-color: rgba(52, 211, 153, 0.55);
 }
 
-/* Room-Adaptive Living Atmosphere (Ages 4-16: Cinema Theater vs Library vs Games Studio vs Quest Arena) */
-#app-shell[data-room="stories"] {
-  --bg: #121B24;
-  --bg-raised: #1A2633;
-  --surface: #1A2633;
-  --surface-hi: #223244;
-  --border: rgba(226, 238, 250, 0.12);
-  --border-hi: rgba(226, 238, 250, 0.22);
+/* ============================================================================
+ * HADAIQ v5.0 — 4 CURATED THEMES (LIGHT DEFAULT + OASIS + SKY + WARM EVENING),
+ * FULL-SCREEN ROOM NAVIGATION, HOME DASHBOARD, ARCADE PORTAL & ORGANIC QUESTS
+ * ============================================================================ */
+
+/* 1. Multi-Layered Curated Palettes (No Flat Single-Color Wall, No Harsh Neon) */
+:root,
+[data-theme="daylight"] {
+  color-scheme: light;
+  --bg: #FAF6F0;
+  --bg-grad: radial-gradient(circle at 12% 8%, #FFFBF4 0%, #FAF4EA 48%, #F2E8D8 100%);
+  --bg-raised: #FFFFFF;
+  --surface: #FFFFFF;
+  --surface-hi: #F5EFE6;
+  --surface-tint: #FEF7EC;
+  --text: #1F242B;
+  --text-2: #525B66;
+  --text-muted: #6C7682;
+  --border: rgba(31, 36, 43, 0.09);
+  --border-hi: rgba(31, 36, 43, 0.16);
+  --line: rgba(31, 36, 43, 0.09);
+  --accent: #D97706;
+  --accent-soft: rgba(217, 119, 6, 0.12);
+  --accent-ink: #FFFFFF;
+  --done: #0D9488;
+  --done-soft: #E6F7F5;
+  --done-ink: #FFFFFF;
+  --card-shadow: 0 4px 16px rgba(31, 36, 43, 0.06), 0 1px 3px rgba(31, 36, 43, 0.04);
 }
 
-#app-shell[data-room="games"] {
-  --bg: #14182B;
-  --bg-raised: #1D233D;
-  --surface: #1D233D;
-  --surface-hi: #262E50;
-  --border: rgba(224, 231, 255, 0.12);
-  --border-hi: rgba(224, 231, 255, 0.22);
+[data-theme="oasis"] {
+  color-scheme: light;
+  --bg: #F2F8F5;
+  --bg-grad: radial-gradient(circle at 14% 10%, #FAFEFC 0%, #EFF7F3 52%, #E2EFE8 100%);
+  --bg-raised: #FFFFFF;
+  --surface: #FFFFFF;
+  --surface-hi: #E8F3ED;
+  --surface-tint: #ECFDF5;
+  --text: #162B26;
+  --text-2: #42615A;
+  --text-muted: #5C7B73;
+  --border: rgba(22, 43, 38, 0.09);
+  --border-hi: rgba(22, 43, 38, 0.16);
+  --line: rgba(22, 43, 38, 0.09);
+  --accent: #0F766E;
+  --accent-soft: rgba(15, 118, 110, 0.12);
+  --accent-ink: #FFFFFF;
+  --done: #059669;
+  --done-soft: #DCFCE7;
+  --done-ink: #FFFFFF;
+  --card-shadow: 0 4px 16px rgba(22, 43, 38, 0.06), 0 1px 3px rgba(22, 43, 38, 0.04);
 }
 
-#app-shell[data-room="seeds"] {
-  --bg: #0F1D1C;
-  --bg-raised: #162927;
-  --surface: #162927;
-  --surface-hi: #1E3734;
-  --border: rgba(204, 251, 241, 0.12);
-  --border-hi: rgba(204, 251, 241, 0.24);
+[data-theme="sky"] {
+  color-scheme: light;
+  --bg: #F3F7FC;
+  --bg-grad: radial-gradient(circle at 15% 10%, #FAFCFF 0%, #EFF5FC 50%, #E2ECF9 100%);
+  --bg-raised: #FFFFFF;
+  --surface: #FFFFFF;
+  --surface-hi: #E8F0FA;
+  --surface-tint: #EFF6FF;
+  --text: #172336;
+  --text-2: #475A75;
+  --text-muted: #627591;
+  --border: rgba(23, 35, 54, 0.09);
+  --border-hi: rgba(23, 35, 54, 0.16);
+  --line: rgba(23, 35, 54, 0.09);
+  --accent: #2563EB;
+  --accent-soft: rgba(37, 99, 235, 0.12);
+  --accent-ink: #FFFFFF;
+  --done: #0D9488;
+  --done-soft: #E6F7F5;
+  --done-ink: #FFFFFF;
+  --card-shadow: 0 4px 16px rgba(23, 35, 54, 0.06), 0 1px 3px rgba(23, 35, 54, 0.04);
 }
 
-#app-shell[data-room] .main-stage,
-#app-shell[data-room] .kid-rail,
-#app-shell[data-room] .family-ticker {
-  background-color: var(--bg);
-  transition: background-color 0.28s ease;
+[data-theme="evening"] {
+  color-scheme: dark;
+  --bg: #1A1614;
+  --bg-grad: radial-gradient(circle at 18% 8%, #261F1C 0%, #1B1715 54%, #13100E 100%);
+  --bg-raised: #241F1C;
+  --surface: #241F1C;
+  --surface-hi: #2E2723;
+  --surface-tint: #2B241E;
+  --text: #FAF3EA;
+  --text-2: #D4C5B6;
+  --text-muted: #A69586;
+  --border: rgba(250, 243, 234, 0.1);
+  --border-hi: rgba(250, 243, 234, 0.18);
+  --line: rgba(250, 243, 234, 0.1);
+  --accent: #E59A4B;
+  --accent-soft: rgba(229, 154, 75, 0.16);
+  --accent-ink: #231406;
+  --done: #38B29A;
+  --done-soft: rgba(56, 178, 154, 0.16);
+  --done-ink: #072620;
+  --card-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
 }
 
-/* Interactive Daily Quest Journey Board */
-.quest-hero-board {
-  background: linear-gradient(135deg, rgba(22, 41, 39, 0.96) 0%, rgba(16, 33, 38, 0.96) 100%);
-  border: 1.5px solid rgba(70, 211, 180, 0.24);
+html,
+body {
+  background: var(--bg-grad);
+  background-attachment: fixed;
+  color: var(--text);
+}
+
+/* 2. Full-Screen Shell (Zero Permanent Side Rail!) */
+.app-shell[data-view="home"],
+.app-shell[data-view="room"] {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  height: auto;
+  background: var(--bg-grad);
+  color: var(--text);
+}
+
+.app-shell[data-view="home"] .kid-rail,
+.app-shell[data-view="room"] .kid-rail {
+  display: none !important;
+}
+
+.app-shell[data-view="home"] .main-stage,
+.app-shell[data-view="room"] .main-stage {
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: 1240px;
+  margin-inline: auto;
+  padding: 1.15rem 1.4rem 1.4rem;
+  background: transparent;
+  overflow: visible;
+}
+
+.room-topbar:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  width: 100%;
+  max-width: 1240px;
+  margin-inline: auto;
+  padding: 0.85rem 1.4rem 0.25rem;
+}
+
+.btn-back-home {
+  min-height: 64px;
+  padding-inline: 1.35rem;
+  background: var(--surface);
+  color: var(--text);
+  border: 1.5px solid var(--border-hi);
+  box-shadow: var(--card-shadow);
+  font-weight: 700;
+}
+
+.room-topbar-title {
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+/* Curated Theme Pills (>= 64px height for kid touch compliance!) */
+.theme-pills-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.25rem;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--card-shadow);
+  flex-wrap: wrap;
+}
+
+.theme-pill-btn {
+  min-height: 64px;
+  padding: 0 0.95rem;
+  border-radius: 999px;
+  border: 1.5px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 0.92rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.theme-pill-btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.theme-swatch-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 2.5px solid transparent;
+  flex-shrink: 0;
+}
+
+/* Family Ticker Adapts to Light & Evening Themes */
+.family-ticker {
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  color: var(--text);
+}
+
+.ticker-prefix {
+  color: var(--accent);
+}
+
+.ticker-text {
+  color: var(--text);
+}
+
+.ticker-speak-btn {
+  background: var(--surface-hi);
+  color: var(--text);
+  border: 1px solid var(--border-hi);
+}
+
+.ticker-ack-btn {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1.5px solid var(--accent);
+}
+
+.ticker-clock {
+  color: var(--text-muted);
+}
+
+/* 3. Simplified Unified Home Dashboard */
+.home-dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.home-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.home-greeting {
+  display: flex;
+  align-items: center;
+  gap: 0.95rem;
+}
+
+.home-avatar {
+  width: 60px;
+  height: 60px;
+  border-radius: 20px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 1.65rem;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  box-shadow: var(--card-shadow);
+  flex-shrink: 0;
+}
+
+.home-title {
+  margin: 0;
+  font-size: 1.75rem;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.25;
+}
+
+.home-date {
+  margin: 0.2rem 0 0;
+  font-size: 0.98rem;
+  color: var(--text-2);
+}
+
+.home-portals-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+@media (max-width: 900px) {
+  .home-portals-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.home-portal-card {
+  min-height: 176px;
+  padding: 1.25rem 1.15rem;
+  border-radius: 24px;
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
+  color: var(--text);
+  font-family: inherit;
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.75rem;
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.home-portal-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent);
+}
+
+.home-portal-icon {
+  width: 62px;
+  height: 62px;
+  border-radius: 18px;
+  display: grid;
+  place-items: center;
+}
+
+.home-portal-card.p-amber .home-portal-icon { background: rgba(217, 119, 6, 0.13); color: #D97706; }
+.home-portal-card.p-indigo .home-portal-icon { background: rgba(79, 70, 229, 0.13); color: #4F46E5; }
+.home-portal-card.p-rose .home-portal-icon { background: rgba(225, 29, 72, 0.12); color: #E11D48; }
+.home-portal-card.p-emerald .home-portal-icon { background: rgba(13, 148, 136, 0.13); color: #0D9488; }
+
+.home-portal-title {
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.home-portal-sub {
+  font-size: 0.92rem;
+  color: var(--text-2);
+}
+
+.home-widgets-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+@media (max-width: 960px) {
+  .home-widgets-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.home-widget-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  padding: 1.15rem 1.2rem;
+  box-shadow: var(--card-shadow);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.9rem;
+}
+
+.home-widget-head {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.home-widget-ic {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.home-widget-ic.tone-amber { background: rgba(217, 119, 6, 0.12); color: #D97706; }
+.home-widget-ic.tone-emerald { background: rgba(13, 148, 136, 0.12); color: #0D9488; }
+.home-widget-ic.tone-indigo { background: rgba(79, 70, 229, 0.12); color: #4F46E5; }
+
+.home-widget-title {
+  margin: 0;
+  font-size: 1.08rem;
+  font-weight: 700;
+  color: var(--text);
+  flex: 1;
+}
+
+.home-widget-pill {
+  padding: 0.25rem 0.65rem;
+  border-radius: 999px;
+  background: var(--done-soft);
+  color: var(--done);
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+
+.home-msg-body {
+  margin: 0;
+  font-size: 1.04rem;
+  line-height: 1.65;
+  color: var(--text);
+}
+
+.home-mini-tasks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.home-mini-task {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.5rem 0.7rem;
+  border-radius: 12px;
+  background: var(--surface-hi);
+  color: var(--text);
+  font-size: 0.94rem;
+}
+
+.home-mini-task.is-done {
+  background: var(--done-soft);
+  color: var(--done);
+}
+
+.home-mini-task-txt {
+  flex: 1;
+  font-weight: 600;
+}
+
+.home-mini-task-st {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.home-mini-task.is-done .home-mini-task-st {
+  color: var(--done);
+}
+
+.home-book-preview {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.home-book-cover {
+  width: 78px;
+  height: 78px;
+  border-radius: 14px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.home-book-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.home-book-meta strong {
+  font-size: 1.04rem;
+  color: var(--text);
+}
+
+.home-book-meta span {
+  font-size: 0.88rem;
+  color: var(--text-2);
+}
+
+.home-widget-btn {
+  min-height: 64px;
+  width: 100%;
+  justify-content: center;
+}
+
+.home-empty-note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.95rem;
+}
+
+/* 4. Games Arcade Portal (Spotlight + Vertical Game Cartridge Posters!) */
+.arcade-portal {
+  display: flex;
+  flex-direction: column;
+  gap: 1.2rem;
+}
+
+.arcade-spotlight-card {
+  background: var(--surface);
+  border: 1.5px solid var(--border);
   border-radius: 26px;
+  box-shadow: var(--card-shadow);
+  padding: 0.95rem 1.25rem;
+  display: grid;
+  grid-template-columns: 1.3fr 1fr;
+  align-items: center;
+  gap: 1.25rem;
+}
+
+@media (max-width: 820px) {
+  .arcade-spotlight-card {
+    grid-template-columns: 1fr;
+  }
+}
+
+.arcade-spotlight-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.arcade-spotlight-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: fit-content;
+  padding: 0.3rem 0.8rem;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.arcade-spotlight-title {
+  margin: 0;
+  font-size: 1.8rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.arcade-spotlight-desc {
+  margin: 0;
+  font-size: 1.02rem;
+  line-height: 1.55;
+  color: var(--text-2);
+}
+
+.arcade-spotlight-actions {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.arcade-play-hero-btn {
+  min-height: 64px;
+  padding-inline: 1.65rem;
+  font-size: 1.08rem;
+  font-weight: 700;
+}
+
+.arcade-age-label {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.arcade-spotlight-art-wrap {
+  border-radius: 18px;
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+  max-height: 200px;
+  border: 1px solid var(--border);
+}
+
+.arcade-spotlight-art {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.arcade-shelf-head h2 {
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.arcade-poster-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+@media (max-width: 960px) {
+  .arcade-poster-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.arcade-poster-card {
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  border-radius: 22px;
+  overflow: hidden;
+  box-shadow: var(--card-shadow);
+  padding: 0;
+  font-family: inherit;
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.16s ease;
+}
+
+.arcade-poster-card:hover {
+  transform: translateY(-3px);
+  border-color: var(--accent);
+}
+
+.arcade-poster-cover-wrap {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  background: var(--surface-hi);
+}
+
+.arcade-poster-cover {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.arcade-poster-body {
+  padding: 0.95rem 1rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  flex: 1;
+}
+
+.arcade-poster-title {
+  font-size: 1.06rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.arcade-poster-meta {
+  font-size: 0.86rem;
+  color: var(--text-2);
+}
+
+.arcade-poster-cta {
+  margin-top: auto;
+  padding-top: 0.45rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--accent);
+  font-size: 0.92rem;
+  font-weight: 700;
+}
+
+/* 5. Warm Organic Daily Quest Journey (Harmonious in Daylight & Evening — No Harsh Neon!) */
+.quest-hero-board {
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  border-radius: 26px;
+  box-shadow: var(--card-shadow);
   padding: 1.25rem 1.45rem;
   display: flex;
   flex-direction: column;
@@ -1345,8 +1977,8 @@ input:focus-visible,
 }
 
 .quest-hero-board.is-complete {
-  border-color: rgba(255, 196, 74, 0.55);
-  background: linear-gradient(135deg, rgba(36, 46, 32, 0.96) 0%, rgba(20, 40, 36, 0.96) 100%);
+  border-color: var(--done);
+  background: var(--done-soft);
 }
 
 .quest-hero-top {
@@ -1375,31 +2007,31 @@ input:focus-visible,
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  padding: 0.28rem 0.75rem;
+  padding: 0.3rem 0.8rem;
   border-radius: 999px;
   font-size: 0.9rem;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .quest-rank-badge {
-  background: rgba(70, 211, 180, 0.16);
-  color: #5EEAD4;
-  border: 1px solid rgba(70, 211, 180, 0.3);
+  background: var(--done-soft);
+  color: var(--done);
+  border: 1px solid rgba(13, 148, 136, 0.22);
 }
 
 .quest-pts-chip {
-  background: rgba(255, 179, 71, 0.16);
-  color: #FCD34D;
-  border: 1px solid rgba(255, 179, 71, 0.32);
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid rgba(217, 119, 6, 0.22);
 }
 
 .quest-trophy-orb {
-  width: 92px;
-  height: 92px;
+  width: 90px;
+  height: 90px;
   border-radius: 24px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1.5px solid rgba(204, 251, 241, 0.18);
-  color: #5EEAD4;
+  background: var(--surface-hi);
+  border: 1.5px solid var(--border);
+  color: var(--accent);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1409,9 +2041,9 @@ input:focus-visible,
 }
 
 .quest-trophy-orb.is-lit {
-  background: rgba(251, 191, 36, 0.18);
-  border-color: #FBBF24;
-  color: #FCD34D;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .quest-orb-pct {
@@ -1433,9 +2065,9 @@ input:focus-visible,
   position: absolute;
   inset-inline: 24px;
   top: 50%;
-  height: 4px;
+  height: 5px;
   transform: translateY(-50%);
-  background: rgba(204, 251, 241, 0.14);
+  background: var(--surface-hi);
   border-radius: 999px;
   z-index: 0;
 }
@@ -1449,8 +2081,8 @@ input:focus-visible,
   width: 44px;
   height: 44px;
   border-radius: 999px;
-  background: #142624;
-  border: 2px solid rgba(204, 251, 241, 0.24);
+  background: var(--surface);
+  border: 2px solid var(--border-hi);
   color: var(--text-2);
   font-weight: 700;
   font-size: 0.98rem;
@@ -1459,42 +2091,54 @@ input:focus-visible,
 }
 
 .quest-step.is-next .quest-step-node {
-  border-color: #FBBF24;
-  color: #FCD34D;
-  background: #242E22;
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--surface-tint);
 }
 
 .quest-step.is-done .quest-step-node {
-  background: #10B981;
-  border-color: #34D399;
-  color: #052E24;
+  background: var(--done);
+  border-color: var(--done);
+  color: var(--done-ink);
 }
 
 .quest-step-trophy.is-done .quest-step-node {
-  background: #F59E0B;
-  border-color: #FDE68A;
-  color: #291802;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.seed-bed-card {
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  box-shadow: var(--card-shadow);
+  color: var(--text);
+}
+
+.seed-bed-card.is-done {
+  background: var(--done-soft);
+  border-color: var(--done);
 }
 
 .seed-task-icon-box {
   width: 56px;
   height: 56px;
   border-radius: 16px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: #5EEAD4;
+  background: var(--surface-hi);
+  border: 1px solid var(--border);
+  color: var(--accent);
   display: grid;
   place-items: center;
   flex-shrink: 0;
 }
 
-.seed-bed-card.q-emerald .seed-task-icon-box { background: rgba(16, 185, 129, 0.16); color: #34D399; border-color: rgba(52, 211, 153, 0.28); }
-.seed-bed-card.q-amber .seed-task-icon-box { background: rgba(245, 158, 11, 0.16); color: #FBBF24; border-color: rgba(251, 191, 36, 0.28); }
-.seed-bed-card.q-indigo .seed-task-icon-box { background: rgba(99, 102, 241, 0.18); color: #A5B4FC; border-color: rgba(165, 180, 252, 0.28); }
-.seed-bed-card.q-teal .seed-task-icon-box { background: rgba(20, 184, 166, 0.16); color: #5EEAD4; border-color: rgba(94, 234, 212, 0.28); }
-.seed-bed-card.q-rose .seed-task-icon-box { background: rgba(244, 63, 94, 0.16); color: #FDA4AF; border-color: rgba(253, 164, 175, 0.28); }
-.seed-bed-card.q-sky .seed-task-icon-box { background: rgba(14, 165, 233, 0.16); color: #7DD3FC; border-color: rgba(125, 211, 252, 0.28); }
-.seed-bed-card.q-violet .seed-task-icon-box { background: rgba(139, 92, 246, 0.18); color: #C4B5FD; border-color: rgba(196, 181, 253, 0.28); }
+.seed-bed-card.q-emerald .seed-task-icon-box { background: rgba(5, 150, 105, 0.12); color: #059669; border-color: rgba(5, 150, 105, 0.22); }
+.seed-bed-card.q-amber .seed-task-icon-box { background: rgba(217, 119, 6, 0.12); color: #D97706; border-color: rgba(217, 119, 6, 0.22); }
+.seed-bed-card.q-indigo .seed-task-icon-box { background: rgba(79, 70, 229, 0.12); color: #4F46E5; border-color: rgba(79, 70, 229, 0.22); }
+.seed-bed-card.q-teal .seed-task-icon-box { background: rgba(13, 148, 136, 0.12); color: #0D9488; border-color: rgba(13, 148, 136, 0.22); }
+.seed-bed-card.q-rose .seed-task-icon-box { background: rgba(225, 29, 72, 0.12); color: #E11D48; border-color: rgba(225, 29, 72, 0.22); }
+.seed-bed-card.q-sky .seed-task-icon-box { background: rgba(2, 132, 199, 0.12); color: #0284C7; border-color: rgba(2, 132, 199, 0.22); }
+.seed-bed-card.q-violet .seed-task-icon-box { background: rgba(124, 58, 237, 0.12); color: #7C3AED; border-color: rgba(124, 58, 237, 0.22); }
 
 .quest-reward-pill {
   display: inline-flex;
@@ -1502,18 +2146,72 @@ input:focus-visible,
   gap: 0.35rem;
   padding: 0.45rem 0.85rem;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.07);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  color: #FCD34D;
+  background: var(--accent-soft);
+  border: 1px solid rgba(217, 119, 6, 0.22);
+  color: var(--accent);
   font-size: 0.92rem;
   font-weight: 700;
   flex-shrink: 0;
 }
 
 .quest-reward-pill.is-earned {
-  background: rgba(16, 185, 129, 0.22);
-  border-color: rgba(52, 211, 153, 0.45);
-  color: #6EE7B7;
+  background: var(--done);
+  border-color: var(--done);
+  color: var(--done-ink);
+}
+
+/* Harmonize Theater, Stories & Filter Cards in Light Mode */
+.theater-hero-card,
+.room-split-header,
+.shelf-card,
+.media-card-btn {
+  background: var(--surface);
+  border-color: var(--border);
+  box-shadow: var(--card-shadow);
+  color: var(--text);
+}
+
+.filter-pill {
+  background: var(--surface);
+  color: var(--text-2);
+  border-color: var(--border-hi);
+}
+
+.filter-pill.is-active {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+
+.kid-btn-surface {
+  background: var(--surface-hi);
+  color: var(--text);
+  border-color: var(--border-hi);
+}
+
+.kid-btn-brand {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.room-hero-title,
+.theater-hero-title,
+.shelf-card-title,
+.media-card-title,
+.seed-bed-title {
+  color: var(--text);
+}
+
+.room-hero-sub,
+.theater-hero-sub,
+.shelf-card-meta,
+.media-card-sub,
+.seed-stage-label {
+  color: var(--text-2);
+}
+
+.parent-confirmed-note {
+  color: var(--accent);
 }
 
 .seed-bed-info {

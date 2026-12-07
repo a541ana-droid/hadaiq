@@ -870,13 +870,83 @@
     return ROOM_ORDER.filter(isRoomEnabled);
   }
 
+  const CURATED_THEMES = [
+    { id: "daylight", label: "نهاري", swatch: "#F5E9D6", accent: "#D97706" },
+    { id: "oasis", label: "واحة", swatch: "#DCF2E8", accent: "#0F766E" },
+    { id: "sky", label: "سماء", swatch: "#DFECFA", accent: "#2563EB" },
+    { id: "evening", label: "مسائي", swatch: "#2B2420", accent: "#E59A4B" }
+  ];
+
+  function getSavedKidTheme() {
+    const cid = (state.config && state.config.child && state.config.child.id) || "default";
+    let saved = "daylight";
+    try {
+      saved = localStorage.getItem("hadaiq_kid_theme_" + cid) || "daylight";
+    } catch (_err) {
+      saved = "daylight";
+    }
+    const valid = CURATED_THEMES.some(function (t) { return t.id === saved; });
+    return valid ? saved : "daylight";
+  }
+
+  function applyKidTheme(themeId) {
+    const valid = CURATED_THEMES.some(function (t) { return t.id === themeId; });
+    const chosen = valid ? themeId : "daylight";
+    const cid = (state.config && state.config.child && state.config.child.id) || "default";
+    try {
+      localStorage.setItem("hadaiq_kid_theme_" + cid, chosen);
+    } catch (_err) {
+      // ignore storage quota errors
+    }
+    document.documentElement.setAttribute("data-theme", chosen);
+    const shell = document.getElementById("app-shell");
+    if (shell) shell.setAttribute("data-theme", chosen);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute("content", chosen === "evening" ? "#1A1614" : "#FAF6F0");
+    }
+    const allBtns = document.querySelectorAll("[data-pick-theme]");
+    for (let i = 0; i < allBtns.length; i++) {
+      const active = allBtns[i].getAttribute("data-pick-theme") === chosen;
+      allBtns[i].classList.toggle("is-active", active);
+      allBtns[i].setAttribute("aria-checked", active ? "true" : "false");
+    }
+  }
+
+  function renderThemeButtonsHtml(activeId) {
+    return CURATED_THEMES.map(function (t) {
+      const isAct = t.id === activeId;
+      return (
+        '<button type="button" class="theme-pill-btn' + (isAct ? " is-active" : "") + '" ' +
+        'data-pick-theme="' + t.id + '" role="radio" aria-checked="' + (isAct ? "true" : "false") + '" ' +
+        'aria-label="مظهر ' + t.label + '">' +
+        '<span class="theme-swatch-dot" style="background:' + t.swatch + ';border-color:' + t.accent + '"></span>' +
+        '<span class="theme-pill-lbl">' + t.label + "</span>" +
+        "</button>"
+      );
+    }).join("");
+  }
+
+  function bindThemeButtons(root) {
+    if (!root) return;
+    const btns = root.querySelectorAll("[data-pick-theme]");
+    for (let i = 0; i < btns.length; i++) {
+      btns[i].addEventListener("click", function () {
+        applyKidTheme(this.getAttribute("data-pick-theme"));
+      });
+    }
+  }
+
   function isPlaceEnabled(tabKey) {
+    if (tabKey === "home") {
+      return getEnabledRooms().length > 0;
+    }
     return isRoomEnabled(tabKey);
   }
 
   function getInitialLandingTab() {
     const rooms = getEnabledRooms();
-    return rooms.length > 0 ? rooms[0] : null;
+    return rooms.length > 0 ? "home" : null;
   }
 
   // الطبقة الأولى (UI): شريط التنقل يرسم فقط الأركان المسموحة، وتختفي المعطّلة تماماً دون أقفال
@@ -926,7 +996,7 @@
 
   // الطبقة الثانية (Router): openTab تعيد التحقق وترفض تركيب أي ركن غير مفعّل
   function openTab(tabKey) {
-    if (!TAB_META[tabKey] || !isPlaceEnabled(tabKey)) {
+    if (tabKey !== "home" && (!TAB_META[tabKey] || !isPlaceEnabled(tabKey))) {
       return false;
     }
     state.activeTab = tabKey;
@@ -937,16 +1007,47 @@
 
   function renderActiveTabView() {
     const shell = document.getElementById("app-shell");
-    if (shell) {
-      shell.setAttribute("data-room", state.activeTab || "watch");
-    }
+    const topbar = document.getElementById("room-topbar");
+    const topbarTitle = document.getElementById("room-topbar-title");
+    const roomThemeBar = document.getElementById("room-theme-bar");
+    const ticker = document.getElementById("family-ticker");
+    const activeTheme = getSavedKidTheme();
+    applyKidTheme(activeTheme);
+
     if (!state.activeTab || !isPlaceEnabled(state.activeTab)) {
+      if (shell) shell.setAttribute("data-view", "home");
+      if (topbar) topbar.hidden = true;
       renderAllDisabledRest();
       return;
     }
-    if (state.activeTab === "garden") {
-      renderGardenHub();
-    } else if (state.activeTab === "watch") {
+
+    if (state.activeTab === "home") {
+      if (shell) {
+        shell.setAttribute("data-view", "home");
+        shell.setAttribute("data-room", "home");
+      }
+      if (topbar) topbar.hidden = true;
+      if (ticker) ticker.hidden = true;
+      renderHomeDashboard();
+      return;
+    }
+
+    if (shell) {
+      shell.setAttribute("data-view", "room");
+      shell.setAttribute("data-room", state.activeTab);
+    }
+    if (topbar) topbar.hidden = false;
+    if (ticker) ticker.hidden = false;
+    if (topbarTitle) {
+      const meta = TAB_META[state.activeTab];
+      topbarTitle.textContent = meta ? meta.label : "";
+    }
+    if (roomThemeBar) {
+      roomThemeBar.innerHTML = renderThemeButtonsHtml(activeTheme);
+      bindThemeButtons(roomThemeBar);
+    }
+
+    if (state.activeTab === "watch") {
       renderWatchTab();
     } else if (state.activeTab === "stories") {
       renderStoriesTab();
@@ -954,6 +1055,181 @@
       renderGamesTab();
     } else if (state.activeTab === "seeds") {
       renderSeedsTab();
+    }
+  }
+
+  function renderHomeDashboard() {
+    const stage = document.getElementById("main-stage");
+    const cfg = state.config || {};
+    const childName = (cfg.child && cfg.child.name) || "صديقي";
+    const activeTheme = getSavedKidTheme();
+    const enabledRooms = getEnabledRooms();
+    const nowParts = getRiyadhTimeParts(new Date());
+    const weekdayAr = WEEKDAY_NAMES_AR[nowParts.weekday] || "اليوم";
+    const childId = (cfg.child && cfg.child.id) || "preview";
+
+    // Today's tasks quick summary
+    const allTasks = Array.isArray(cfg.tasks) ? cfg.tasks : [];
+    const todayTasks = allTasks.filter(function (t) {
+      return !Array.isArray(t.days) || t.days.length === 0 || t.days.indexOf(nowParts.weekday) !== -1;
+    });
+    const doneMap = readJsonLS("hadaiq_kid_done_" + childId + "_" + nowParts.dateStr, {});
+    const confirmedToday = cfg.confirmed && Array.isArray(cfg.confirmed[nowParts.dateStr]) ? cfg.confirmed[nowParts.dateStr] : [];
+    let doneCount = 0;
+    todayTasks.forEach(function (t) {
+      if (doneMap[t.id] || confirmedToday.indexOf(t.id) !== -1) doneCount++;
+    });
+
+    // Latest family message
+    const msgs = Array.isArray(cfg.messages) ? cfg.messages : [];
+    const latestMsg = msgs.length > 0 ? msgs[msgs.length - 1] : null;
+    const msgText = (latestMsg && latestMsg.text) || "يومك مبارك وموفق، استمتع بوقتك ولا تنسَ إنجاز مهامك اليومية.";
+
+    // Featured stories
+    const stories = getInstalledStories();
+    const featuredStory = stories.length > 0 ? stories[0] : null;
+
+    // Videos & Games counts
+    const videos = cfg.catalog && Array.isArray(cfg.catalog.videos) ? cfg.catalog.videos : [];
+    const games = cfg.catalog && Array.isArray(cfg.catalog.games) ? cfg.catalog.games : [];
+
+    const portalDefs = {
+      watch: {
+        title: "المسرح",
+        sub: toAr(videos.length) + " مقاطع مختارة",
+        icon: "television",
+        tone: "p-amber"
+      },
+      stories: {
+        title: "القراءة",
+        sub: toAr(stories.length) + " كتب وحكايات",
+        icon: "book-open-text",
+        tone: "p-indigo"
+      },
+      games: {
+        title: "بوابة الألعاب",
+        sub: toAr(games.length) + " ألعاب ممتعة",
+        icon: "game-controller",
+        tone: "p-rose"
+      },
+      seeds: {
+        title: "رحلة المهام",
+        sub: toAr(doneCount) + " من " + toAr(todayTasks.length) + " اليوم",
+        icon: "trophy",
+        tone: "p-emerald"
+      }
+    };
+
+    const portalsHtml = enabledRooms.map(function (key) {
+      const p = portalDefs[key];
+      return (
+        '<button type="button" class="home-portal-card ' + p.tone + '" data-tab="' + key + '">' +
+        '<span class="home-portal-icon" aria-hidden="true">' + phIcon(p.icon, 34) + "</span>" +
+        '<span class="home-portal-title">' + p.title + "</span>" +
+        '<span class="home-portal-sub">' + p.sub + "</span>" +
+        "</button>"
+      );
+    }).join("");
+
+    const tasksPreviewHtml = todayTasks.slice(0, 3).map(function (t) {
+      const isDone = Boolean(doneMap[t.id]) || confirmedToday.indexOf(t.id) !== -1;
+      const qm = TASK_QUEST_META[VALID_TASK_ICONS[t.icon] ? t.icon : "tidy"] || TASK_QUEST_META.tidy;
+      return (
+        '<div class="home-mini-task' + (isDone ? " is-done" : "") + '">' +
+        '<span class="home-mini-task-ic">' + phIcon(qm.icon, 20) + "</span>" +
+        '<span class="home-mini-task-txt">' + escapeHtml(t.title) + "</span>" +
+        '<span class="home-mini-task-st">' + (isDone ? phIcon("check-circle", 18) : "١٠ ن") + "</span>" +
+        "</div>"
+      );
+    }).join("");
+
+    let html =
+      '<div class="home-dashboard">' +
+      '<header class="home-topbar">' +
+      '<div class="home-greeting">' +
+      '<div class="home-avatar" aria-hidden="true">' + escapeHtml(childName.charAt(0)) + "</div>" +
+      '<div>' +
+      '<h1 class="home-title">مرحباً يا ' + escapeHtml(childName) + "</h1>" +
+      '<p class="home-date">' + weekdayAr + " · اختر وجهتك أو لوّن شاشتك كما تحب</p>" +
+      "</div>" +
+      "</div>" +
+      '<div id="home-theme-bar" class="theme-pills-bar" role="radiogroup" aria-label="اختيار ألوان الشاشة">' +
+      renderThemeButtonsHtml(activeTheme) +
+      "</div>" +
+      "</header>" +
+
+      '<section class="home-portals-grid" aria-label="أقسام البرنامج">' +
+      portalsHtml +
+      "</section>" +
+
+      '<section class="home-widgets-grid" aria-label="ملخص اليوم">' +
+      // Widget 1: Family Message
+      '<div class="home-widget-card home-widget-msg">' +
+      '<div class="home-widget-head">' +
+      '<span class="home-widget-ic tone-amber">' + phIcon("chat-circle-text", 22) + "</span>" +
+      '<h2 class="home-widget-title">رسالة أهلك</h2>' +
+      "</div>" +
+      '<p class="home-msg-body">' + escapeHtml(msgText) + "</p>" +
+      '<button type="button" class="kid-btn kid-btn-surface home-widget-btn" id="home-speak-msg">' +
+      ICONS.speaker + "<span>استماع للرسالة</span>" +
+      "</button>" +
+      "</div>" +
+
+      // Widget 2: Core Tasks
+      '<div class="home-widget-card">' +
+      '<div class="home-widget-head">' +
+      '<span class="home-widget-ic tone-emerald">' + phIcon("trophy", 22) + "</span>" +
+      '<h2 class="home-widget-title">مهام اليوم الأساسية</h2>' +
+      '<span class="home-widget-pill">' + toAr(doneCount) + " / " + toAr(todayTasks.length) + "</span>" +
+      "</div>" +
+      '<div class="home-mini-tasks-list">' +
+      (tasksPreviewHtml || '<p class="home-empty-note">لا توجد مهام مجدولة اليوم</p>') +
+      "</div>" +
+      (isRoomEnabled("seeds")
+        ? '<button type="button" class="kid-btn kid-btn-surface home-widget-btn" data-tab="seeds"><span>فتح رحلة المهام</span></button>'
+        : "") +
+      "</div>" +
+
+      // Widget 3: Featured Book / Reading
+      '<div class="home-widget-card">' +
+      '<div class="home-widget-head">' +
+      '<span class="home-widget-ic tone-indigo">' + phIcon("book-open-text", 22) + "</span>" +
+      '<h2 class="home-widget-title">كتاب اليوم</h2>' +
+      "</div>" +
+      (featuredStory
+        ? '<div class="home-book-preview">' +
+          '<img class="home-book-cover" src="' + escapeHtml(featuredStory.coverUrl || "/assets/art/stories.jpg") + '" alt="' + escapeHtml(featuredStory.title) + '">' +
+          '<div class="home-book-meta">' +
+          '<strong>' + escapeHtml(featuredStory.title) + "</strong>" +
+          '<span>' + escapeHtml(featuredStory.category || "قراءة مصورة") + "</span>" +
+          "</div>" +
+          "</div>" +
+          '<button type="button" class="kid-btn kid-btn-brand home-widget-btn" id="home-open-featured-story"><span>اقرأ الآن</span></button>'
+        : '<p class="home-empty-note">تصفح مكتبة القراءة والكتب المصورة</p>') +
+      "</div>" +
+      "</section>" +
+      "</div>";
+
+    stage.innerHTML = html;
+
+    bindThemeButtons(document.getElementById("home-theme-bar"));
+    const tabBtns = stage.querySelectorAll("[data-tab]");
+    for (let i = 0; i < tabBtns.length; i++) {
+      tabBtns[i].addEventListener("click", function () {
+        openTab(this.getAttribute("data-tab"));
+      });
+    }
+    const speakBtn = document.getElementById("home-speak-msg");
+    if (speakBtn) {
+      speakBtn.addEventListener("click", function () {
+        speakArabicNote(msgText);
+      });
+    }
+    const readFeaturedBtn = document.getElementById("home-open-featured-story");
+    if (readFeaturedBtn && featuredStory) {
+      readFeaturedBtn.addEventListener("click", function () {
+        openStoryReader(featuredStory);
+      });
     }
   }
 
@@ -2116,17 +2392,7 @@
         ? state.config.catalog.games
         : [];
 
-    let html =
-      '<div class="room-container">' +
-      '<section class="room-split-header">' +
-      '<div class="room-split-copy">' +
-      '<h1 class="room-hero-title">ركن الألعاب الهادئة</h1>' +
-      '<p class="room-hero-sub">ألعاب ذكاء ورسم وحروف وهندسة بلا عدادات ضغط · ' + toAr(enabledGames.length) + " ألعاب متاحة</p>" +
-      "</div>" +
-      '<div class="room-vignette-frame">' +
-      '<img class="room-vignette-img" src="/assets/art/drawing.jpg" alt="ركن الألعاب الهادئة">' +
-      "</div>" +
-      "</section>";
+    let html = '<div class="room-container arcade-portal">';
 
     if (enabledGames.length === 0) {
       html +=
@@ -2135,30 +2401,46 @@
         "<p>يمكن لأهلك تفعيل الألعاب المناسبة لعمرك من متجر حدائق.</p>" +
         "</div>";
     } else {
-      html += '<div class="cards-grid">';
+      const spotlight = enabledGames[0];
+      html +=
+        '<section class="arcade-spotlight-card">' +
+        '<div class="arcade-spotlight-copy">' +
+        '<span class="arcade-spotlight-tag">' + phIcon("game-controller", 18) + "<span>لعبة مميزة اليوم · " + escapeHtml(spotlight.category || "لعبة هادئة") + "</span></span>" +
+        '<h1 class="arcade-spotlight-title">' + escapeHtml(spotlight.title) + "</h1>" +
+        '<p class="arcade-spotlight-desc">' + escapeHtml(spotlight.subtitle || "نشاط ذكاء وإبداع ممتع بلا إعلانات ولا عدادات ضغط.") + "</p>" +
+        '<div class="arcade-spotlight-actions">' +
+        '<button type="button" class="kid-btn kid-btn-brand arcade-play-hero-btn" data-open-game="' + escapeHtml(spotlight.id) + '">' +
+        ICONS.play + "<span>ابدأ اللعب الآن</span>" +
+        "</button>" +
+        '<span class="arcade-age-label">' + escapeHtml(toAr(spotlight.ageRange || "٤–١٦ سنة")) + "</span>" +
+        "</div>" +
+        "</div>" +
+        '<div class="arcade-spotlight-art-wrap">' +
+        '<img class="arcade-spotlight-art" src="' + escapeHtml(spotlight.coverUrl || "/assets/art/garden.jpg") + '" alt="' + escapeHtml(spotlight.title) + '">' +
+        "</div>" +
+        "</section>";
+
+      html += '<div class="arcade-shelf-head"><h2>كل الألعاب المتاحة (' + toAr(enabledGames.length) + ")</h2></div>";
+      html += '<div class="arcade-poster-grid">';
       enabledGames.forEach(function (g) {
         const catLabel = g.category || "لعبة هادئة";
-        const ageLabel = toAr(g.ageRange || "٤–١٠ سنوات");
+        const ageLabel = toAr(g.ageRange || "٤–١٦ سنة");
         html +=
-          '<button type="button" class="media-card-btn" data-open-game="' +
+          '<button type="button" class="arcade-poster-card" data-open-game="' +
           escapeHtml(g.id) +
           '">' +
-          '<img class="media-card-thumb" src="' +
+          '<div class="arcade-poster-cover-wrap">' +
+          '<img class="arcade-poster-cover" src="' +
           escapeHtml(g.coverUrl || "/assets/art/garden.jpg") +
           '" alt="' +
           escapeHtml(g.title) +
           '">' +
-          '<span class="media-card-copy">' +
-          '<span class="media-card-title">' +
-          escapeHtml(g.title) +
-          "</span>" +
-          '<span class="media-card-sub">' +
-          escapeHtml(g.subtitle || "نشاط ممتع وهادئ بلا إنترنت") +
-          "</span>" +
-          '<span class="media-card-meta">' +
-          escapeHtml(catLabel) + " · " + escapeHtml(ageLabel) +
-          "</span>" +
-          "</span>" +
+          "</div>" +
+          '<div class="arcade-poster-body">' +
+          '<span class="arcade-poster-title">' + escapeHtml(g.title) + "</span>" +
+          '<span class="arcade-poster-meta">' + escapeHtml(catLabel) + " · " + escapeHtml(ageLabel) + "</span>" +
+          '<span class="arcade-poster-cta">' + ICONS.play + "<span>العب</span></span>" +
+          "</div>" +
           "</button>";
       });
       html += "</div>";
@@ -2498,6 +2780,12 @@
   }
 
   function bindGlobalUiControls() {
+    const backHomeBtn = document.getElementById("btn-back-home");
+    if (backHomeBtn) {
+      backHomeBtn.addEventListener("click", function () {
+        openTab("home");
+      });
+    }
     document.getElementById("btn-refresh-pair").addEventListener("click", function () {
       startNewPairingCode();
     });

@@ -72,17 +72,29 @@
     </div>
   </section>
 
-  <!-- ٢. هيكل حديقة الطفل المقترنة -->
-  <div id="app-shell" class="app-shell" hidden>
-    <!-- شريط التنقل الجانبي في العرض / السفلي في الطول -->
-    <aside id="kid-rail" class="kid-rail" aria-label="التنقل بين أركان الحديقة">
+  <!-- ٢. هيكل شاشة الطفل (الرئيسية المبسطة + وضع القسم الكامل مع زر رجوع واحد) -->
+  <div id="app-shell" class="app-shell" data-view="home" data-theme="daylight" hidden>
+    <!-- الشريط العلوي داخل الأقسام: زر رجوع واحد للرئيسية + عنوان القسم + اختيار المظهر -->
+    <header id="room-topbar" class="room-topbar" hidden>
+      <button id="btn-back-home" type="button" class="kid-btn kid-btn-surface btn-back-home" aria-label="الرجوع إلى الصفحة الرئيسية">
+        <svg class="i-stroke" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+          <path d="M9 18l6-6-6-6"/>
+        </svg>
+        <span>الرئيسية</span>
+      </button>
+      <span id="room-topbar-title" class="room-topbar-title">المسرح</span>
+      <div id="room-theme-bar" class="theme-pills-bar" role="radiogroup" aria-label="اختيار ألوان الشاشة"></div>
+    </header>
+
+    <!-- شريط تنقل مخفي للتوافق الخلفي فقط -->
+    <aside id="kid-rail" class="kid-rail" hidden aria-label="التنقل">
       <div id="child-monogram" class="child-monogram" aria-label="ملف الطفل">ح</div>
-      <nav id="kid-nav" class="kid-nav" aria-label="أركان الحديقة"></nav>
+      <nav id="kid-nav" class="kid-nav" aria-label="الأقسام"></nav>
     </aside>
 
     <!-- مساحة المشهد الرئيسي -->
     <main id="main-stage" class="main-stage" tabindex="-1">
-      <!-- تُركّب هنا فقط الواجهة المسموحة في config.places -->
+      <!-- الرئيسية المبسطة أو القسم المختار بكامل الشاشة -->
     </main>
 
     <!-- شريط رسائل الأسرة السفلي في العرض / العلوي في الطول -->
