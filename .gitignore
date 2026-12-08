@@ -5,3 +5,9 @@ dist/
 .secrets/
 *.log
 .DS_Store
+android-app/.gradle/
+android-app/app/build/
+android-app/build/
+*.keystore
+*.jks
+*.apk

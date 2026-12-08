@@ -33,6 +33,7 @@
     STORY: "حكاية",
     VIDEO_CHANNEL: "قناة",
     VIDEO: "مقطع",
+    TASK_PACK: "باقة مهام",
     CHANNEL_LOGO: "شعار قناة",
   };
 
@@ -48,11 +49,14 @@
     storeCatalog: [],
     familyChannels: [],
     familyItems: [],
+    myShares: [],
+    sharePreviewPack: null,
+    shareTitleAutofilled: "",
     kidAppUrl: `${window.location.origin}/kid/`,
     activeTab: "today",
     libraryView: "store",
     driveSheetMode: "folder",
-    storeFilter: "ALL",
+    storeFilter: "VIDEO",
     familyChannelFilter: "ALL",
     selectedTaskIcon: "pray",
     taskModalMode: "create",
@@ -638,6 +642,7 @@
 
       setStatusBanner("", false, false);
       renderKidInstallInfo();
+      loadFamilyShares();
 
       if (state.children.length > 0) {
         let nextChildId = state.children[0].id;
@@ -1007,6 +1012,25 @@
     }
   }
 
+  function hydratePhosphorIcons() {
+    for (const el of document.querySelectorAll("[data-ph]")) {
+      const iconName = el.getAttribute("data-ph");
+      if (!iconName) continue;
+      const svg = phIcon(iconName, 18);
+      if (svg) el.innerHTML = svg;
+    }
+  }
+
+  async function loadFamilyShares() {
+    try {
+      const res = await apiRequest("/api/parent/shares");
+      state.myShares = Array.isArray(res.shares) ? res.shares : [];
+      renderMySharesList();
+    } catch {
+      // keep silent if shares endpoint is temporarily unavailable
+    }
+  }
+
   function renderLibraryPanel(child) {
     const storeView = document.getElementById("libraryStoreView");
     const familyView = document.getElementById("libraryFamilyView");
@@ -1022,7 +1046,31 @@
     }
 
     renderStoreCatalog(child);
+    renderSharePreview(child);
+    renderShareSourceOptions(child);
+    renderMySharesList();
     renderFamilyLibrary(child);
+  }
+
+  function setStoreFilterGate(filterKey, focusTab = false) {
+    const validKeys = new Set(["VIDEO", "STORY", "GAME", "TASK_PACK"]);
+    const targetKey = validKeys.has(filterKey) ? filterKey : "VIDEO";
+    state.storeFilter = targetKey;
+
+    const btns = Array.from(document.querySelectorAll("#storeFilterRow .filter-btn[data-filter]"));
+    for (const btn of btns) {
+      const active = btn.getAttribute("data-filter") === targetKey;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+      btn.setAttribute("tabindex", active ? "0" : "-1");
+      if (active) {
+        if (focusTab) btn.focus();
+        if (typeof btn.scrollIntoView === "function") {
+          btn.scrollIntoView({ block: "nearest", inline: "nearest" });
+        }
+      }
+    }
+    renderStoreCatalog(getActiveChild());
   }
 
   function renderStoreCatalog(child) {
@@ -1030,31 +1078,52 @@
     if (!grid) return;
 
     const filtered = state.storeCatalog.filter((item) => {
-      if (state.storeFilter === "ALL") return true;
+      const kind = String(item.item_kind || item.itemKind || "").toUpperCase();
       if (state.storeFilter === "VIDEO") {
-        return item.item_kind === "VIDEO_CHANNEL" || item.item_kind === "VIDEO";
+        return kind === "VIDEO_CHANNEL" || kind === "VIDEO";
       }
-      return item.item_kind === state.storeFilter;
+      if (state.storeFilter === "STORY" || state.storeFilter === "GAME" || state.storeFilter === "TASK_PACK") {
+        return kind === state.storeFilter;
+      }
+      return true;
     });
 
     if (!filtered.length) {
-      grid.innerHTML = `<div class="empty-row">لا توجد عناصر مطابقة لهذا التصنيف.</div>`;
+      grid.innerHTML = `<div class="exec-card"><div class="empty-row">لا توجد عناصر مطابقة لهذا القسم حالياً.</div></div>`;
       return;
     }
 
     grid.innerHTML = filtered
       .map((item) => {
         const itemId = String(item.id);
+        const kind = String(item.item_kind || item.itemKind || "");
         const enabled = isItemEnabledForChild("STORE", itemId, item);
-        const cover = safeUrl(item.cover_url, "/assets/art/garden.jpg");
-        const kindLabel = KIND_LABELS_AR[item.item_kind] || "مادة";
+        const cover = safeUrl(item.cover_url || item.coverUrl, "/assets/art/garden.jpg");
+        const kindLabel = KIND_LABELS_AR[kind] || "مادة";
         const category = String(item.category || "عام");
-        const metaLine = `${category} · ${kindLabel}`;
+        const ageRange = String(item.age_range || item.ageRange || "").trim();
+        const subtitle = String(item.subtitle || item.description || "").trim();
+        const payload = parseJsonSafe(item.payload ?? item.payload_json, {});
+        const sharedBy = String(item.sharedBy || item.shared_by || payload?.sharedBy || "").trim();
+        const isNonOfficial = item.isOfficial === false || item.is_official === 0 || Boolean(sharedBy);
 
-        return `<div class="inset-row media-row">
+        const taskCountPill =
+          kind === "TASK_PACK" && Array.isArray(payload?.tasks)
+            ? `<span class="store-meta-pill">${toArabicDigits(payload.tasks.length)} مهام</span>`
+            : "";
+        const agePill = ageRange ? `<span class="store-meta-pill">${escapeHtml(ageRange)}</span>` : "";
+        const attributionBadge = sharedBy
+          ? `<span class="attribution-badge">مشاركة عائلية من: ${escapeHtml(sharedBy)} · ليست من المتجر الرسمي</span>`
+          : isNonOfficial
+          ? `<span class="attribution-badge">مشاركة عائلية · ليست من المتجر الرسمي</span>`
+          : "";
+
+        const toggleLabel = child ? (enabled ? `مفعّل لـ ${child.name}` : "تفعيل") : "تفعيل";
+
+        return `<article class="store-card">
           <button
             type="button"
-            class="media-row-tap"
+            class="store-card-top"
             data-action="preview-item"
             data-source="STORE"
             data-item-id="${escapeHtml(itemId)}"
@@ -1062,22 +1131,255 @@
             <span class="media-thumb-wrap">
               <img src="${escapeHtml(cover)}" alt="" class="media-thumb-img" width="72" height="72" loading="lazy" />
             </span>
-            <span class="row-copy">
+            <span class="store-card-copy">
               <span class="row-title-clamp">${escapeHtml(item.title)}</span>
-              <span class="row-meta">${escapeHtml(metaLine)}</span>
+              ${subtitle ? `<span class="store-card-subtitle">${escapeHtml(subtitle)}</span>` : ""}
+              <span class="store-badges-row">
+                <span class="store-meta-pill">${escapeHtml(category)} · ${escapeHtml(kindLabel)}</span>
+                ${taskCountPill}
+                ${agePill}
+              </span>
+              ${attributionBadge}
             </span>
           </button>
-          <input
-            type="checkbox"
-            role="switch"
-            class="toggle-switch"
-            aria-label="إتاحة ${escapeHtml(item.title)}"
-            data-action="toggle-perm"
-            data-source="STORE"
-            data-item-id="${escapeHtml(itemId)}"
-            ${enabled ? "checked" : ""}
-            ${!child ? "disabled" : ""}
-          />
+          <div class="store-card-actions">
+            <button
+              type="button"
+              role="switch"
+              aria-checked="${enabled ? "true" : "false"}"
+              aria-label="${child ? `تبديل ${escapeHtml(item.title)} لـ ${escapeHtml(child.name)}` : `تبديل ${escapeHtml(item.title)}`}"
+              class="store-toggle-btn${enabled ? " is-enabled" : ""}"
+              data-action="store-toggle-child"
+              data-item-id="${escapeHtml(itemId)}"
+              data-next-enabled="${enabled ? "false" : "true"}"
+              ${!child ? "disabled" : ""}
+            >
+              <span class="store-btn-icon" aria-hidden="true">${phIcon(enabled ? "check-circle" : "sparkle", 17)}</span>
+              <span>${escapeHtml(toggleLabel)}</span>
+            </button>
+            <button
+              type="button"
+              class="store-install-all-btn"
+              data-action="store-install-all"
+              data-item-id="${escapeHtml(itemId)}"
+              ${!state.children.length ? "disabled" : ""}
+            >
+              <span class="store-btn-icon" aria-hidden="true">${phIcon("download-simple", 17)}</span>
+              <span>تثبيت لجميع الأبناء</span>
+            </button>
+          </div>
+        </article>`;
+      })
+      .join("");
+  }
+
+  function renderSharePreview(child) {
+    const box = document.getElementById("sharePreviewResult");
+    if (!box) return;
+    const pack = state.sharePreviewPack;
+    if (!pack) {
+      box.hidden = true;
+      box.innerHTML = "";
+      return;
+    }
+
+    const creatorName = String(pack.creatorName || pack.sharedBy || "عائلة مشاركة").trim();
+    const kindLabel = KIND_LABELS_AR[pack.packKind] || "باقة";
+    const category = String(pack.category || "عام");
+    const payload = parseJsonSafe(pack.payload, {});
+    const tasksList = Array.isArray(payload?.tasks) ? payload.tasks : [];
+    const videosList = Array.isArray(payload?.videos) ? payload.videos : [];
+
+    let itemsHtml = "";
+    if (tasksList.length > 0) {
+      const sample = tasksList.slice(0, 5);
+      itemsHtml = `<ul class="share-preview-list">${sample
+        .map((t) => `<li>${escapeHtml(t?.title || "مهمة")}</li>`)
+        .join("")}${
+        tasksList.length > 5
+          ? `<li>و${toArabicDigits(tasksList.length - 5)} مهام إضافية</li>`
+          : ""
+      }</ul>`;
+    } else if (videosList.length > 0) {
+      const sample = videosList.slice(0, 5);
+      itemsHtml = `<ul class="share-preview-list">${sample
+        .map((v) => `<li>${escapeHtml(v?.title || "مقطع")}</li>`)
+        .join("")}${
+        videosList.length > 5
+          ? `<li>و${toArabicDigits(videosList.length - 5)} مقاطع إضافية</li>`
+          : ""
+      }</ul>`;
+    }
+
+    box.hidden = false;
+    box.innerHTML = `
+      <div class="attribution-badge is-block">مشاركة عائلية من: ${escapeHtml(creatorName)} — ليست من المتجر الرسمي</div>
+      <div>
+        <div class="share-preview-title">${escapeHtml(pack.title || "باقة عائلية")}</div>
+        <div class="meta-line">${escapeHtml(kindLabel)} · ${escapeHtml(category)} · <span dir="ltr">${escapeHtml(pack.shareCode || "")}</span></div>
+      </div>
+      ${itemsHtml}
+      <div class="share-preview-actions">
+        <button
+          type="button"
+          class="store-toggle-btn"
+          data-action="import-share-child"
+          ${!child ? "disabled" : ""}
+        >
+          <span class="store-btn-icon" aria-hidden="true">${phIcon("download-simple", 17)}</span>
+          <span>${child ? `تثبيت لـ ${escapeHtml(child.name)}` : "تثبيت للطفل"}</span>
+        </button>
+        <button
+          type="button"
+          class="store-install-all-btn"
+          data-action="import-share-all"
+          ${!state.children.length ? "disabled" : ""}
+        >
+          <span class="store-btn-icon" aria-hidden="true">${phIcon("download-simple", 17)}</span>
+          <span>تثبيت للجميع</span>
+        </button>
+      </div>
+    `;
+  }
+
+  function renderShareSourceOptions(child) {
+    const select = document.getElementById("shareSourceSelect");
+    const tasksField = document.getElementById("shareTasksField");
+    const fillBtn = document.getElementById("btnFillChildTasks");
+    if (!select) return;
+
+    const prevValue = select.value || "CUSTOM_TASK_PACK";
+    const options = [`<option value="CUSTOM_TASK_PACK">باقة مهام يومية مخصصة</option>`];
+
+    if (state.familyChannels.length > 0) {
+      options.push(
+        `<optgroup label="قنوات العائلة">${state.familyChannels
+          .map(
+            (ch) =>
+              `<option value="CHANNEL:${escapeHtml(String(ch.id))}">قناة: ${escapeHtml(ch.title || "قناة")}</option>`,
+          )
+          .join("")}</optgroup>`,
+      );
+    }
+
+    const shareableItems = state.familyItems.filter(
+      (it) => it && String(it.item_kind || it.itemKind || "") !== "CHANNEL_LOGO",
+    );
+    if (shareableItems.length > 0) {
+      options.push(
+        `<optgroup label="مواد مكتبة العائلة">${shareableItems
+          .map((it) => {
+            const kindLabel = KIND_LABELS_AR[it.item_kind || it.itemKind] || "مادة";
+            return `<option value="ITEM:${escapeHtml(String(it.id))}">${escapeHtml(kindLabel)}: ${escapeHtml(it.title || "مادة")}</option>`;
+          })
+          .join("")}</optgroup>`,
+      );
+    }
+
+    select.innerHTML = options.join("");
+    const hasPrev = Array.from(select.options).some((opt) => opt.value === prevValue);
+    select.value = hasPrev ? prevValue : "CUSTOM_TASK_PACK";
+
+    if (tasksField) {
+      tasksField.hidden = select.value !== "CUSTOM_TASK_PACK";
+    }
+    if (fillBtn) {
+      const hasChildTasks = Boolean(child && Array.isArray(child.tasks) && child.tasks.length > 0);
+      fillBtn.hidden = !hasChildTasks;
+      fillBtn.textContent = child ? `تعبئة من مهام ${child.name}` : "تعبئة من مهام الطفل";
+    }
+  }
+
+  function syncShareFormForSource() {
+    const select = document.getElementById("shareSourceSelect");
+    const tasksField = document.getElementById("shareTasksField");
+    const titleInput = document.getElementById("shareTitleInput");
+    const categorySelect = document.getElementById("shareCategorySelect");
+    if (!select) return;
+
+    const val = select.value || "CUSTOM_TASK_PACK";
+    if (tasksField) {
+      tasksField.hidden = val !== "CUSTOM_TASK_PACK";
+    }
+
+    let suggestedTitle = "";
+    let suggestedCat = "";
+    if (val.startsWith("CHANNEL:")) {
+      const cid = val.slice("CHANNEL:".length);
+      const ch = state.familyChannels.find((c) => String(c.id) === cid);
+      if (ch) {
+        suggestedTitle = String(ch.title || "").trim();
+        suggestedCat = "علوم وطبيعة";
+      }
+    } else if (val.startsWith("ITEM:")) {
+      const iid = val.slice("ITEM:".length);
+      const it = state.familyItems.find((i) => String(i.id) === iid);
+      if (it) {
+        suggestedTitle = String(it.title || "").trim();
+        suggestedCat = String(it.category || "").trim();
+      }
+    }
+
+    if (titleInput) {
+      const cur = titleInput.value.trim();
+      if (!cur || cur === state.shareTitleAutofilled) {
+        titleInput.value = suggestedTitle;
+        state.shareTitleAutofilled = suggestedTitle;
+      }
+    }
+
+    if (categorySelect && suggestedCat) {
+      const match = Array.from(categorySelect.options).some((o) => o.value === suggestedCat);
+      if (match) categorySelect.value = suggestedCat;
+    }
+  }
+
+  function renderMySharesList() {
+    const section = document.getElementById("mySharesSection");
+    const listEl = document.getElementById("mySharesList");
+    const badgeEl = document.getElementById("mySharesCountBadge");
+    if (!section || !listEl) return;
+
+    if (!state.myShares.length) {
+      section.hidden = true;
+      listEl.innerHTML = "";
+      if (badgeEl) badgeEl.textContent = "";
+      return;
+    }
+
+    section.hidden = false;
+    if (badgeEl) badgeEl.textContent = `${toArabicDigits(state.myShares.length)} باقات`;
+
+    listEl.innerHTML = state.myShares
+      .map((pack) => {
+        const shareId = String(pack.id || "");
+        const shareCode = String(pack.shareCode || pack.share_code || "");
+        const packKind = String(pack.packKind || pack.pack_kind || "");
+        const kindLabel = KIND_LABELS_AR[packKind] || "باقة";
+        const category = String(pack.category || "عام");
+        const status = String(pack.reviewStatus || pack.review_status || "PRIVATE").toUpperCase();
+
+        let reviewHtml = "";
+        if (status === "PRIVATE") {
+          reviewHtml = `<button type="button" class="btn-outline-teal-sm" data-action="submit-share-review" data-share-id="${escapeHtml(shareId)}">اقتراح للمتجر الرسمي</button>`;
+        } else if (status === "PENDING_STORE") {
+          reviewHtml = `<span class="share-status-pill is-pending">بانتظار مراجعة المتجر الرسمي</span>`;
+        } else if (status === "APPROVED") {
+          reviewHtml = `<span class="share-status-pill is-approved">معتمد في المتجر الرسمي</span>`;
+        } else {
+          reviewHtml = `<span class="share-status-pill is-rejected">مشاركة عائلية خاصة</span>`;
+        }
+
+        return `<div class="my-share-row">
+          <div>
+            <div class="row-title">${escapeHtml(pack.title || "باقة مشاركة")}</div>
+            <div class="meta-line">${escapeHtml(kindLabel)} · ${escapeHtml(category)}</div>
+          </div>
+          <div class="my-share-code-row">
+            <code class="share-code-pill" dir="ltr">${escapeHtml(shareCode)}</code>
+            <button type="button" class="btn-secondary-sm" data-action="copy-share-code" data-code="${escapeHtml(shareCode)}">نسخ الرمز</button>
+            ${reviewHtml}
+          </div>
         </div>`;
       })
       .join("");
@@ -1149,8 +1451,22 @@
         const enabled = isItemEnabledForChild("FAMILY", itemId, item);
         const kindLabel = KIND_LABELS_AR[item.item_kind] || "ملف";
         const chTitle = item.channel_id ? channelMap.get(String(item.channel_id)) : "";
-        const sourceLabel = item.source_mode === "GOOGLE_DRIVE" ? "جوجل درايف" : "تيليجرام";
+        const payload = parseJsonSafe(item.payload ?? item.payload_json, {});
+        const sharedBy = String(item.sharedBy || item.shared_by || payload?.sharedBy || "").trim();
+        const isNonOfficial = item.isOfficial === false || item.is_official === 0 || Boolean(sharedBy);
+        const sourceLabel = sharedBy
+          ? "مشاركة عائلية"
+          : item.source_mode === "GOOGLE_DRIVE"
+          ? "جوجل درايف"
+          : item.source_mode === "TELEGRAM_FILE"
+          ? "تيليجرام"
+          : "مكتبة العائلة";
         const metaParts = [kindLabel, item.category || "عام", chTitle, sourceLabel].filter(Boolean);
+        const badgeHtml = sharedBy
+          ? `<span class="attribution-badge">مشاركة عائلية من: ${escapeHtml(sharedBy)} · ليست من المتجر الرسمي</span>`
+          : isNonOfficial
+          ? `<span class="attribution-badge is-own">مكتبة العائلة · ليست من المتجر الرسمي</span>`
+          : "";
 
         return `<div class="inset-row media-row">
           <button
@@ -1163,6 +1479,7 @@
             <span class="row-copy">
               <span class="row-title-clamp">${escapeHtml(item.title)}</span>
               <span class="row-meta">${escapeHtml(metaParts.join(" · "))}</span>
+              ${badgeHtml}
             </span>
           </button>
           <input
@@ -1374,6 +1691,7 @@
     const modal = document.getElementById("itemPreviewModal");
     const titleEl = document.getElementById("previewItemTitle");
     const imgEl = document.getElementById("previewItemImg");
+    const attrEl = document.getElementById("previewItemAttribution");
     const metaEl = document.getElementById("previewItemMeta");
     const descEl = document.getElementById("previewItemDesc");
     const delBtn = document.getElementById("btnDeleteFamilyItem");
@@ -1389,25 +1707,57 @@
     state.previewItemId = itemId;
 
     titleEl.textContent = String(item.title || "تفاصيل المحتوى");
-    imgEl.setAttribute("src", safeUrl(item.cover_url, "/assets/art/garden.jpg"));
+    imgEl.setAttribute("src", safeUrl(item.cover_url || item.coverUrl, "/assets/art/garden.jpg"));
     imgEl.setAttribute("alt", String(item.title || ""));
 
-    const kindLabel = KIND_LABELS_AR[item.item_kind] || "مادة";
+    const kind = String(item.item_kind || item.itemKind || "");
+    const kindLabel = KIND_LABELS_AR[kind] || "مادة";
     const category = String(item.category || "عام");
+    const payload = parseJsonSafe(item.payload ?? item.payload_json, {});
+    const sharedBy = String(item.sharedBy || item.shared_by || payload?.sharedBy || "").trim();
+    const isNonOfficial = item.isOfficial === false || item.is_official === 0 || source === "FAMILY" || Boolean(sharedBy);
+
+    if (attrEl) {
+      if (sharedBy) {
+        attrEl.hidden = false;
+        attrEl.classList.remove("is-own");
+        attrEl.textContent = `مشاركة عائلية من: ${sharedBy} · ليست من المتجر الرسمي`;
+      } else if (isNonOfficial) {
+        attrEl.hidden = false;
+        attrEl.classList.add("is-own");
+        attrEl.textContent = "مكتبة العائلة · ليست من المتجر الرسمي";
+      } else {
+        attrEl.hidden = true;
+        attrEl.textContent = "";
+      }
+    }
+
     if (source === "FAMILY") {
       const channelMap = new Map(
         state.familyChannels.map((ch) => [String(ch.id), String(ch.title || "")]),
       );
       const chTitle = item.channel_id ? channelMap.get(String(item.channel_id)) : "";
-      const srcLabel = item.source_mode === "GOOGLE_DRIVE" ? "جوجل درايف" : "تيليجرام";
+      const srcLabel = sharedBy
+        ? "مشاركة عائلية"
+        : item.source_mode === "GOOGLE_DRIVE"
+        ? "جوجل درايف"
+        : item.source_mode === "TELEGRAM_FILE"
+        ? "تيليجرام"
+        : "مكتبة العائلة";
       metaEl.textContent = [kindLabel, category, chTitle, srcLabel].filter(Boolean).join(" · ");
       descEl.hidden = true;
       descEl.textContent = "";
       delBtn.hidden = false;
     } else {
-      const ageRange = String(item.age_range || "٤–١٠ سنوات");
+      const ageRange = String(item.age_range || item.ageRange || "٤–١٠ سنوات");
       metaEl.textContent = [ageRange, category, kindLabel].filter(Boolean).join(" · ");
-      const desc = String(item.description || item.subtitle || "").trim();
+      let desc = String(item.description || item.subtitle || "").trim();
+      if (kind === "TASK_PACK" && Array.isArray(payload?.tasks) && payload.tasks.length > 0) {
+        const taskTitles = payload.tasks.map((t) => String(t?.title || "").trim()).filter(Boolean);
+        if (taskTitles.length > 0) {
+          desc = `${desc ? `${desc}\n\n` : ""}المهام المشمولة: ${taskTitles.join(" · ")}`;
+        }
+      }
       descEl.hidden = !desc;
       descEl.textContent = desc;
       delBtn.hidden = true;
@@ -1897,7 +2247,7 @@
       }
     });
 
-    // Tab 3 (Library): Sub-switch, Store Filter & Family Channel Filter
+    // Tab 3 (Library): Sub-switch, 4-Gate Store Filter & Family Channel Filter
     document.getElementById("librarySubSwitch")?.addEventListener("click", (e) => {
       const btn = e.target.closest("[data-lib-view]");
       if (!btn) return;
@@ -1905,14 +2255,27 @@
       renderLibraryPanel(getActiveChild());
     });
 
-    document.getElementById("storeFilterRow")?.addEventListener("click", (e) => {
+    const storeFilterRow = document.getElementById("storeFilterRow");
+    storeFilterRow?.addEventListener("click", (e) => {
       const btn = e.target.closest(".filter-btn[data-filter]");
       if (!btn) return;
-      state.storeFilter = btn.getAttribute("data-filter") || "ALL";
-      for (const p of document.querySelectorAll("#storeFilterRow .filter-btn")) {
-        p.classList.toggle("is-active", p === btn);
+      triggerHaptic("light");
+      setStoreFilterGate(btn.getAttribute("data-filter") || "VIDEO", false);
+    });
+
+    storeFilterRow?.addEventListener("keydown", (e) => {
+      const tabs = Array.from(storeFilterRow.querySelectorAll('.filter-btn[role="tab"]'));
+      const idx = tabs.indexOf(document.activeElement);
+      if (idx < 0) return;
+      let nextIdx = -1;
+      if (e.key === "ArrowLeft") nextIdx = (idx + 1) % tabs.length;
+      else if (e.key === "ArrowRight") nextIdx = (idx - 1 + tabs.length) % tabs.length;
+      else if (e.key === "Home") nextIdx = 0;
+      else if (e.key === "End") nextIdx = tabs.length - 1;
+      if (nextIdx >= 0) {
+        e.preventDefault();
+        setStoreFilterGate(tabs[nextIdx].getAttribute("data-filter") || "VIDEO", true);
       }
-      renderStoreCatalog(getActiveChild());
     });
 
     document.getElementById("familyChannelFilterRow")?.addEventListener("click", (e) => {
@@ -1922,17 +2285,375 @@
       renderFamilyLibrary(getActiveChild());
     });
 
-    // Tab 3 (Library): Item Preview Tap (STORE & FAMILY)
-    const handlePreviewClick = (e) => {
+    async function handleStoreInstallAction(itemId, target, enabled, triggerBtn) {
+      const item = state.storeCatalog.find((it) => String(it.id) === itemId);
+      if (!item) return;
+      if (target !== "ALL" && !getActiveChild()) {
+        showToast("يرجى إضافة ملف طفل أولاً.", true);
+        return;
+      }
+      if (!state.children.length) {
+        showToast("يرجى إضافة ملف طفل أولاً.", true);
+        return;
+      }
+
+      triggerHaptic("light");
+      if (triggerBtn) triggerBtn.disabled = true;
+      try {
+        const res = await apiRequest("/api/parent/store/install", {
+          method: "POST",
+          body: { itemId, target, enabled },
+        });
+        const activeChild = getActiveChild();
+        if (activeChild) {
+          if (!state.activeChildDetails) {
+            state.activeChildDetails = {
+              child: activeChild,
+              devices: [],
+              todayTasks: [],
+              permMap: new Map(),
+              recentEvents: [],
+            };
+          }
+          if (target === "ALL" || target === activeChild.id) {
+            state.activeChildDetails.permMap.set(`STORE:${itemId}`, Boolean(enabled));
+          }
+        }
+
+        const addedTasks = Number(res.addedTaskCount || 0);
+        const childCount = Array.isArray(res.affectedChildIds) ? res.affectedChildIds.length : state.children.length;
+        if (target === "ALL") {
+          showToast(
+            addedTasks > 0
+              ? `تم تثبيت «${item.title}» لجميع الأبناء (${toArabicDigits(addedTasks)} مهام مضافة).`
+              : `تم تثبيت «${item.title}» لجميع الأبناء (${toArabicDigits(childCount)}).`,
+          );
+        } else if (enabled) {
+          showToast(
+            addedTasks > 0
+              ? `تم تفعيل «${item.title}» وإضافة ${toArabicDigits(addedTasks)} مهام لملف ${activeChild?.name || ""}.`
+              : `تم تفعيل «${item.title}» لملف ${activeChild?.name || ""}.`,
+          );
+        } else {
+          showToast(`تم إلغاء تفعيل «${item.title}» عن ${activeChild?.name || ""}.`);
+        }
+
+        await loadBootstrap(true, { silent: true });
+      } catch (err) {
+        showToast(err.message || "تعذر تحديث حالة التثبيت.", true);
+        if (triggerBtn) triggerBtn.disabled = false;
+      }
+    }
+
+    // Tab 3 (Library): Store Card Actions & Item Preview Tap
+    document.getElementById("storeCatalogGrid")?.addEventListener("click", (e) => {
+      const toggleBtn = e.target.closest('[data-action="store-toggle-child"]');
+      if (toggleBtn) {
+        const child = getActiveChild();
+        const itemId = toggleBtn.getAttribute("data-item-id") || "";
+        const nextEnabled = toggleBtn.getAttribute("data-next-enabled") === "true";
+        if (child && itemId) {
+          handleStoreInstallAction(itemId, child.id, nextEnabled, toggleBtn);
+        }
+        return;
+      }
+
+      const installAllBtn = e.target.closest('[data-action="store-install-all"]');
+      if (installAllBtn) {
+        const itemId = installAllBtn.getAttribute("data-item-id") || "";
+        if (itemId) {
+          handleStoreInstallAction(itemId, "ALL", true, installAllBtn);
+        }
+        return;
+      }
+
+      const previewBtn = e.target.closest('[data-action="preview-item"]');
+      if (previewBtn) {
+        const source = previewBtn.getAttribute("data-source") || "STORE";
+        const itemId = previewBtn.getAttribute("data-item-id") || "";
+        if (itemId) openItemPreviewModal(source, itemId);
+      }
+    });
+
+    document.getElementById("familyLibraryList")?.addEventListener("click", (e) => {
       const btn = e.target.closest('[data-action="preview-item"]');
       if (!btn) return;
-      const source = btn.getAttribute("data-source") || "STORE";
+      const source = btn.getAttribute("data-source") || "FAMILY";
       const itemId = btn.getAttribute("data-item-id") || "";
       if (itemId) openItemPreviewModal(source, itemId);
-    };
+    });
 
-    document.getElementById("storeCatalogGrid")?.addEventListener("click", handlePreviewClick);
-    document.getElementById("familyLibraryList")?.addEventListener("click", handlePreviewClick);
+    // Tab 3 (Library): Decentralized Family Sharing — Preview & Import
+    document.getElementById("sharePreviewForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = document.getElementById("shareCodeImportInput");
+      const rawCode = normalizeDigits(input?.value || "").trim().toUpperCase().replace(/\s+/g, "");
+      if (!rawCode) {
+        input?.focus();
+        return;
+      }
+      const btn = document.getElementById("btnPreviewShare");
+      if (btn) btn.disabled = true;
+      try {
+        const res = await apiRequest(`/api/parent/shares?code=${encodeURIComponent(rawCode)}`);
+        const pack = res.pack || res.share || null;
+        if (!pack) {
+          throw new Error("لم يتم العثور على باقة بهذا الرمز.");
+        }
+        state.sharePreviewPack = pack;
+        renderSharePreview(getActiveChild());
+        triggerHaptic("light");
+      } catch (err) {
+        state.sharePreviewPack = null;
+        renderSharePreview(getActiveChild());
+        showToast(err.message || "تعذر معاينة الباقة، تأكد من صحة الرمز.", true);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    document.getElementById("sharePreviewResult")?.addEventListener("click", async (e) => {
+      const btn = e.target.closest('[data-action="import-share-child"], [data-action="import-share-all"]');
+      if (!btn || !state.sharePreviewPack) return;
+      const isAll = btn.getAttribute("data-action") === "import-share-all";
+      const child = getActiveChild();
+      const target = isAll ? "ALL" : child?.id || "";
+      if (!target) {
+        showToast("يرجى إضافة ملف طفل أولاً.", true);
+        return;
+      }
+
+      triggerHaptic("light");
+      btn.disabled = true;
+      try {
+        const res = await apiRequest("/api/parent/shares/import", {
+          method: "POST",
+          body: {
+            shareCode: state.sharePreviewPack.shareCode || state.sharePreviewPack.share_code,
+            target,
+          },
+        });
+        const addedTasks = Number(res.addedTaskCount || 0);
+        const createdCount = Array.isArray(res.createdItemIds) ? res.createdItemIds.length : 0;
+        const creator = res.sharedBy || state.sharePreviewPack.creatorName || "";
+        const targetText = isAll ? "لجميع الأبناء" : `لـ ${child?.name || "الطفل"}`;
+        if (addedTasks > 0) {
+          showToast(`تم تثبيت باقة «${res.title || state.sharePreviewPack.title}» ${targetText} (${toArabicDigits(addedTasks)} مهام).`);
+        } else if (createdCount > 0) {
+          showToast(`تمت إضافة «${res.title || state.sharePreviewPack.title}» من ${creator} إلى مكتبة العائلة ${targetText}.`);
+        } else {
+          showToast(`تم تثبيت الباقة ${targetText} بنجاح.`);
+        }
+        await loadBootstrap(true, { silent: true });
+      } catch (err) {
+        showToast(err.message || "تعذر تثبيت الباقة.", true);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // Tab 3 (Library): Decentralized Family Sharing — Create & Submit Review
+    document.getElementById("shareSourceSelect")?.addEventListener("change", () => {
+      syncShareFormForSource();
+    });
+
+    document.getElementById("btnFillChildTasks")?.addEventListener("click", () => {
+      const child = getActiveChild();
+      const textarea = document.getElementById("shareTasksTextarea");
+      if (!child || !textarea || !Array.isArray(child.tasks) || !child.tasks.length) return;
+      textarea.value = child.tasks.map((t) => String(t.title || "").trim()).filter(Boolean).join("\n");
+      const titleInput = document.getElementById("shareTitleInput");
+      if (titleInput && (!titleInput.value.trim() || titleInput.value.trim() === state.shareTitleAutofilled)) {
+        const autoTitle = `باقة مهام ${child.name}`;
+        titleInput.value = autoTitle;
+        state.shareTitleAutofilled = autoTitle;
+      }
+      textarea.focus();
+    });
+
+    document.getElementById("createShareForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const sourceSelect = document.getElementById("shareSourceSelect");
+      const titleInput = document.getElementById("shareTitleInput");
+      const categorySelect = document.getElementById("shareCategorySelect");
+      const tasksTextarea = document.getElementById("shareTasksTextarea");
+
+      const sourceVal = String(sourceSelect?.value || "CUSTOM_TASK_PACK");
+      const title = String(titleInput?.value || "").trim();
+      const category = String(categorySelect?.value || "عام").trim() || "عام";
+
+      if (!title || title.length > 80) {
+        showToast("عنوان الباقة مطلوب (بحد أقصى ٨٠ حرفاً).", true);
+        titleInput?.focus();
+        return;
+      }
+
+      let packKind = "TASK_PACK";
+      let payload = {};
+
+      if (sourceVal.startsWith("CHANNEL:")) {
+        const cid = sourceVal.slice("CHANNEL:".length);
+        const ch = state.familyChannels.find((c) => String(c.id) === cid);
+        if (!ch) {
+          showToast("القناة المحددة غير موجودة.", true);
+          return;
+        }
+        const chKind = String(ch.channelKind || ch.channel_kind || "VIDEOS").toUpperCase();
+        packKind = chKind === "STORIES" ? "STORY" : chKind === "GAMES" ? "GAME" : "VIDEO_CHANNEL";
+        const chItems = state.familyItems.filter((it) => String(it.channel_id || it.channelId || "") === cid);
+        const driveFolderId = ch.driveFolderId || ch.drive_folder_id || null;
+        const coverUrl = ch.coverUrl || ch.cover_url || "/assets/art/sea.jpg";
+
+        if (packKind === "VIDEO_CHANNEL") {
+          payload = {
+            coverUrl,
+            ...(driveFolderId ? { driveFolderId } : {}),
+            sourceChannelId: ch.id,
+            videos: chItems.map((it) => {
+              const itPayload = parseJsonSafe(it.payload ?? it.payload_json, {});
+              const dfId = itPayload.driveFileId || it.drive_file_id || it.driveFileId;
+              const tgId = itPayload.telegramFileId || it.telegram_file_id || it.telegramFileId;
+              return {
+                title: it.title,
+                coverUrl: it.cover_url || it.coverUrl || coverUrl,
+                ...(dfId ? { driveFileId: dfId } : {}),
+                ...(tgId ? { telegramFileId: tgId } : {}),
+                ...(itPayload.streamUrl ? { streamUrl: itPayload.streamUrl } : {}),
+                ...(itPayload.durationSec ? { durationSec: itPayload.durationSec } : {}),
+              };
+            }),
+          };
+        } else {
+          const first = chItems[0];
+          const firstPayload = first ? parseJsonSafe(first.payload ?? first.payload_json, {}) : {};
+          payload = {
+            ...firstPayload,
+            coverUrl,
+            channelTitle: ch.title,
+            sourceChannelId: ch.id,
+          };
+        }
+      } else if (sourceVal.startsWith("ITEM:")) {
+        const iid = sourceVal.slice("ITEM:".length);
+        const item = state.familyItems.find((it) => String(it.id) === iid);
+        if (!item) {
+          showToast("المادة المحددة غير موجودة.", true);
+          return;
+        }
+        const rawKind = String(item.item_kind || item.itemKind || "VIDEO").toUpperCase();
+        packKind = ["VIDEO_CHANNEL", "VIDEO", "STORY", "GAME"].includes(rawKind) ? rawKind : "VIDEO";
+        const itPayload = parseJsonSafe(item.payload ?? item.payload_json, {});
+        const dfId = itPayload.driveFileId || item.drive_file_id || item.driveFileId;
+        const tgId = itPayload.telegramFileId || item.telegram_file_id || item.telegramFileId;
+        payload = {
+          ...itPayload,
+          coverUrl: item.cover_url || item.coverUrl || "/assets/art/garden.jpg",
+          ...(dfId ? { driveFileId: dfId } : {}),
+          ...(tgId ? { telegramFileId: tgId } : {}),
+          ...(item.channel_title || item.channelTitle
+            ? { channelTitle: item.channel_title || item.channelTitle }
+            : {}),
+          sourceItemId: item.id,
+        };
+      } else {
+        const lines = String(tasksTextarea?.value || "")
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (!lines.length) {
+          showToast("أدخل مهمة واحدة على الأقل (مهمة في كل سطر).", true);
+          tasksTextarea?.focus();
+          return;
+        }
+        const tooLong = lines.find((line) => line.length > 60);
+        if (tooLong) {
+          showToast("كل مهمة يجب ألا تتجاوز ٦٠ حرفاً.", true);
+          tasksTextarea?.focus();
+          return;
+        }
+        const activeChild = getActiveChild();
+        const childTasksByTitle = new Map(
+          (activeChild?.tasks || []).map((t) => [String(t.title || "").trim(), t]),
+        );
+        payload = {
+          tasks: lines.slice(0, 48).map((line) => {
+            const matched = childTasksByTitle.get(line);
+            return {
+              id: randomLocalTaskId(),
+              title: line,
+              icon: matched && TASK_ICONS[matched.icon] ? matched.icon : "book",
+              days: matched && Array.isArray(matched.days) && matched.days.length ? matched.days : ALL_WEEKDAYS,
+            };
+          }),
+        };
+      }
+
+      const btn = document.getElementById("btnCreateShare");
+      if (btn) btn.disabled = true;
+      try {
+        const res = await apiRequest("/api/parent/shares", {
+          method: "POST",
+          body: { packKind, title, category, payload },
+        });
+        const pack = res.pack || res.share;
+        if (pack) {
+          state.myShares = [pack, ...state.myShares.filter((s) => s.id !== pack.id)];
+          renderMySharesList();
+          showToast(`تم إنشاء رمز المشاركة: ${pack.shareCode || pack.share_code}`);
+        } else {
+          showToast("تم إنشاء رمز المشاركة بنجاح.");
+          await loadFamilyShares();
+        }
+        if (titleInput) titleInput.value = "";
+        state.shareTitleAutofilled = "";
+        if (sourceVal === "CUSTOM_TASK_PACK" && tasksTextarea) {
+          tasksTextarea.value = "";
+        }
+      } catch (err) {
+        showToast(err.message || "تعذر إنشاء رمز المشاركة.", true);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    document.getElementById("mySharesList")?.addEventListener("click", async (e) => {
+      const copyBtn = e.target.closest('[data-action="copy-share-code"]');
+      if (copyBtn) {
+        const code = copyBtn.getAttribute("data-code") || "";
+        if (!code) return;
+        try {
+          await navigator.clipboard.writeText(code);
+          showToast(`تم نسخ رمز المشاركة: ${code}`);
+        } catch {
+          showToast(`رمز المشاركة: ${code}`);
+        }
+        return;
+      }
+
+      const reviewBtn = e.target.closest('[data-action="submit-share-review"]');
+      if (reviewBtn) {
+        const shareId = reviewBtn.getAttribute("data-share-id") || "";
+        if (!shareId) return;
+        reviewBtn.disabled = true;
+        try {
+          const res = await apiRequest("/api/parent/shares", {
+            method: "POST",
+            body: { action: "submit_review", shareId },
+          });
+          const updated = res.pack || res.share;
+          if (updated) {
+            state.myShares = state.myShares.map((s) => (s.id === updated.id ? updated : s));
+          } else {
+            await loadFamilyShares();
+          }
+          renderMySharesList();
+          showToast("تم إرسال الباقة لاقتراحها في المتجر الرسمي.");
+        } catch (err) {
+          showToast(err.message || "تعذر إرسال طلب المراجعة.", true);
+          reviewBtn.disabled = false;
+        }
+      }
+    });
 
     document.getElementById("btnClosePreviewModal")?.addEventListener("click", () => {
       closeDialog(document.getElementById("itemPreviewModal"));
@@ -1998,7 +2719,6 @@
       }
     };
 
-    document.getElementById("storeCatalogGrid")?.addEventListener("change", handlePermSwitch);
     document.getElementById("familyLibraryList")?.addEventListener("change", handlePermSwitch);
 
     // DriveSheet: Open / Close / Mode Switch / Folder Sync / Single File
@@ -2162,6 +2882,7 @@
   function init() {
     state.initData = detectTelegramInitData();
     initTelegramBackButton();
+    hydratePhosphorIcons();
 
     const params = new URLSearchParams(window.location.search);
     const reqChild = params.get("child");

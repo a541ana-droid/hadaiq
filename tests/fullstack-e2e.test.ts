@@ -189,7 +189,7 @@ describe("Hadaiq Full-Stack E2E: Smart Telegram Bot Triage + Parent API + Kid Ap
       const boot1 = await reqApi("/api/parent/bootstrap", "GET", undefined, parent1Init);
       expect(boot1.status).toBe(200);
       expect(boot1.data.children.length).toBe(1);
-      expect(boot1.data.storeCatalog.length).toBe(10);
+      expect(boot1.data.storeCatalog.length).toBe(13);
       const child1Id = boot1.data.children[0].id as string;
 
       // B. Kid tablet starts pairing via /rpc
@@ -436,6 +436,296 @@ describe("Hadaiq Full-Stack E2E: Smart Telegram Bot Triage + Parent API + Kid Ap
       const rangeMedia = await callWorker(signedPath, "GET", undefined, { Range: "bytes=0-3" });
       expect(rangeMedia.status).toBe(206);
       expect(rangeMedia.headers.get("Content-Range")).toBe("bytes 0-3/1024");
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  test("4. Telegram Bot: 4-Gate Store, TASK_PACK Install/Uninstall ALL, HDQ- Share Code Flow, Owner Review & APK Button", async () => {
+    const origFetch = globalThis.fetch;
+    const outboundCalls: Array<{ method: string; body: any }> = [];
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("api.telegram.org/bot")) {
+        const method = url.split("/").pop() || "";
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        outboundCalls.push({ method, body });
+        return new Response(JSON.stringify({ ok: true, result: { message_id: outboundCalls.length + 100 } }), {
+          status: 200,
+        });
+      }
+      return origFetch(input, init);
+    }) as typeof fetch;
+
+    try {
+      const env = makeEnv();
+      const parent1Init = signInit(5538711083, "عبدالرحمن");
+      const parent2Init = signInit(888777666, "وليد");
+      let updateSeq = 2000;
+
+      const sendWebhook = async (payload: Record<string, unknown>, targetEnv = env) => {
+        const ctx = makeCtx();
+        const res = await worker.fetch(
+          new Request("https://hadaiq.example/tg/webhook", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Telegram-Bot-Api-Secret-Token": TEST_SECRET,
+            },
+            body: JSON.stringify({ update_id: ++updateSeq, ...payload }),
+          }),
+          targetEnv,
+          ctx as any,
+        );
+        await ctx.flush();
+        expect(res.status).toBe(200);
+      };
+
+      const callApi = async (path: string, method = "GET", body?: unknown, initData?: string) => {
+        const ctx = makeCtx();
+        const res = await worker.fetch(
+          new Request(`https://hadaiq.example${path}`, {
+            method,
+            headers: {
+              "Content-Type": "application/json",
+              ...(initData ? { "X-Telegram-Init-Data": initData } : {}),
+            },
+            ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+          }),
+          env,
+          ctx as any,
+        );
+        await ctx.flush();
+        return { status: res.status, data: (await res.json().catch(() => null)) as any };
+      };
+
+      // Bootstrap Parent 1 with 2 children & Parent 2 with 1 child
+      const boot1 = await callApi("/api/parent/bootstrap", "GET", undefined, parent1Init);
+      const child1Id = boot1.data.children[0].id as string;
+      const addedChild = await callApi(
+        "/api/parent/children",
+        "POST",
+        { name: "سارة", color: "#5EC59C" },
+        parent1Init,
+      );
+      expect(addedChild.status).toBe(200);
+      const child2Id = addedChild.data.child.id as string;
+      await callApi("/api/parent/bootstrap", "GET", undefined, parent2Init);
+
+      // A. /kidlink without GITHUB_REPO mentions /kid/ + GitHub Releases, no APK URL button
+      outboundCalls.length = 0;
+      await sendWebhook({
+        message: {
+          message_id: 201,
+          from: { id: 5538711083, first_name: "عبدالرحمن" },
+          chat: { id: 5538711083, type: "private" },
+          text: "/kidlink",
+        },
+      });
+      const kidlinkNoRepo = outboundCalls.find((c) => c.method === "sendMessage");
+      expect(kidlinkNoRepo?.body?.text).toContain("/kid/");
+      expect(kidlinkNoRepo?.body?.text).toContain("GitHub Releases");
+
+      // A2. /start and /kidlink WITH GITHUB_REPO include direct APK URL button
+      const envWithRepo: Env = { ...env, GITHUB_REPO: "abdulrahman/hadaiq" };
+      outboundCalls.length = 0;
+      await sendWebhook(
+        {
+          message: {
+            message_id: 202,
+            from: { id: 5538711083, first_name: "عبدالرحمن" },
+            chat: { id: 5538711083, type: "private" },
+            text: "/start",
+          },
+        },
+        envWithRepo,
+      );
+      const startButtons = JSON.stringify(outboundCalls.find((c) => c.method === "sendMessage")?.body?.reply_markup || {});
+      expect(startButtons).toContain("تحميل تطبيق الأندرويد المباشر (APK)");
+      expect(startButtons).toContain("https://github.com/abdulrahman/hadaiq/releases/latest/download/hadaiq-kid.apk");
+
+      // B. 4-Gate Store (/store) -> opens 4 category gates -> TASK_PACK gate -> Install ALL & Uninstall ALL
+      outboundCalls.length = 0;
+      await sendWebhook({
+        message: {
+          message_id: 203,
+          from: { id: 5538711083, first_name: "عبدالرحمن" },
+          chat: { id: 5538711083, type: "private" },
+          text: "/store",
+        },
+      });
+      const storeMsg = outboundCalls.find((c) => c.method === "sendMessage");
+      const storeJson = JSON.stringify(storeMsg?.body || {});
+      expect(storeJson).toContain("القنوات والمقاطع");
+      expect(storeJson).toContain("الكتب والقصص");
+      expect(storeJson).toContain("الألعاب");
+      expect(storeJson).toContain("باقات المهام");
+
+      // Open TASK_PACK gate
+      outboundCalls.length = 0;
+      await sendWebhook({
+        callback_query: {
+          id: "cb_gate_tsk",
+          from: { id: 5538711083, first_name: "عبدالرحمن" },
+          message: { message_id: 300, chat: { id: 5538711083, type: "private" }, date: 0 },
+          chat_instance: "ci1",
+          data: `stcat:${child1Id}:tsk:0`,
+        },
+      });
+      const tskView = JSON.stringify(outboundCalls.find((c) => c.method === "editMessageText")?.body || {});
+      expect(tskView).toContain("pack_tasks_azkar");
+      expect(tskView).toContain("تثبيت للجميع");
+      expect(tskView).toContain("إزالة من الجميع");
+
+      // Install pack_tasks_azkar for ALL children via bot button
+      outboundCalls.length = 0;
+      await sendWebhook({
+        callback_query: {
+          id: "cb_sta_azkar",
+          from: { id: 5538711083, first_name: "عبدالرحمن" },
+          message: { message_id: 300, chat: { id: 5538711083, type: "private" }, date: 0 },
+          chat_instance: "ci1",
+          data: `sta:${child1Id}:tsk:0:pack_tasks_azkar`,
+        },
+      });
+      const cbAck = outboundCalls.find((c) => c.method === "answerCallbackQuery");
+      expect(cbAck?.body?.text).toContain("جميع الأطفال");
+
+      const c1After = await callApi(`/api/parent/children/${child1Id}`, "GET", undefined, parent1Init);
+      const c2After = await callApi(`/api/parent/children/${child2Id}`, "GET", undefined, parent1Init);
+      expect(c1After.data.child.tasks.some((t: any) => t.id === "azkar_salah")).toBe(true);
+      expect(c2After.data.child.tasks.some((t: any) => t.id === "azkar_salah")).toBe(true);
+
+      // Uninstall pack_tasks_azkar from ALL children via bot button
+      await sendWebhook({
+        callback_query: {
+          id: "cb_stu_azkar",
+          from: { id: 5538711083, first_name: "عبدالرحمن" },
+          message: { message_id: 300, chat: { id: 5538711083, type: "private" }, date: 0 },
+          chat_instance: "ci1",
+          data: `stu:${child1Id}:tsk:0:pack_tasks_azkar`,
+        },
+      });
+
+      // C. Decentralized Family Sharing: /share -> create share code -> Parent 2 sends HDQ-XXXX -> imports -> Parent 1 submits for review -> Non-owner rejected -> Owner approves
+      outboundCalls.length = 0;
+      await sendWebhook({
+        message: {
+          message_id: 204,
+          from: { id: 5538711083, first_name: "عبدالرحمن" },
+          chat: { id: 5538711083, type: "private" },
+          text: "/share",
+        },
+      });
+      const shareHomeJson = JSON.stringify(outboundCalls.find((c) => c.method === "sendMessage")?.body || {});
+      expect(shareHomeJson).toContain("مشاركة عائلية");
+      expect(shareHomeJson).toContain("استيراد رمز مشاركة");
+
+      // Parent 1 creates a TASK_PACK share for child1
+      outboundCalls.length = 0;
+      await sendWebhook({
+        callback_query: {
+          id: "cb_shmk_t",
+          from: { id: 5538711083, first_name: "عبدالرحمن" },
+          message: { message_id: 301, chat: { id: 5538711083, type: "private" }, date: 0 },
+          chat_instance: "ci1",
+          data: `shmk:t:${child1Id}`,
+        },
+      });
+      const createdShareEdit = outboundCalls.find((c) => c.method === "editMessageText");
+      const createdShareText = String(createdShareEdit?.body?.text || "");
+      const codeMatch = createdShareText.match(/HDQ-[A-Z0-9]{4,8}/);
+      expect(codeMatch).toBeTruthy();
+      const shareCode = codeMatch![0];
+      const shareMarkupStr = JSON.stringify(createdShareEdit?.body?.reply_markup || {});
+      expect(shareMarkupStr).toContain("اقتراح للمتجر الرسمي");
+      const shsubMatch = shareMarkupStr.match(/shsub:(fsp_[a-z0-9]+)/);
+      expect(shsubMatch).toBeTruthy();
+      const shareId = shsubMatch![1];
+
+      // Parent 2 sends HDQ-XXXX directly in chat
+      outboundCalls.length = 0;
+      await sendWebhook({
+        message: {
+          message_id: 205,
+          from: { id: 888777666, first_name: "وليد" },
+          chat: { id: 888777666, type: "private" },
+          text: shareCode,
+        },
+      });
+      const previewMsg = outboundCalls.find((c) => c.method === "sendMessage");
+      expect(previewMsg?.body?.text).toContain("مشاركة عائلية من: عبدالرحمن — ليست من المتجر الرسمي");
+      const previewMarkup = JSON.stringify(previewMsg?.body?.reply_markup || {});
+      expect(previewMarkup).toContain("تثبيت للجميع");
+      expect(previewMarkup).toContain("تجاهل");
+
+      // Parent 2 imports share pack via inline button
+      outboundCalls.length = 0;
+      await sendWebhook({
+        callback_query: {
+          id: "cb_shimp_all",
+          from: { id: 888777666, first_name: "وليد" },
+          message: { message_id: 302, chat: { id: 888777666, type: "private" }, date: 0 },
+          chat_instance: "ci2",
+          data: `shimp:${shareCode}:ALL`,
+        },
+      });
+      const importedEdit = outboundCalls.find((c) => c.method === "editMessageText");
+      expect(importedEdit?.body?.text).toContain("تم تثبيت");
+      expect(importedEdit?.body?.text).toContain("ليست من المتجر الرسمي");
+
+      // Parent 1 submits share pack for official store review -> notifies PLATFORM_OWNER_TELEGRAM_ID
+      outboundCalls.length = 0;
+      await sendWebhook({
+        callback_query: {
+          id: "cb_shsub",
+          from: { id: 5538711083, first_name: "عبدالرحمن" },
+          message: { message_id: 301, chat: { id: 5538711083, type: "private" }, date: 0 },
+          chat_instance: "ci1",
+          data: `shsub:${shareId}`,
+        },
+      });
+      const ownerNotify = outboundCalls.find(
+        (c) => c.method === "sendMessage" && String(c.body?.chat_id) === "5538711083",
+      );
+      expect(ownerNotify).toBeTruthy();
+      const ownerMarkupStr = JSON.stringify(ownerNotify?.body?.reply_markup || {});
+      expect(ownerMarkupStr).toContain(`own_app:${shareId}`);
+      expect(ownerMarkupStr).toContain(`own_rej:${shareId}`);
+      expect(ownerMarkupStr).toContain("اعتماد في المتجر العام");
+
+      // Non-owner (888777666) tries own_app -> strictly rejected
+      outboundCalls.length = 0;
+      await sendWebhook({
+        callback_query: {
+          id: "cb_own_spoof",
+          from: { id: 888777666, first_name: "وليد" },
+          message: { message_id: 303, chat: { id: 888777666, type: "private" }, date: 0 },
+          chat_instance: "ci2",
+          data: `own_app:${shareId}`,
+        },
+      });
+      const spoofAns = outboundCalls.find((c) => c.method === "answerCallbackQuery");
+      expect(spoofAns?.body?.show_alert).toBe(true);
+      expect(spoofAns?.body?.text).toContain("لمالك المنصة فقط");
+
+      // Owner (5538711083) approves via own_app -> promoted to official store_catalog
+      outboundCalls.length = 0;
+      await sendWebhook({
+        callback_query: {
+          id: "cb_own_approve",
+          from: { id: 5538711083, first_name: "عبدالرحمن" },
+          message: { message_id: 304, chat: { id: 5538711083, type: "private" }, date: 0 },
+          chat_instance: "ci1",
+          data: `own_app:${shareId}`,
+        },
+      });
+      const ownerApprovedEdit = outboundCalls.find((c) => c.method === "editMessageText");
+      expect(ownerApprovedEdit?.body?.text).toContain(`community_${shareId}`);
+
+      const bootAfterApprove = await callApi("/api/parent/bootstrap", "GET", undefined, parent2Init);
+      expect(bootAfterApprove.data.storeCatalog.some((s: any) => s.id === `community_${shareId}`)).toBe(true);
     } finally {
       globalThis.fetch = origFetch;
     }

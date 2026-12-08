@@ -1,9 +1,101 @@
-import type { Env } from "../types";
+import type { ChildTaskDef, Env, StoreItemKind, WeekdayKey } from "../types";
 import { nowIso } from "./crypto";
+
+const ALL_WEEKDAYS: WeekdayKey[] = ["sat", "sun", "mon", "tue", "wed", "thu", "fri"];
+const migratedDatabases = new WeakSet<D1Database>();
+
+const STORE_CATALOG_V2_DDL = `CREATE TABLE IF NOT EXISTS store_catalog_v2 (
+  id TEXT PRIMARY KEY,
+  item_kind TEXT NOT NULL CHECK (item_kind IN ('GAME', 'STORY', 'VIDEO_CHANNEL', 'VIDEO', 'TASK_PACK')),
+  title TEXT NOT NULL,
+  subtitle TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT 'عام',
+  age_range TEXT NOT NULL DEFAULT '٤–١٠ سنوات',
+  cover_url TEXT NOT NULL,
+  drive_folder_id TEXT,
+  drive_file_id TEXT,
+  builtin_slug TEXT,
+  payload_json TEXT NOT NULL DEFAULT '{}',
+  size_kb INTEGER NOT NULL DEFAULT 50,
+  is_official INTEGER NOT NULL DEFAULT 1 CHECK (is_official IN (0, 1)),
+  is_published INTEGER NOT NULL DEFAULT 1 CHECK (is_published IN (0, 1)),
+  created_at TEXT NOT NULL
+) STRICT`;
+
+const STORE_CATALOG_DDL = STORE_CATALOG_V2_DDL.replace(
+  "store_catalog_v2",
+  "store_catalog"
+);
+
+const FAMILY_SHARE_PACKS_DDL = `CREATE TABLE IF NOT EXISTS family_share_packs (
+  id TEXT PRIMARY KEY,
+  share_code TEXT NOT NULL UNIQUE,
+  creator_family_id TEXT NOT NULL,
+  creator_name TEXT NOT NULL,
+  pack_kind TEXT NOT NULL CHECK (pack_kind IN ('VIDEO_CHANNEL', 'VIDEO', 'STORY', 'GAME', 'TASK_PACK')),
+  title TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'عام',
+  payload_json TEXT NOT NULL,
+  review_status TEXT NOT NULL DEFAULT 'PRIVATE' CHECK (review_status IN ('PRIVATE', 'PENDING_STORE', 'APPROVED', 'REJECTED')),
+  created_at TEXT NOT NULL
+) STRICT`;
+
+export async function ensureStoreSchemaMigrated(db: D1Database): Promise<void> {
+  if (migratedDatabases.has(db)) {
+    return;
+  }
+
+  const schemaRes = await db
+    .prepare(
+      `SELECT name, sql FROM sqlite_master
+       WHERE type = 'table' AND name IN ('store_catalog', 'family_share_packs')`
+    )
+    .all<{ name: string; sql: string | null }>();
+
+  const tables = new Map<string, string>();
+  for (const row of schemaRes.results || []) {
+    tables.set(row.name, row.sql || "");
+  }
+
+  const storeSql = tables.get("store_catalog");
+  if (!storeSql) {
+    await db.prepare(STORE_CATALOG_DDL).run();
+  } else if (!storeSql.includes("'TASK_PACK'")) {
+    await db.batch([
+      db.prepare(STORE_CATALOG_V2_DDL),
+      db.prepare(
+        `INSERT OR IGNORE INTO store_catalog_v2 (
+          id, item_kind, title, subtitle, description, category, age_range,
+          cover_url, drive_folder_id, drive_file_id, builtin_slug,
+          payload_json, size_kb, is_official, is_published, created_at
+        )
+        SELECT
+          id, item_kind, title, subtitle, description, category, age_range,
+          cover_url, drive_folder_id, drive_file_id, builtin_slug,
+          payload_json, size_kb, is_official, is_published, created_at
+        FROM store_catalog`
+      ),
+      db.prepare("DROP TABLE store_catalog"),
+      db.prepare("ALTER TABLE store_catalog_v2 RENAME TO store_catalog"),
+    ]);
+  }
+
+  if (!tables.has("family_share_packs")) {
+    await db.batch([
+      db.prepare(FAMILY_SHARE_PACKS_DDL),
+      db.prepare(
+        "CREATE INDEX IF NOT EXISTS idx_family_share_packs_creator ON family_share_packs(creator_family_id, created_at DESC)"
+      ),
+    ]);
+  }
+
+  migratedDatabases.add(db);
+}
 
 export interface OfficialStoreSeedItem {
   id: string;
-  item_kind: "GAME" | "STORY" | "VIDEO_CHANNEL" | "VIDEO";
+  item_kind: StoreItemKind;
   title: string;
   subtitle: string;
   description: string;
@@ -294,6 +386,149 @@ export function buildOfficialStoreItems(
         topic: "space_astronomy",
       },
     },
+
+    // 4. Official Daily Task Packs (TASK_PACK)
+    {
+      id: "pack_tasks_azkar",
+      item_kind: "TASK_PACK",
+      title: "باقة الأذكار والعبادات اليومية",
+      subtitle: "أذكار الصباح والمساء والصلوات والورد القرآني اليومي",
+      description:
+        "باقة تربوية هادئة تغرس المحافظة على الصلوات والأذكار وتلاوة القرآن الكريم بأسلوب مناسب للأعمار من ٤ إلى ١٦ سنة.",
+      category: "قيم وعبادات",
+      age_range: "٤–١٦ سنة",
+      cover_url: "/assets/art/prayer.jpg",
+      drive_folder_id: null,
+      drive_file_id: null,
+      builtin_slug: null,
+      size_kb: 18,
+      payload: {
+        tasks: [
+          {
+            id: "azkar_salah",
+            title: "المحافظة على الصلوات الخمس في وقتها",
+            icon: "pray",
+            days: [...ALL_WEEKDAYS],
+          },
+          {
+            id: "azkar_morning",
+            title: "قراءة أذكار الصباح بخشوع",
+            icon: "pray",
+            days: [...ALL_WEEKDAYS],
+          },
+          {
+            id: "azkar_evening",
+            title: "قراءة أذكار المساء والنوم",
+            icon: "pray",
+            days: [...ALL_WEEKDAYS],
+          },
+          {
+            id: "azkar_quran",
+            title: "تلاوة الورد اليومي من القرآن الكريم",
+            icon: "book",
+            days: [...ALL_WEEKDAYS],
+          },
+          {
+            id: "azkar_dua",
+            title: "الدعاء للوالدين وشكر الله على النعم",
+            icon: "help",
+            days: [...ALL_WEEKDAYS],
+          },
+        ] satisfies ChildTaskDef[],
+      },
+    },
+    {
+      id: "pack_tasks_routine",
+      item_kind: "TASK_PACK",
+      title: "باقة التنظيم والاعتماد على النفس",
+      subtitle: "ترتيب السرير والمكتب والنظافة الشخصية ومساعدة الأهل",
+      description:
+        "مهام عملية يومية لبناء النظام الذاتي والعناية الشخصية وترتيب الغرفة ومساعدة الأسرة بهدوء.",
+      category: "مهارات حياتية",
+      age_range: "٦–١٤ سنة",
+      cover_url: "/assets/art/garden.jpg",
+      drive_folder_id: null,
+      drive_file_id: null,
+      builtin_slug: null,
+      size_kb: 18,
+      payload: {
+        tasks: [
+          {
+            id: "routine_bed",
+            title: "ترتيب الفراش فور الاستيقاظ",
+            icon: "bed",
+            days: [...ALL_WEEKDAYS],
+          },
+          {
+            id: "routine_hygiene",
+            title: "تنظيف الأسنان والاهتمام بالنظافة الشخصية",
+            icon: "care",
+            days: [...ALL_WEEKDAYS],
+          },
+          {
+            id: "routine_desk",
+            title: "ترتيب المكتب والحقيبة المدرسية",
+            icon: "tidy",
+            days: ["sat", "sun", "mon", "tue", "wed", "thu"],
+          },
+          {
+            id: "routine_help",
+            title: "المساعدة في ترتيب المنزل أو المائدة",
+            icon: "help",
+            days: [...ALL_WEEKDAYS],
+          },
+          {
+            id: "routine_water",
+            title: "سقي النباتات والعناية بالحديقة",
+            icon: "water",
+            days: ["sat", "mon", "wed", "fri"],
+          },
+        ] satisfies ChildTaskDef[],
+      },
+    },
+    {
+      id: "pack_tasks_knowledge",
+      item_kind: "TASK_PACK",
+      title: "باقة القراءة والتعلم الذاتي",
+      subtitle: "القراءة الحرة وتدوين الفوائد ومراجعة الدروس",
+      description:
+        "باقة معرفية تشجع الطفل واليافع على المطالعة اليومية وتلخيص الأفكار وتنمية مهارات التعلم الذاتي.",
+      category: "علم ومعرفة",
+      age_range: "٨–١٦ سنة",
+      cover_url: "/assets/art/stories.jpg",
+      drive_folder_id: null,
+      drive_file_id: null,
+      builtin_slug: null,
+      size_kb: 16,
+      payload: {
+        tasks: [
+          {
+            id: "know_reading",
+            title: "قراءة عشرين دقيقة من كتاب نافع",
+            icon: "book",
+            days: [...ALL_WEEKDAYS],
+          },
+          {
+            id: "know_summary",
+            title: "كتابة فائدة واحدة أو تلخيص مقروء",
+            icon: "book",
+            days: ["sat", "sun", "tue", "thu"],
+          },
+          {
+            id: "know_study",
+            title: "مراجعة الدروس وإنجاز الواجبات بهدوء",
+            icon: "tidy",
+            days: ["sun", "mon", "tue", "wed", "thu"],
+          },
+          {
+            id: "know_explore",
+            title: "تعلم مهارة جديدة أو تجربة علمية مبسطة",
+            icon: "care",
+            days: ["fri", "sat"],
+          },
+        ] satisfies ChildTaskDef[],
+      },
+    },
   ];
 }
 
@@ -301,6 +536,7 @@ export async function ensureOfficialStoreSeeded(
   db: D1Database,
   env: Pick<Env, "OFFICIAL_STORE_VIDEOS_FOLDER_ID">
 ): Promise<void> {
+  await ensureStoreSchemaMigrated(db);
   const items = buildOfficialStoreItems(env);
   const ts = nowIso();
 

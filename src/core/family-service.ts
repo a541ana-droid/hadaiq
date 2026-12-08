@@ -7,6 +7,8 @@ import {
   type ChildRules,
   type ChildTaskDef,
   type Env,
+  type ShareReviewStatus,
+  type StoreItemKind,
   type TaskIconKey,
   type WeekdayKey,
 } from "../types";
@@ -27,6 +29,7 @@ import {
 import {
   STARTER_STORE_ITEM_IDS,
   ensureOfficialStoreSeeded,
+  ensureStoreSchemaMigrated,
 } from "./store-seed";
 
 export class FamilyServiceError extends Error {
@@ -124,7 +127,7 @@ export interface FamilyChildProfile {
 export interface LibraryItemForChild {
   id: string;
   itemSource: "STORE" | "FAMILY";
-  itemKind: "GAME" | "STORY" | "VIDEO_CHANNEL" | "VIDEO" | "CHANNEL_LOGO";
+  itemKind: StoreItemKind | "CHANNEL_LOGO";
   title: string;
   subtitle: string;
   description: string;
@@ -139,6 +142,8 @@ export interface LibraryItemForChild {
   driveFolderId: string | null;
   telegramFileId: string | null;
   enabled: boolean;
+  isOfficial?: boolean;
+  sharedBy?: string | null;
 }
 
 export interface ParentTaskNotification {
@@ -207,7 +212,7 @@ interface ChildRow {
 
 interface StoreCatalogRow {
   id: string;
-  item_kind: "GAME" | "STORY" | "VIDEO_CHANNEL" | "VIDEO";
+  item_kind: StoreItemKind;
   title: string;
   subtitle: string;
   description: string;
@@ -219,6 +224,7 @@ interface StoreCatalogRow {
   builtin_slug: string | null;
   payload_json: string;
   size_kb: number;
+  is_official?: number;
 }
 
 interface FamilyItemRow {
@@ -254,8 +260,9 @@ const VALID_DEVICE_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const VALID_TOKEN_RE = /^[A-Za-z0-9_-]{32,128}$/;
 const VALID_EVENT_ID_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
 const VALID_TARGET_ID_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
+const MAX_CHILD_TASKS = 48;
 
-function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
+export function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
   if (!raw) return fallback;
   try {
     const parsed = JSON.parse(raw) as T;
@@ -319,8 +326,8 @@ function sanitizeTasks(tasks: ChildTaskDef[]): ChildTaskDef[] {
   if (!Array.isArray(tasks)) {
     throw new FamilyServiceError("bad_tasks", "قائمة المهام غير صالحة");
   }
-  if (tasks.length > 24) {
-    throw new FamilyServiceError("bad_tasks", "الحد الأقصى ٢٤ مهمة للطفل");
+  if (tasks.length > MAX_CHILD_TASKS) {
+    throw new FamilyServiceError("bad_tasks", "تم تجاوز الحد الأقصى للمهام لدى الطفل");
   }
   const seen = new Set<string>();
   return tasks.map((t) => {
@@ -347,6 +354,42 @@ function sanitizeTasks(tasks: ChildTaskDef[]): ChildTaskDef[] {
       days: days.length > 0 ? days : [...ALL_WEEKDAYS],
     };
   });
+}
+
+function normalizePackTasks(rawTasks: unknown): ChildTaskDef[] {
+  if (!Array.isArray(rawTasks) || rawTasks.length === 0) {
+    throw new FamilyServiceError("bad_tasks", "حزمة المهام يجب أن تحتوي على مهمة واحدة على الأقل");
+  }
+  const normalizedInput = rawTasks.map((entry) => {
+    if (!entry || typeof entry !== "object") {
+      throw new FamilyServiceError("bad_tasks", "بيانات المهمة داخل الحزمة غير صالحة");
+    }
+    const t = entry as Record<string, unknown>;
+    return {
+      id: typeof t.id === "string" ? t.id : "",
+      title: typeof t.title === "string" ? t.title : "",
+      icon: (typeof t.icon === "string" ? t.icon : "book") as TaskIconKey,
+      days: Array.isArray(t.days) ? (t.days as WeekdayKey[]) : [...ALL_WEEKDAYS],
+    };
+  });
+  return sanitizeTasks(normalizedInput);
+}
+
+function mergeTasksIdempotently(
+  existingTasks: ChildTaskDef[],
+  incomingTasks: ChildTaskDef[]
+): { merged: ChildTaskDef[]; addedCount: number } {
+  const merged = [...existingTasks];
+  const seenIds = new Set(existingTasks.map((t) => t.id));
+  let addedCount = 0;
+  for (const task of incomingTasks) {
+    if (seenIds.has(task.id)) continue;
+    if (merged.length >= MAX_CHILD_TASKS) break;
+    merged.push(task);
+    seenIds.add(task.id);
+    addedCount++;
+  }
+  return { merged, addedCount };
 }
 
 async function assertChildInFamily(
@@ -1327,7 +1370,7 @@ export async function listStoreAndFamilyLibraryForChild(
     db
       .prepare(
         `SELECT id, item_kind, title, subtitle, description, category, age_range,
-                cover_url, drive_folder_id, drive_file_id, builtin_slug, payload_json, size_kb
+                cover_url, drive_folder_id, drive_file_id, builtin_slug, payload_json, size_kb, is_official
          FROM store_catalog
          WHERE is_published = 1
          ORDER BY rowid ASC`
@@ -1376,7 +1419,7 @@ export async function listStoreAndFamilyLibraryForChild(
       description: s.description,
       category: s.category,
       ageRange: s.age_range,
-      coverUrl: s.cover_url,
+      coverUrl: sanitizeSafeUrl(s.cover_url) ?? DEFAULT_COVER_BY_KIND[s.item_kind],
       channelId: null,
       channelTitle: "متجر ومكتبة حدائق المشتركة",
       sourceMode: s.builtin_slug ? "BUILTIN" : "STORE_REF",
@@ -1385,30 +1428,46 @@ export async function listStoreAndFamilyLibraryForChild(
       driveFolderId: s.drive_folder_id,
       telegramFileId: null,
       enabled: permMap.get(`STORE:${s.id}`) === 1,
+      isOfficial: Number(s.is_official ?? 1) === 1,
+      sharedBy: null,
     })
   );
 
   const familyItems: LibraryItemForChild[] = (familyRes.results || []).map(
-    (f) => ({
-      id: f.id,
-      itemSource: "FAMILY",
-      itemKind: f.item_kind,
-      title: f.title,
-      subtitle: f.channel_title || "مكتبة العائلة",
-      description: "",
-      category: f.category,
-      ageRange: "جميع الأعمار",
-      coverUrl: f.cover_url,
-      channelId: f.channel_id,
-      channelTitle: f.channel_title || "مكتبة العائلة",
-      sourceMode: f.source_mode,
-      builtinSlug: null,
-      driveFileId: f.drive_file_id,
-      driveFolderId: null,
-      telegramFileId: f.telegram_file_id,
-      // Family items are default-enabled for family children unless explicitly disabled (enabled === 0)
-      enabled: permMap.get(`FAMILY:${f.id}`) !== 0,
-    })
+    (f) => {
+      const payload = safeJsonParse<Record<string, unknown>>(f.payload_json, {});
+      const sharedBy =
+        typeof payload.sharedBy === "string" && payload.sharedBy.trim()
+          ? payload.sharedBy.trim()
+          : null;
+      return {
+        id: f.id,
+        itemSource: "FAMILY",
+        itemKind: f.item_kind,
+        title: f.title,
+        subtitle:
+          f.channel_title ||
+          (sharedBy ? `مشاركة من ${sharedBy}` : "مكتبة العائلة"),
+        description: "",
+        category: f.category,
+        ageRange: "جميع الأعمار",
+        coverUrl:
+          sanitizeSafeUrl(f.cover_url) ??
+          DEFAULT_COVER_BY_KIND[f.item_kind as StoreItemKind] ??
+          SAFE_FALLBACK_COVER,
+        channelId: f.channel_id,
+        channelTitle: f.channel_title || "مكتبة العائلة",
+        sourceMode: f.source_mode,
+        builtinSlug: null,
+        driveFileId: f.drive_file_id,
+        driveFolderId: null,
+        telegramFileId: f.telegram_file_id,
+        // Family items are default-enabled for family children unless explicitly disabled (enabled === 0)
+        enabled: permMap.get(`FAMILY:${f.id}`) !== 0,
+        isOfficial: false,
+        sharedBy,
+      };
+    }
   );
 
   return {
@@ -1450,7 +1509,7 @@ export async function listFamilyChannels(
     id: r.id,
     channelKind: r.channel_kind,
     title: r.title,
-    coverUrl: r.cover_url,
+    coverUrl: sanitizeSafeUrl(r.cover_url) ?? "/assets/art/sea.jpg",
     driveFolderId: r.drive_folder_id,
   }));
 }
@@ -1496,6 +1555,8 @@ export async function addFamilyMediaItem(
   const ts = nowIso();
   let resolvedChannelId: string | null = params.channelId ?? null;
 
+  const clean = sanitizeSafeUrl(params.coverUrl);
+  const resolvedCover = clean ?? "/assets/art/garden.jpg";
   if (resolvedChannelId) {
     const ch = await db
       .prepare(
@@ -1529,7 +1590,7 @@ export async function addFamilyMediaItem(
         familyId,
         channelKind,
         params.newChannelTitle.trim(),
-        params.coverUrl || "/assets/art/garden.jpg",
+        resolvedCover,
         ts
       )
       .run();
@@ -1541,6 +1602,11 @@ export async function addFamilyMediaItem(
       : params.itemKind === "GAME"
       ? "/assets/art/drawing.jpg"
       : "/assets/art/nature.jpg";
+
+  const sanitizedItemPayload =
+    params.itemKind === "CHANNEL_LOGO"
+      ? params.payload || {}
+      : sanitizeSharePayload(params.itemKind, params.payload || {});
 
   const itemId = randomId("fit");
   await db
@@ -1558,14 +1624,14 @@ export async function addFamilyMediaItem(
       params.itemKind,
       cleanTitle,
       (params.category || "مكتبة العائلة").trim(),
-      params.coverUrl || defaultCover,
+      clean ?? defaultCover,
       params.sourceMode,
       params.driveFileId ?? null,
       params.telegramFileId ?? null,
       params.storeItemId ?? null,
       params.mimeType || "application/octet-stream",
       Math.max(0, Math.round(Number(params.durationSec) || 0)),
-      JSON.stringify(params.payload || {}),
+      JSON.stringify(sanitizedItemPayload),
       ts
     )
     .run();
@@ -1573,7 +1639,7 @@ export async function addFamilyMediaItem(
   if (params.itemKind === "CHANNEL_LOGO" && resolvedChannelId) {
     const sig = await computeFamilyMediaSig(familyId, itemId);
     const logoCover =
-      params.coverUrl ||
+      clean ||
       (params.driveFileId
         ? buildDirectDriveMediaUrl(params.driveFileId, "")
         : params.telegramFileId
@@ -1644,8 +1710,9 @@ async function buildFamilyMediaUrl(
     return `${cleanOrigin}/api/media/telegram/${encodeURIComponent(item.id)}?sig=${sig}`;
   }
   const payload = safeJsonParse<Record<string, unknown>>(item.payload_json, {});
-  if (typeof payload.streamUrl === "string" && payload.streamUrl) {
-    return payload.streamUrl;
+  const safeStreamUrl = sanitizeSafeUrl(payload.streamUrl);
+  if (safeStreamUrl) {
+    return safeStreamUrl;
   }
   return `${cleanOrigin}/api/media/family/${encodeURIComponent(item.id)}?sig=${sig}`;
 }
@@ -1770,6 +1837,7 @@ export async function buildChildConfigPayload(
 
     if (s.item_kind === "STORY") {
       if (!places.stories) continue;
+      const storyCover = sanitizeSafeUrl(s.cover_url) ?? DEFAULT_COVER_BY_KIND.STORY;
       const rawPages = Array.isArray(payload.pages) ? payload.pages : [];
       const pages = rawPages
         .filter(
@@ -1779,18 +1847,22 @@ export async function buildChildConfigPayload(
             typeof (p as { img?: unknown }).img === "string" &&
             typeof (p as { text?: unknown }).text === "string"
         )
-        .map((p) => ({ img: p.img, text: p.text }));
+        .map((p) => ({
+          img: sanitizeSafeUrl(p.img) ?? SAFE_FALLBACK_COVER,
+          text: p.text,
+        }));
+      const storePdfUrl = s.drive_file_id
+        ? buildDirectDriveMediaUrl(s.drive_file_id, appOrigin)
+        : sanitizeSafeUrl(payload.pdfUrl);
 
       stories.push({
         id: s.id,
         title: s.title,
         subtitle: s.subtitle,
         category: s.category,
-        coverUrl: s.cover_url,
+        coverUrl: storyCover,
         pages,
-        ...(s.drive_file_id
-          ? { pdfUrl: buildDirectDriveMediaUrl(s.drive_file_id, appOrigin) }
-          : {}),
+        ...(storePdfUrl ? { pdfUrl: storePdfUrl } : {}),
       });
       packs.push({
         id: s.id,
@@ -1808,8 +1880,8 @@ export async function buildChildConfigPayload(
         subtitle: s.subtitle,
         category: s.category,
         ageRange: s.age_range,
-        coverUrl: s.cover_url,
-        config: payload,
+        coverUrl: sanitizeSafeUrl(s.cover_url) ?? DEFAULT_COVER_BY_KIND.GAME,
+        config: sanitizeSharePayload("GAME", payload),
       });
       packs.push({
         id: s.id,
@@ -1822,16 +1894,14 @@ export async function buildChildConfigPayload(
       if (!places.watch) continue;
       const streamUrl = s.drive_file_id
         ? buildDirectDriveMediaUrl(s.drive_file_id, appOrigin)
-        : typeof payload.streamUrl === "string"
-        ? payload.streamUrl
-        : "";
+        : sanitizeSafeUrl(payload.streamUrl) ?? "";
       if (streamUrl) {
         videos.push({
           id: s.id,
           title: s.title,
           channelTitle: s.subtitle || "قنوات حدائق",
           category: s.category,
-          coverUrl: s.cover_url,
+          coverUrl: sanitizeSafeUrl(s.cover_url) ?? DEFAULT_COVER_BY_KIND.VIDEO,
           streamUrl,
           durationSec: Number(payload.durationSec) || 0,
         });
@@ -1845,30 +1915,33 @@ export async function buildChildConfigPayload(
       });
     } else if (s.item_kind === "VIDEO_CHANNEL") {
       if (!places.watch) continue;
+      const channelCover =
+        sanitizeSafeUrl(s.cover_url) ?? DEFAULT_COVER_BY_KIND.VIDEO_CHANNEL;
       const embeddedVideos = Array.isArray(payload.videos)
         ? payload.videos
         : [];
-      for (const v of embeddedVideos) {
+      for (let idx = 0; idx < embeddedVideos.length; idx++) {
+        const v = embeddedVideos[idx];
         if (v && typeof v === "object") {
           const vObj = v as Record<string, unknown>;
           const vDriveId =
             typeof vObj.driveFileId === "string" ? vObj.driveFileId : null;
           const vStream = vDriveId
             ? buildDirectDriveMediaUrl(vDriveId, appOrigin)
-            : typeof vObj.streamUrl === "string"
-            ? vObj.streamUrl
-            : "";
-          if (vStream && typeof vObj.id === "string") {
+            : sanitizeSafeUrl(vObj.streamUrl) ?? "";
+          const vId =
+            typeof vObj.id === "string" && vObj.id.trim()
+              ? vObj.id.trim()
+              : `${s.id}_v${idx + 1}`;
+          if (vStream) {
             videos.push({
-              id: vObj.id,
+              id: vId,
               title:
                 typeof vObj.title === "string" ? vObj.title : s.title,
               channelTitle: s.title,
               category: s.category,
               coverUrl:
-                typeof vObj.coverUrl === "string"
-                  ? vObj.coverUrl
-                  : s.cover_url,
+                sanitizeSafeUrl(vObj.coverUrl) ?? channelCover,
               streamUrl: vStream,
               durationSec: Number(vObj.durationSec) || 0,
             });
@@ -1881,6 +1954,15 @@ export async function buildChildConfigPayload(
         kind: "VIDEO_CHANNEL",
         manifest: s.drive_folder_id || toSafePackToken(s.id, "ch"),
         file: s.drive_folder_id || toSafePackToken(s.id, "chf"),
+      });
+    } else if (s.item_kind === "TASK_PACK") {
+      if (!places.seeds) continue;
+      packs.push({
+        id: s.id,
+        title: s.title,
+        kind: "TASK_PACK",
+        manifest: toSafePackToken(s.id, "mf"),
+        file: toSafePackToken(s.id, "tp"),
       });
     }
   }
@@ -1898,7 +1980,7 @@ export async function buildChildConfigPayload(
         title: f.title,
         channelTitle: f.channel_title || "قنوات العائلة",
         category: f.category,
-        coverUrl: f.cover_url,
+        coverUrl: sanitizeSafeUrl(f.cover_url) ?? DEFAULT_COVER_BY_KIND.VIDEO,
         streamUrl: await buildFamilyMediaUrl(f, appOrigin),
         durationSec: Math.max(0, Number(f.duration_sec) || 0),
       });
@@ -1911,6 +1993,7 @@ export async function buildChildConfigPayload(
       });
     } else if (f.item_kind === "STORY") {
       if (!places.stories) continue;
+      const storyCover = sanitizeSafeUrl(f.cover_url) ?? DEFAULT_COVER_BY_KIND.STORY;
       const rawPages = Array.isArray(payload.pages) ? payload.pages : [];
       const pages = rawPages
         .filter(
@@ -1920,21 +2003,29 @@ export async function buildChildConfigPayload(
             typeof (p as { img?: unknown }).img === "string" &&
             typeof (p as { text?: unknown }).text === "string"
         )
-        .map((p) => ({ img: p.img, text: p.text }));
+        .map((p) => ({
+          img: sanitizeSafeUrl(p.img) ?? SAFE_FALLBACK_COVER,
+          text: p.text,
+        }));
 
+      const safePayloadPdf = sanitizeSafeUrl(payload.pdfUrl);
       const isPdf =
         f.mime_type === "application/pdf" ||
-        Boolean(f.drive_file_id || f.telegram_file_id);
+        Boolean(f.drive_file_id || f.telegram_file_id || safePayloadPdf);
+      const resolvedPdfUrl =
+        f.drive_file_id || f.telegram_file_id
+          ? await buildFamilyMediaUrl(f, appOrigin)
+          : safePayloadPdf;
 
       stories.push({
         id: f.id,
         title: f.title,
         subtitle: f.channel_title || "قصص العائلة",
         category: f.category,
-        coverUrl: f.cover_url,
+        coverUrl: storyCover,
         pages,
-        ...(isPdf && pages.length === 0
-          ? { pdfUrl: await buildFamilyMediaUrl(f, appOrigin) }
+        ...(isPdf && pages.length === 0 && resolvedPdfUrl
+          ? { pdfUrl: resolvedPdfUrl }
           : {}),
       });
       packs.push({
@@ -1946,6 +2037,7 @@ export async function buildChildConfigPayload(
       });
     } else if (f.item_kind === "GAME") {
       if (!places.games) continue;
+      const sanitizedGameConfig = sanitizeSharePayload("GAME", payload);
       games.push({
         id: f.id,
         slug:
@@ -1959,9 +2051,9 @@ export async function buildChildConfigPayload(
           typeof payload.ageRange === "string"
             ? payload.ageRange
             : "٤–١١ سنة",
-        coverUrl: f.cover_url,
+        coverUrl: sanitizeSafeUrl(f.cover_url) ?? DEFAULT_COVER_BY_KIND.GAME,
         config: {
-          ...payload,
+          ...sanitizedGameConfig,
           ...(f.drive_file_id || f.telegram_file_id
             ? { gameUrl: await buildFamilyMediaUrl(f, appOrigin) }
             : {}),
@@ -2592,5 +2684,1136 @@ export async function handleKidRpcAction(
     ok: false,
     error: "unknown_action",
     message: "إجراء غير معروف",
+  };
+}
+
+/* -------------------- Store Pack Installation & Decentralized Family Sharing -------------------- */
+
+const VALID_STORE_ITEM_KINDS = new Set<StoreItemKind>([
+  "VIDEO_CHANNEL",
+  "VIDEO",
+  "STORY",
+  "GAME",
+  "TASK_PACK",
+]);
+
+const DEFAULT_COVER_BY_KIND: Record<StoreItemKind, string> = {
+  VIDEO_CHANNEL: "/assets/art/sea.jpg",
+  VIDEO: "/assets/art/nature.jpg",
+  STORY: "/assets/art/stories.jpg",
+  GAME: "/assets/art/drawing.jpg",
+  TASK_PACK: "/assets/art/garden.jpg",
+};
+
+const SHARE_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const SAFE_FALLBACK_COVER = "/assets/art/nature.jpg";
+const SAFE_SHARE_DRIVE_ID_RE = /^[A-Za-z0-9_-]{10,100}$/;
+const SHARE_DROP_URL_KEYS = ["pdfUrl", "streamUrl", "htmlUrl", "gameUrl"] as const;
+
+/**
+ * Accepts only safe relative app paths (`/assets/...`, `/drive/...`, `/api/media/...`)
+ * or canonical `https://` URLs with no embedded credentials or authority backslashes.
+ */
+export function sanitizeSafeUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(raw)) return null;
+  const s = raw.trim();
+  if (!s) return null;
+
+  if (s.startsWith("/")) {
+    if (s.startsWith("//") || s.includes("\\")) return null;
+    try {
+      const parsed = new URL(s, "https://hadaiq.local");
+      if (parsed.origin !== "https://hadaiq.local" || !parsed.pathname.startsWith("/")) {
+        return null;
+      }
+      return s;
+    } catch {
+      return null;
+    }
+  }
+
+  if (!/^https:\/\//i.test(s)) return null;
+  const afterProto = s.slice(8);
+  const authEnd = afterProto.search(/[/?#]/);
+  const authority = authEnd === -1 ? afterProto : afterProto.slice(0, authEnd);
+  if (!authority || authority.includes("\\") || authority.includes("@")) {
+    return null;
+  }
+
+  try {
+    const parsed = new URL(s);
+    if (
+      parsed.protocol !== "https:" ||
+      parsed.username ||
+      parsed.password ||
+      !parsed.hostname
+    ) {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeUrlKeysInRecord(
+  obj: Record<string, unknown>,
+  fallbackCover = SAFE_FALLBACK_COVER
+): void {
+  if ("coverUrl" in obj) {
+    const rawCover = obj.coverUrl;
+    const isBlank = typeof rawCover === "string" && rawCover.trim() === "";
+    if (rawCover === undefined || rawCover === null || isBlank) {
+      delete obj.coverUrl;
+    } else {
+      obj.coverUrl = sanitizeSafeUrl(rawCover) ?? fallbackCover;
+    }
+  }
+
+  for (const key of SHARE_DROP_URL_KEYS) {
+    if (key in obj) {
+      const safe = sanitizeSafeUrl(obj[key]);
+      if (safe) {
+        obj[key] = safe;
+      } else {
+        delete obj[key];
+      }
+    }
+  }
+
+  for (const driveKey of ["driveFileId", "driveFolderId"] as const) {
+    if (driveKey in obj) {
+      const rawId = obj[driveKey];
+      const trimmed = typeof rawId === "string" ? rawId.trim() : "";
+      if (trimmed && SAFE_SHARE_DRIVE_ID_RE.test(trimmed)) {
+        obj[driveKey] = trimmed;
+      } else {
+        delete obj[driveKey];
+      }
+    }
+  }
+}
+
+/**
+ * Strips or replaces unsafe URL fields across share payloads (`coverUrl`, `pdfUrl`,
+ * `streamUrl`, `htmlUrl`, `gameUrl`, `pages[].img`, `videos[].coverUrl`, `videos[].streamUrl`).
+ */
+export function sanitizeSharePayload(
+  _packKind: StoreItemKind,
+  rawPayload: unknown
+): Record<string, unknown> {
+  const src =
+    rawPayload && typeof rawPayload === "object" && !Array.isArray(rawPayload)
+      ? { ...(rawPayload as Record<string, unknown>) }
+      : {};
+
+  sanitizeUrlKeysInRecord(src, SAFE_FALLBACK_COVER);
+
+  if (Array.isArray(src.pages)) {
+    src.pages = src.pages
+      .filter(
+        (p): p is Record<string, unknown> =>
+          Boolean(p) && typeof p === "object" && !Array.isArray(p)
+      )
+      .map((p) => {
+        const pageCopy: Record<string, unknown> = { ...p };
+        if ("img" in pageCopy) {
+          const rawImg = pageCopy.img;
+          const isBlank = typeof rawImg === "string" && rawImg.trim() === "";
+          if (rawImg === undefined || rawImg === null || isBlank) {
+            delete pageCopy.img;
+          } else {
+            pageCopy.img = sanitizeSafeUrl(rawImg) ?? SAFE_FALLBACK_COVER;
+          }
+        }
+        sanitizeUrlKeysInRecord(pageCopy, SAFE_FALLBACK_COVER);
+        return pageCopy;
+      });
+  }
+
+  if (Array.isArray(src.videos)) {
+    src.videos = src.videos
+      .filter(
+        (v): v is Record<string, unknown> =>
+          Boolean(v) && typeof v === "object" && !Array.isArray(v)
+      )
+      .map((v) => {
+        const videoCopy: Record<string, unknown> = { ...v };
+        sanitizeUrlKeysInRecord(videoCopy, SAFE_FALLBACK_COVER);
+        return videoCopy;
+      });
+  }
+
+  if (src.config && typeof src.config === "object" && !Array.isArray(src.config)) {
+    const cfgCopy: Record<string, unknown> = {
+      ...(src.config as Record<string, unknown>),
+    };
+    sanitizeUrlKeysInRecord(cfgCopy, SAFE_FALLBACK_COVER);
+    src.config = cfgCopy;
+  }
+
+  return src;
+}
+
+interface FamilySharePackRow {
+  id: string;
+  share_code: string;
+  creator_family_id: string;
+  creator_name: string;
+  pack_kind: StoreItemKind;
+  title: string;
+  category: string;
+  payload_json: string;
+  review_status: ShareReviewStatus;
+  created_at: string;
+}
+
+export interface FamilySharePack {
+  id: string;
+  shareCode: string;
+  share_code: string;
+  creatorFamilyId: string;
+  creatorName: string;
+  sharedBy: string;
+  packKind: StoreItemKind;
+  pack_kind: StoreItemKind;
+  title: string;
+  category: string;
+  payload: Record<string, unknown>;
+  reviewStatus: ShareReviewStatus;
+  review_status: ShareReviewStatus;
+  isOfficial: false;
+  is_official: 0;
+  createdAt: string;
+  created_at: string;
+}
+
+export type PublicFamilySharePack = Omit<FamilySharePack, "creatorFamilyId">;
+
+function formatSharePackRow(row: FamilySharePackRow): FamilySharePack {
+  const rawPayload = safeJsonParse<Record<string, unknown>>(row.payload_json, {});
+  return {
+    id: row.id,
+    shareCode: row.share_code,
+    share_code: row.share_code,
+    creatorFamilyId: row.creator_family_id,
+    creatorName: row.creator_name,
+    sharedBy: row.creator_name,
+    packKind: row.pack_kind,
+    pack_kind: row.pack_kind,
+    title: row.title,
+    category: row.category,
+    payload: sanitizeSharePayload(row.pack_kind, rawPayload),
+    reviewStatus: row.review_status,
+    review_status: row.review_status,
+    isOfficial: false,
+    is_official: 0,
+    createdAt: row.created_at,
+    created_at: row.created_at,
+  };
+}
+
+function formatPublicSharePackRow(
+  row: Omit<FamilySharePackRow, "creator_family_id">
+): PublicFamilySharePack {
+  const rawPayload = safeJsonParse<Record<string, unknown>>(row.payload_json, {});
+  return {
+    id: row.id,
+    shareCode: row.share_code,
+    share_code: row.share_code,
+    creatorName: row.creator_name,
+    sharedBy: row.creator_name,
+    packKind: row.pack_kind,
+    pack_kind: row.pack_kind,
+    title: row.title,
+    category: row.category,
+    payload: sanitizeSharePayload(row.pack_kind, rawPayload),
+    reviewStatus: row.review_status,
+    review_status: row.review_status,
+    isOfficial: false,
+    is_official: 0,
+    createdAt: row.created_at,
+    created_at: row.created_at,
+  };
+}
+
+async function assertFamilyExists(db: D1Database, familyId: string): Promise<void> {
+  const fam = await db
+    .prepare("SELECT id FROM families WHERE id = ?1 LIMIT 1")
+    .bind(familyId)
+    .first<{ id: string }>();
+  if (!fam) {
+    throw new FamilyServiceError("not_found", "العائلة غير موجودة", 404);
+  }
+}
+
+async function resolveTargetChildren(
+  db: D1Database,
+  familyId: string,
+  targetChildIdOrAll: string
+): Promise<{
+  isAll: boolean;
+  targetChildren: ChildRow[];
+  allFamilyChildren: ChildRow[];
+}> {
+  await assertFamilyExists(db, familyId);
+  const cleanTarget = String(targetChildIdOrAll ?? "").trim();
+  if (!cleanTarget) {
+    throw new FamilyServiceError("bad_target", "يرجى تحديد الطفل المستهدف أو اختيار الجميع");
+  }
+
+  const allRes = await db
+    .prepare(
+      `SELECT id, family_id, settings_file_id, name, color,
+              places_json, tasks_json, confirmed_json, rules_json, messages_json,
+              created_at, updated_at
+       FROM children
+       WHERE family_id = ?1
+       ORDER BY created_at ASC, rowid ASC`
+    )
+    .bind(familyId)
+    .all<ChildRow>();
+  const allFamilyChildren = allRes.results || [];
+
+  if (cleanTarget.toUpperCase() === "ALL") {
+    return { isAll: true, targetChildren: allFamilyChildren, allFamilyChildren };
+  }
+
+  const matched = allFamilyChildren.find((c) => c.id === cleanTarget);
+  if (!matched) {
+    throw new FamilyServiceError(
+      "not_found",
+      "الطفل غير موجود أو لا ينتمي إلى هذه العائلة",
+      404
+    );
+  }
+  return { isAll: false, targetChildren: [matched], allFamilyChildren };
+}
+
+function assertPlatformOwner(
+  telegramUserId: number | string,
+  env: Pick<Env, "PLATFORM_OWNER_TELEGRAM_ID">
+): void {
+  const ownerId = String(env.PLATFORM_OWNER_TELEGRAM_ID ?? "").trim();
+  const actorId = String(telegramUserId ?? "").trim();
+  if (!ownerId || !actorId || actorId !== ownerId) {
+    throw new FamilyServiceError(
+      "OWNER_ONLY",
+      "هذا الإجراء مخصص لمالك المنصة فقط.",
+      403
+    );
+  }
+}
+
+async function generateShareCode(db: D1Database): Promise<string> {
+  const buf = new Uint8Array(8);
+  for (let attempt = 0; attempt < 20; attempt++) {
+    crypto.getRandomValues(buf);
+    let suffix = "";
+    for (let i = 0; i < 8; i++) {
+      suffix += SHARE_CODE_ALPHABET[buf[i] % SHARE_CODE_ALPHABET.length];
+    }
+    const candidate = `HDQ-${suffix}`;
+    const existing = await db
+      .prepare("SELECT 1 AS ok FROM family_share_packs WHERE share_code = ?1 LIMIT 1")
+      .bind(candidate)
+      .first<{ ok: number }>();
+    if (!existing) return candidate;
+  }
+  throw new FamilyServiceError("code_collision", "تعذّر توليد رمز مشاركة فريد", 500);
+}
+
+function normalizeShareCodeInput(rawCode: string): string {
+  const cleaned = normalizeDigits(String(rawCode ?? ""))
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, "");
+  if (/^HDQ[A-Z0-9]{4,12}$/.test(cleaned)) {
+    return `HDQ-${cleaned.slice(3)}`;
+  }
+  return cleaned;
+}
+
+export async function installStoreItem(
+  db: D1Database,
+  familyId: string,
+  itemId: string,
+  targetChildIdOrAll: string
+): Promise<{
+  ok: true;
+  itemId: string;
+  itemKind: StoreItemKind;
+  target: string;
+  affectedChildIds: string[];
+  addedTaskCount: number;
+}> {
+  await ensureStoreSchemaMigrated(db);
+  const cleanItemId = String(itemId ?? "").trim();
+  if (!cleanItemId) {
+    throw new FamilyServiceError("bad_item", "معرّف عنصر المتجر مطلوب");
+  }
+
+  const storeItem = await db
+    .prepare(
+      `SELECT id, item_kind, title, payload_json, is_published
+       FROM store_catalog
+       WHERE id = ?1
+       LIMIT 1`
+    )
+    .bind(cleanItemId)
+    .first<{
+      id: string;
+      item_kind: StoreItemKind;
+      title: string;
+      payload_json: string;
+      is_published: number;
+    }>();
+
+  if (!storeItem || Number(storeItem.is_published) !== 1) {
+    throw new FamilyServiceError("not_found", "عنصر المتجر غير موجود", 404);
+  }
+
+  const { isAll, targetChildren } = await resolveTargetChildren(
+    db,
+    familyId,
+    targetChildIdOrAll
+  );
+
+  let packTasks: ChildTaskDef[] = [];
+  if (storeItem.item_kind === "TASK_PACK") {
+    const payload = safeJsonParse<Record<string, unknown>>(storeItem.payload_json, {});
+    packTasks = normalizePackTasks(payload.tasks);
+  }
+
+  const ts = nowIso();
+  const statements: D1PreparedStatement[] = [];
+  let addedTaskCount = 0;
+
+  for (const child of targetChildren) {
+    if (storeItem.item_kind === "TASK_PACK") {
+      const existingTasks = safeJsonParse<ChildTaskDef[]>(child.tasks_json, []);
+      const merged = mergeTasksIdempotently(existingTasks, packTasks);
+      addedTaskCount += merged.addedCount;
+      statements.push(
+        db
+          .prepare(
+            "UPDATE children SET tasks_json = ?1, updated_at = ?2 WHERE id = ?3 AND family_id = ?4"
+          )
+          .bind(JSON.stringify(merged.merged), ts, child.id, familyId)
+      );
+    } else {
+      statements.push(
+        db
+          .prepare(
+            "UPDATE children SET updated_at = ?1 WHERE id = ?2 AND family_id = ?3"
+          )
+          .bind(ts, child.id, familyId)
+      );
+    }
+
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO child_item_permissions (
+            family_id, child_id, item_source, item_id, enabled, updated_at
+          ) VALUES (?1, ?2, 'STORE', ?3, 1, ?4)
+          ON CONFLICT(child_id, item_source, item_id) DO UPDATE SET
+            enabled = 1,
+            updated_at = excluded.updated_at`
+        )
+        .bind(familyId, child.id, cleanItemId, ts)
+    );
+  }
+
+  if (statements.length > 0) {
+    await db.batch(statements);
+  }
+
+  return {
+    ok: true,
+    itemId: cleanItemId,
+    itemKind: storeItem.item_kind,
+    target: isAll ? "ALL" : targetChildren[0]?.id ?? targetChildIdOrAll,
+    affectedChildIds: targetChildren.map((c) => c.id),
+    addedTaskCount,
+  };
+}
+
+export async function uninstallStoreItem(
+  db: D1Database,
+  familyId: string,
+  itemId: string,
+  targetChildIdOrAll: string
+): Promise<{
+  ok: true;
+  itemId: string;
+  itemKind: StoreItemKind;
+  target: string;
+  affectedChildIds: string[];
+}> {
+  await ensureStoreSchemaMigrated(db);
+  const cleanItemId = String(itemId ?? "").trim();
+  if (!cleanItemId) {
+    throw new FamilyServiceError("bad_item", "معرّف عنصر المتجر مطلوب");
+  }
+
+  const storeItem = await db
+    .prepare("SELECT id, item_kind FROM store_catalog WHERE id = ?1 LIMIT 1")
+    .bind(cleanItemId)
+    .first<{ id: string; item_kind: StoreItemKind }>();
+
+  if (!storeItem) {
+    throw new FamilyServiceError("not_found", "عنصر المتجر غير موجود", 404);
+  }
+
+  const { isAll, targetChildren } = await resolveTargetChildren(
+    db,
+    familyId,
+    targetChildIdOrAll
+  );
+
+  const ts = nowIso();
+  const statements: D1PreparedStatement[] = [];
+  for (const child of targetChildren) {
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO child_item_permissions (
+            family_id, child_id, item_source, item_id, enabled, updated_at
+          ) VALUES (?1, ?2, 'STORE', ?3, 0, ?4)
+          ON CONFLICT(child_id, item_source, item_id) DO UPDATE SET
+            enabled = 0,
+            updated_at = excluded.updated_at`
+        )
+        .bind(familyId, child.id, cleanItemId, ts)
+    );
+    statements.push(
+      db
+        .prepare(
+          "UPDATE children SET updated_at = ?1 WHERE id = ?2 AND family_id = ?3"
+        )
+        .bind(ts, child.id, familyId)
+    );
+  }
+
+  if (statements.length > 0) {
+    await db.batch(statements);
+  }
+
+  return {
+    ok: true,
+    itemId: cleanItemId,
+    itemKind: storeItem.item_kind,
+    target: isAll ? "ALL" : targetChildren[0]?.id ?? targetChildIdOrAll,
+    affectedChildIds: targetChildren.map((c) => c.id),
+  };
+}
+
+export async function createFamilySharePack(
+  db: D1Database,
+  familyId: string,
+  creatorName: string,
+  input: {
+    packKind: StoreItemKind;
+    title: string;
+    category?: string;
+    payload: Record<string, unknown>;
+  }
+): Promise<FamilySharePack> {
+  await ensureStoreSchemaMigrated(db);
+  await assertFamilyExists(db, familyId);
+
+  const packKindRaw = String(input.packKind ?? "").trim().toUpperCase() as StoreItemKind;
+  if (!VALID_STORE_ITEM_KINDS.has(packKindRaw)) {
+    throw new FamilyServiceError("bad_pack_kind", "نوع الحزمة غير صالح");
+  }
+
+  const cleanTitle = String(input.title ?? "").trim();
+  if (!cleanTitle || cleanTitle.length > 80) {
+    throw new FamilyServiceError("bad_title", "عنوان الحزمة مطلوب (بحد أقصى ٨٠ حرفاً)");
+  }
+
+  const cleanCategory = String(input.category ?? "عام").trim() || "عام";
+  const cleanCreator = String(creatorName ?? "").trim() || "ولي أمر";
+  const rawPayload = sanitizeSharePayload(packKindRaw, input.payload);
+
+  if (packKindRaw === "TASK_PACK") {
+    rawPayload.tasks = normalizePackTasks(rawPayload.tasks);
+  }
+
+  const id = randomId("fsp");
+  const shareCode = await generateShareCode(db);
+  const ts = nowIso();
+
+  await db
+    .prepare(
+      `INSERT INTO family_share_packs (
+        id, share_code, creator_family_id, creator_name, pack_kind,
+        title, category, payload_json, review_status, created_at
+      ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'PRIVATE', ?9)`
+    )
+    .bind(
+      id,
+      shareCode,
+      familyId,
+      cleanCreator,
+      packKindRaw,
+      cleanTitle,
+      cleanCategory,
+      JSON.stringify(rawPayload),
+      ts
+    )
+    .run();
+
+  return formatSharePackRow({
+    id,
+    share_code: shareCode,
+    creator_family_id: familyId,
+    creator_name: cleanCreator,
+    pack_kind: packKindRaw,
+    title: cleanTitle,
+    category: cleanCategory,
+    payload_json: JSON.stringify(rawPayload),
+    review_status: "PRIVATE",
+    created_at: ts,
+  });
+}
+
+export async function listFamilySharePacks(
+  db: D1Database,
+  familyId: string
+): Promise<FamilySharePack[]> {
+  await ensureStoreSchemaMigrated(db);
+  await assertFamilyExists(db, familyId);
+
+  const res = await db
+    .prepare(
+      `SELECT id, share_code, creator_family_id, creator_name, pack_kind,
+              title, category, payload_json, review_status, created_at
+       FROM family_share_packs
+       WHERE creator_family_id = ?1
+       ORDER BY created_at DESC, rowid DESC`
+    )
+    .bind(familyId)
+    .all<FamilySharePackRow>();
+
+  return (res.results || []).map(formatSharePackRow);
+}
+
+export async function getFamilySharePackByCode(
+  db: D1Database,
+  shareCode: string
+): Promise<PublicFamilySharePack> {
+  await ensureStoreSchemaMigrated(db);
+  const normalizedCode = normalizeShareCodeInput(shareCode);
+  if (!normalizedCode) {
+    throw new FamilyServiceError("bad_share_code", "يرجى إدخال رمز المشاركة");
+  }
+
+  const row = await db
+    .prepare(
+      `SELECT id, share_code, creator_name, pack_kind,
+              title, category, payload_json, review_status, created_at
+       FROM family_share_packs
+       WHERE share_code = ?1
+       LIMIT 1`
+    )
+    .bind(normalizedCode)
+    .first<Omit<FamilySharePackRow, "creator_family_id">>();
+
+  if (!row) {
+    throw new FamilyServiceError(
+      "not_found",
+      "لم يتم العثور على حزمة بهذا الرمز",
+      404
+    );
+  }
+
+  return formatPublicSharePackRow(row);
+}
+
+export async function importFamilySharePack(
+  db: D1Database,
+  familyId: string,
+  shareCode: string,
+  targetChildIdOrAll: string
+): Promise<{
+  ok: true;
+  shareCode: string;
+  packKind: StoreItemKind;
+  title: string;
+  sharedBy: string;
+  isOfficial: false;
+  target: string;
+  affectedChildIds: string[];
+  createdChannelId: string | null;
+  createdItemIds: string[];
+  addedTaskCount: number;
+}> {
+  const pack = await getFamilySharePackByCode(db, shareCode);
+  const sanitizedPayload = sanitizeSharePayload(pack.packKind, pack.payload);
+  const { isAll, targetChildren, allFamilyChildren } = await resolveTargetChildren(
+    db,
+    familyId,
+    targetChildIdOrAll
+  );
+
+  const ts = nowIso();
+  const targetIdSet = new Set(targetChildren.map((c) => c.id));
+  const sharedMeta = {
+    isOfficial: false,
+    sharedBy: pack.creatorName,
+    shareCode: pack.shareCode,
+    sharePackId: pack.id,
+  };
+
+  let createdChannelId: string | null = null;
+  const createdItemIds: string[] = [];
+  let addedTaskCount = 0;
+
+  if (pack.packKind === "TASK_PACK") {
+    const packTasks = normalizePackTasks(sanitizedPayload.tasks);
+    const statements: D1PreparedStatement[] = [];
+    for (const child of targetChildren) {
+      const existingTasks = safeJsonParse<ChildTaskDef[]>(child.tasks_json, []);
+      const merged = mergeTasksIdempotently(existingTasks, packTasks);
+      addedTaskCount += merged.addedCount;
+      statements.push(
+        db
+          .prepare(
+            "UPDATE children SET tasks_json = ?1, updated_at = ?2 WHERE id = ?3 AND family_id = ?4"
+          )
+          .bind(JSON.stringify(merged.merged), ts, child.id, familyId)
+      );
+    }
+    if (statements.length > 0) {
+      await db.batch(statements);
+    }
+  } else {
+    const coverUrl =
+      sanitizeSafeUrl(sanitizedPayload.coverUrl) ?? DEFAULT_COVER_BY_KIND[pack.packKind];
+    const statements: D1PreparedStatement[] = [];
+
+    if (pack.packKind === "VIDEO_CHANNEL") {
+      createdChannelId = randomId("fch");
+      const driveFolderId =
+        typeof sanitizedPayload.driveFolderId === "string" &&
+        sanitizedPayload.driveFolderId.trim()
+          ? sanitizedPayload.driveFolderId.trim()
+          : null;
+      statements.push(
+        db
+          .prepare(
+            `INSERT INTO family_channels (
+              id, family_id, channel_kind, title, cover_url, drive_folder_id, sort_order, created_at
+            ) VALUES (?1, ?2, 'VIDEOS', ?3, ?4, ?5, 0, ?6)`
+          )
+          .bind(
+            createdChannelId,
+            familyId,
+            pack.title,
+            coverUrl,
+            driveFolderId,
+            ts
+          )
+      );
+
+      const rawVideos = Array.isArray(sanitizedPayload.videos)
+        ? sanitizedPayload.videos
+        : [];
+      const entries =
+        rawVideos.length > 0
+          ? rawVideos
+          : sanitizedPayload.driveFileId || sanitizedPayload.streamUrl
+          ? [sanitizedPayload]
+          : [];
+
+      for (const rawEntry of entries) {
+        if (!rawEntry || typeof rawEntry !== "object") continue;
+        const entry = sanitizeSharePayload("VIDEO", rawEntry);
+        const itemId = randomId("fit");
+        const driveFileId =
+          typeof entry.driveFileId === "string" && entry.driveFileId.trim()
+            ? entry.driveFileId.trim()
+            : null;
+        const telegramFileId =
+          typeof entry.telegramFileId === "string" && entry.telegramFileId.trim()
+            ? entry.telegramFileId.trim()
+            : null;
+        const sourceMode = driveFileId
+          ? "GOOGLE_DRIVE"
+          : telegramFileId
+          ? "TELEGRAM_FILE"
+          : "BUILTIN";
+        const itemTitle =
+          typeof entry.title === "string" && entry.title.trim()
+            ? entry.title.trim()
+            : pack.title;
+        const itemCover = sanitizeSafeUrl(entry.coverUrl) ?? coverUrl;
+        const durationSec = Math.max(0, Math.round(Number(entry.durationSec) || 0));
+
+        createdItemIds.push(itemId);
+        statements.push(
+          db
+            .prepare(
+              `INSERT INTO family_items (
+                id, family_id, channel_id, item_kind, title, category, cover_url,
+                source_mode, drive_file_id, telegram_file_id, store_item_id,
+                mime_type, duration_sec, payload_json, created_at
+              ) VALUES (?1, ?2, ?3, 'VIDEO', ?4, ?5, ?6, ?7, ?8, ?9, NULL, ?10, ?11, ?12, ?13)`
+            )
+            .bind(
+              itemId,
+              familyId,
+              createdChannelId,
+              itemTitle,
+              pack.category,
+              itemCover,
+              sourceMode,
+              driveFileId,
+              telegramFileId,
+              typeof entry.mimeType === "string" && entry.mimeType
+                ? entry.mimeType
+                : "video/mp4",
+              durationSec,
+              JSON.stringify({ ...entry, ...sharedMeta }),
+              ts
+            )
+        );
+      }
+    } else {
+      const channelTitle =
+        typeof sanitizedPayload.channelTitle === "string"
+          ? sanitizedPayload.channelTitle.trim()
+          : "";
+      if (channelTitle) {
+        createdChannelId = randomId("fch");
+        const channelKind =
+          pack.packKind === "STORY"
+            ? "STORIES"
+            : pack.packKind === "GAME"
+            ? "GAMES"
+            : "VIDEOS";
+        statements.push(
+          db
+            .prepare(
+              `INSERT INTO family_channels (
+                id, family_id, channel_kind, title, cover_url, drive_folder_id, sort_order, created_at
+              ) VALUES (?1, ?2, ?3, ?4, ?5, NULL, 0, ?6)`
+            )
+            .bind(
+              createdChannelId,
+              familyId,
+              channelKind,
+              channelTitle,
+              coverUrl,
+              ts
+            )
+        );
+      }
+
+      const itemId = randomId("fit");
+      const driveFileId =
+        typeof sanitizedPayload.driveFileId === "string" &&
+        sanitizedPayload.driveFileId.trim()
+          ? sanitizedPayload.driveFileId.trim()
+          : null;
+      const telegramFileId =
+        typeof sanitizedPayload.telegramFileId === "string" &&
+        sanitizedPayload.telegramFileId.trim()
+          ? sanitizedPayload.telegramFileId.trim()
+          : null;
+      const sourceMode = driveFileId
+        ? "GOOGLE_DRIVE"
+        : telegramFileId
+        ? "TELEGRAM_FILE"
+        : "BUILTIN";
+      const mimeType =
+        typeof sanitizedPayload.mimeType === "string" && sanitizedPayload.mimeType
+          ? sanitizedPayload.mimeType
+          : pack.packKind === "STORY"
+          ? "application/json"
+          : pack.packKind === "GAME"
+          ? "text/html"
+          : "video/mp4";
+      const durationSec = Math.max(
+        0,
+        Math.round(Number(sanitizedPayload.durationSec) || 0)
+      );
+
+      createdItemIds.push(itemId);
+      statements.push(
+        db
+          .prepare(
+            `INSERT INTO family_items (
+              id, family_id, channel_id, item_kind, title, category, cover_url,
+              source_mode, drive_file_id, telegram_file_id, store_item_id,
+              mime_type, duration_sec, payload_json, created_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, ?11, ?12, ?13, ?14)`
+          )
+          .bind(
+            itemId,
+            familyId,
+            createdChannelId,
+            pack.packKind,
+            pack.title,
+            pack.category,
+            coverUrl,
+            sourceMode,
+            driveFileId,
+            telegramFileId,
+            mimeType,
+            durationSec,
+            JSON.stringify({ ...sanitizedPayload, ...sharedMeta }),
+            ts
+          )
+      );
+    }
+
+    for (const itemId of createdItemIds) {
+      for (const child of allFamilyChildren) {
+        const enabledFlag = targetIdSet.has(child.id) ? 1 : 0;
+        statements.push(
+          db
+            .prepare(
+              `INSERT INTO child_item_permissions (
+                family_id, child_id, item_source, item_id, enabled, updated_at
+              ) VALUES (?1, ?2, 'FAMILY', ?3, ?4, ?5)
+              ON CONFLICT(child_id, item_source, item_id) DO UPDATE SET
+                enabled = excluded.enabled,
+                updated_at = excluded.updated_at`
+            )
+            .bind(familyId, child.id, itemId, enabledFlag, ts)
+        );
+      }
+    }
+
+    for (const child of targetChildren) {
+      statements.push(
+        db
+          .prepare(
+            "UPDATE children SET updated_at = ?1 WHERE id = ?2 AND family_id = ?3"
+          )
+          .bind(ts, child.id, familyId)
+      );
+    }
+
+    if (statements.length > 0) {
+      await db.batch(statements);
+    }
+  }
+
+  return {
+    ok: true,
+    shareCode: pack.shareCode,
+    packKind: pack.packKind,
+    title: pack.title,
+    sharedBy: pack.creatorName,
+    isOfficial: false,
+    target: isAll ? "ALL" : targetChildren[0]?.id ?? targetChildIdOrAll,
+    affectedChildIds: targetChildren.map((c) => c.id),
+    createdChannelId,
+    createdItemIds,
+    addedTaskCount,
+  };
+}
+
+export async function submitSharePackForOfficialReview(
+  db: D1Database,
+  familyId: string,
+  shareId: string
+): Promise<FamilySharePack> {
+  await ensureStoreSchemaMigrated(db);
+  await assertFamilyExists(db, familyId);
+  const cleanId = String(shareId ?? "").trim();
+  if (!cleanId) {
+    throw new FamilyServiceError("bad_share_id", "معرّف الحزمة مطلوب");
+  }
+
+  const row = await db
+    .prepare(
+      `SELECT id, share_code, creator_family_id, creator_name, pack_kind,
+              title, category, payload_json, review_status, created_at
+       FROM family_share_packs
+       WHERE id = ?1 AND creator_family_id = ?2
+       LIMIT 1`
+    )
+    .bind(cleanId, familyId)
+    .first<FamilySharePackRow>();
+
+  if (!row) {
+    throw new FamilyServiceError(
+      "not_found",
+      "الحزمة غير موجودة أو لا تنتمي إلى هذه العائلة",
+      404
+    );
+  }
+
+  if (row.review_status === "APPROVED") {
+    return formatSharePackRow(row);
+  }
+
+  await db
+    .prepare(
+      "UPDATE family_share_packs SET review_status = 'PENDING_STORE' WHERE id = ?1 AND creator_family_id = ?2"
+    )
+    .bind(cleanId, familyId)
+    .run();
+
+  return formatSharePackRow({ ...row, review_status: "PENDING_STORE" });
+}
+
+export async function listPendingShareSubmissions(
+  telegramUserId: number | string,
+  env: Pick<Env, "DB" | "PLATFORM_OWNER_TELEGRAM_ID">
+): Promise<FamilySharePack[]> {
+  assertPlatformOwner(telegramUserId, env);
+  await ensureStoreSchemaMigrated(env.DB);
+
+  const res = await env.DB
+    .prepare(
+      `SELECT id, share_code, creator_family_id, creator_name, pack_kind,
+              title, category, payload_json, review_status, created_at
+       FROM family_share_packs
+       WHERE review_status = 'PENDING_STORE'
+       ORDER BY created_at ASC, rowid ASC`
+    )
+    .all<FamilySharePackRow>();
+
+  return (res.results || []).map(formatSharePackRow);
+}
+
+export async function reviewOfficialStoreSubmission(
+  telegramUserId: number | string,
+  env: Pick<Env, "DB" | "PLATFORM_OWNER_TELEGRAM_ID">,
+  shareId: string,
+  approve: boolean
+): Promise<{
+  ok: true;
+  shareId: string;
+  reviewStatus: ShareReviewStatus;
+  approved: boolean;
+  storeItemId: string | null;
+}> {
+  assertPlatformOwner(telegramUserId, env);
+  await ensureStoreSchemaMigrated(env.DB);
+
+  const cleanId = String(shareId ?? "").trim();
+  if (!cleanId) {
+    throw new FamilyServiceError("bad_share_id", "معرّف الحزمة مطلوب");
+  }
+
+  const row = await env.DB
+    .prepare(
+      `SELECT id, share_code, creator_family_id, creator_name, pack_kind,
+              title, category, payload_json, review_status, created_at
+       FROM family_share_packs
+       WHERE id = ?1
+       LIMIT 1`
+    )
+    .bind(cleanId)
+    .first<FamilySharePackRow>();
+
+  if (!row) {
+    throw new FamilyServiceError("not_found", "طلب المراجعة غير موجود", 404);
+  }
+
+  if (!approve) {
+    await env.DB
+      .prepare("UPDATE family_share_packs SET review_status = 'REJECTED' WHERE id = ?1")
+      .bind(cleanId)
+      .run();
+    return {
+      ok: true,
+      shareId: cleanId,
+      reviewStatus: "REJECTED",
+      approved: false,
+      storeItemId: null,
+    };
+  }
+
+  const rawPayload = safeJsonParse<Record<string, unknown>>(row.payload_json, {});
+  const payload = sanitizeSharePayload(row.pack_kind, rawPayload);
+  const sanitizedPayloadJson = JSON.stringify(payload);
+  const storeItemId = `community_${row.id}`;
+  const ts = nowIso();
+  const subtitle =
+    typeof payload.subtitle === "string" && payload.subtitle.trim()
+      ? payload.subtitle.trim()
+      : `مشاركة معتمدة من ${row.creator_name}`;
+  const description =
+    typeof payload.description === "string" ? payload.description.trim() : "";
+  const ageRange =
+    typeof payload.ageRange === "string" && payload.ageRange.trim()
+      ? payload.ageRange.trim()
+      : "٤–١٦ سنة";
+  const coverUrl =
+    sanitizeSafeUrl(payload.coverUrl) ?? DEFAULT_COVER_BY_KIND[row.pack_kind];
+  const driveFolderId =
+    typeof payload.driveFolderId === "string" && payload.driveFolderId.trim()
+      ? payload.driveFolderId.trim()
+      : null;
+  const driveFileId =
+    typeof payload.driveFileId === "string" && payload.driveFileId.trim()
+      ? payload.driveFileId.trim()
+      : null;
+  const builtinSlug =
+    typeof payload.slug === "string" && payload.slug.trim()
+      ? payload.slug.trim()
+      : null;
+  const sizeKb = Math.max(1, Math.round(Number(payload.sizeKb) || 30));
+
+  await env.DB.batch([
+    env.DB
+      .prepare(
+        `INSERT INTO store_catalog (
+          id, item_kind, title, subtitle, description, category, age_range,
+          cover_url, drive_folder_id, drive_file_id, builtin_slug,
+          payload_json, size_kb, is_official, is_published, created_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1, 1, ?14)
+        ON CONFLICT(id) DO UPDATE SET
+          item_kind = excluded.item_kind,
+          title = excluded.title,
+          subtitle = excluded.subtitle,
+          description = excluded.description,
+          category = excluded.category,
+          age_range = excluded.age_range,
+          cover_url = excluded.cover_url,
+          drive_folder_id = excluded.drive_folder_id,
+          drive_file_id = excluded.drive_file_id,
+          builtin_slug = excluded.builtin_slug,
+          payload_json = excluded.payload_json,
+          size_kb = excluded.size_kb,
+          is_official = 1,
+          is_published = 1`
+      )
+      .bind(
+        storeItemId,
+        row.pack_kind,
+        row.title,
+        subtitle,
+        description,
+        row.category,
+        ageRange,
+        coverUrl,
+        driveFolderId,
+        driveFileId,
+        builtinSlug,
+        sanitizedPayloadJson,
+        sizeKb,
+        ts
+      ),
+    env.DB
+      .prepare("UPDATE family_share_packs SET review_status = 'APPROVED', payload_json = ?2 WHERE id = ?1")
+      .bind(cleanId, sanitizedPayloadJson),
+  ]);
+
+  return {
+    ok: true,
+    shareId: cleanId,
+    reviewStatus: "APPROVED",
+    approved: true,
+    storeItemId,
   };
 }

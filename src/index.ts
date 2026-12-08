@@ -1,4 +1,5 @@
 import {
+  checkAndRecordRateLimit,
   riyadhNow,
   sha256Hex,
   timingSafeEqualHex,
@@ -10,17 +11,29 @@ import {
   computeFamilyMediaSig,
   confirmChildTaskToday,
   createChildProfile,
+  createFamilySharePack,
   deleteChildProfile,
   ensureFamilyForParent,
   FamilyServiceError,
   getFamilyChild,
+  getFamilySharePackByCode,
   handleKidRpcAction,
+  importFamilySharePack,
+  installStoreItem,
   linkKidDeviceByCode,
   listFamilyChannels,
   listFamilyChildren,
+  listFamilySharePacks,
+  listPendingShareSubmissions,
   listRecentChildEvents,
   listStoreAndFamilyLibraryForChild,
+  reviewOfficialStoreSubmission,
+  safeJsonParse,
+  sanitizeSafeUrl,
+  sanitizeSharePayload,
   setChildItemPermission,
+  submitSharePackForOfficialReview,
+  uninstallStoreItem,
   unlinkKidDevice,
   updateChildProfile,
 } from "./core/family-service";
@@ -198,9 +211,27 @@ export default {
     }
 
     try {
-      // 1. Public Health Check
+      // 1. Public Health Check & App Info
       if (path === "/api/health") {
         return json({ ok: true, service: "hadaiq-family-os", version: "2.0.0" });
+      }
+
+      if (path === "/api/public/app-info" && req.method === "GET") {
+        const githubRepo = (env.GITHUB_REPO || "").trim();
+        const repoBase = githubRepo
+          ? githubRepo.startsWith("https://") || githubRepo.startsWith("http://")
+            ? githubRepo.replace(/\/+$/, "")
+            : `https://github.com/${githubRepo.replace(/^\/+|\/+$/g, "")}`
+          : "";
+        const apkUrl = repoBase
+          ? `${repoBase}/releases/latest/download/hadaiq-kid.apk`
+          : "";
+        return json({
+          ok: true,
+          apkUrl,
+          githubRepo,
+          botUsername: (env.BOT_USERNAME || "hadaiq_home_bot").trim(),
+        });
       }
 
       // 2. Telegram Bot Webhook (`/tg/webhook`)
@@ -393,41 +424,68 @@ export default {
               drive_games_folder_id: famRow?.drive_games_folder_id ?? null,
             },
             children,
-            storeCatalog: (storeRes.results ?? []).map((s) => ({
-              id: s.id,
-              itemKind: s.item_kind,
-              item_kind: s.item_kind,
-              title: s.title,
-              subtitle: s.subtitle,
-              description: s.description,
-              category: s.category,
-              ageRange: s.age_range,
-              age_range: s.age_range,
-              coverUrl: s.cover_url,
-              cover_url: s.cover_url,
-              builtinSlug: s.builtin_slug,
-              builtin_slug: s.builtin_slug,
-              sizeKb: s.size_kb,
-              size_kb: s.size_kb,
-            })),
+            storeCatalog: (storeRes.results ?? []).map((s) => {
+              const safeCover = sanitizeSafeUrl(s.cover_url) ?? "/assets/art/nature.jpg";
+              const sanitizedPayload = sanitizeSharePayload(
+                s.item_kind,
+                safeJsonParse<Record<string, unknown>>(s.payload_json, {}),
+              );
+              return {
+                id: s.id,
+                itemKind: s.item_kind,
+                item_kind: s.item_kind,
+                title: s.title,
+                subtitle: s.subtitle,
+                description: s.description,
+                category: s.category,
+                ageRange: s.age_range,
+                age_range: s.age_range,
+                coverUrl: safeCover,
+                cover_url: safeCover,
+                builtinSlug: s.builtin_slug,
+                builtin_slug: s.builtin_slug,
+                payload: sanitizedPayload,
+                payload_json: JSON.stringify(sanitizedPayload),
+                sizeKb: s.size_kb,
+                size_kb: s.size_kb,
+                isOfficial: Number(s.is_official ?? 1) === 1,
+                is_official: Number(s.is_official ?? 1),
+              };
+            }),
             familyChannels: channels,
-            familyItems: (itemsRes.results ?? []).map((i) => ({
-              id: i.id,
-              channelId: i.channel_id,
-              channel_id: i.channel_id,
-              channelTitle: i.channel_title,
-              channel_title: i.channel_title,
-              itemKind: i.item_kind,
-              item_kind: i.item_kind,
-              title: i.title,
-              category: i.category,
-              coverUrl: i.cover_url,
-              cover_url: i.cover_url,
-              sourceMode: i.source_mode,
-              source_mode: i.source_mode,
-              createdAt: i.created_at,
-              created_at: i.created_at,
-            })),
+            familyItems: (itemsRes.results ?? []).map((i) => {
+              const safeCover = sanitizeSafeUrl(i.cover_url) ?? "/assets/art/nature.jpg";
+              const payload = sanitizeSharePayload(
+                i.item_kind,
+                safeJsonParse<Record<string, unknown>>(i.payload_json, {}),
+              );
+              const sharedBy =
+                typeof payload.sharedBy === "string" && payload.sharedBy.trim()
+                  ? payload.sharedBy.trim()
+                  : null;
+              return {
+                id: i.id,
+                channelId: i.channel_id,
+                channel_id: i.channel_id,
+                channelTitle: i.channel_title,
+                channel_title: i.channel_title,
+                itemKind: i.item_kind,
+                item_kind: i.item_kind,
+                title: i.title,
+                category: i.category,
+                coverUrl: safeCover,
+                cover_url: safeCover,
+                sourceMode: i.source_mode,
+                source_mode: i.source_mode,
+                payload,
+                sharedBy,
+                shared_by: sharedBy,
+                isOfficial: false,
+                is_official: 0,
+                createdAt: i.created_at,
+                created_at: i.created_at,
+              };
+            }),
             kidAppUrl: `${appOrigin}/kid/`,
           });
         }
@@ -549,6 +607,112 @@ export default {
           return json({ ok: true });
         }
 
+        // POST /api/parent/store/install
+        if (path === "/api/parent/store/install" && req.method === "POST") {
+          const body = (await req.json().catch(() => ({}))) as any;
+          const itemId = String(body.itemId ?? "").trim();
+          const target = String(body.target ?? body.childId ?? "").trim();
+          if (!itemId || !target) {
+            return errJson(400, "BAD_REQUEST", "معرّف العنصر والهدف مطلوبان.");
+          }
+          const enabled = body.enabled === undefined ? true : Boolean(body.enabled);
+          const result = enabled
+            ? await installStoreItem(env.DB, parent.familyId, itemId, target)
+            : await uninstallStoreItem(env.DB, parent.familyId, itemId, target);
+          return json(result);
+        }
+
+        // GET /api/parent/shares (list own share packs or preview by ?code=)
+        if (path === "/api/parent/shares" && req.method === "GET") {
+          const code = url.searchParams.get("code")?.trim();
+          if (code) {
+            const rl = await checkAndRecordRateLimit(
+              env.DB,
+              `share_lookup:${parent.familyId}`,
+              20,
+              600,
+            );
+            if (!rl.allowed) {
+              return errJson(
+                429,
+                "RATE_LIMITED",
+                "محاولات كثيرة للبحث عن رموز المشاركة، يرجى الانتظار بضع دقائق.",
+              );
+            }
+            const pack = await getFamilySharePackByCode(env.DB, code);
+            return json({ ok: true, pack });
+          }
+          const shares = await listFamilySharePacks(env.DB, parent.familyId);
+          return json({ ok: true, shares });
+        }
+
+        // POST /api/parent/shares (create share pack or submit for official store review)
+        if (path === "/api/parent/shares" && req.method === "POST") {
+          const body = (await req.json().catch(() => ({}))) as any;
+          const action = String(body.action ?? "").trim().toLowerCase();
+          if (
+            action === "submit_review" ||
+            action === "submit" ||
+            (body.shareId && !body.packKind && !body.pack_kind)
+          ) {
+            const pack = await submitSharePackForOfficialReview(
+              env.DB,
+              parent.familyId,
+              String(body.shareId ?? ""),
+            );
+            return json({ ok: true, pack });
+          }
+
+          let pack = await createFamilySharePack(
+            env.DB,
+            parent.familyId,
+            parent.displayName,
+            {
+              packKind: body.packKind ?? body.pack_kind,
+              title: String(body.title ?? ""),
+              category: body.category ? String(body.category) : undefined,
+              payload:
+                body.payload && typeof body.payload === "object" && !Array.isArray(body.payload)
+                  ? body.payload
+                  : {},
+            },
+          );
+          if (body.submitForReview === true) {
+            pack = await submitSharePackForOfficialReview(env.DB, parent.familyId, pack.id);
+          }
+          return json({ ok: true, pack });
+        }
+
+        // POST /api/parent/shares/import
+        if (path === "/api/parent/shares/import" && req.method === "POST") {
+          const body = (await req.json().catch(() => ({}))) as any;
+          const shareCode = String(body.shareCode ?? body.code ?? "").trim();
+          const target = String(body.target ?? body.childId ?? "").trim();
+          if (!shareCode || !target) {
+            return errJson(400, "BAD_REQUEST", "رمز المشاركة والهدف مطلوبان.");
+          }
+          const rl = await checkAndRecordRateLimit(
+            env.DB,
+            `share_lookup:${parent.familyId}`,
+            20,
+            600,
+          );
+          if (!rl.allowed) {
+            return errJson(
+              429,
+              "RATE_LIMITED",
+              "محاولات كثيرة لاستيراد رموز المشاركة، يرجى الانتظار بضع دقائق.",
+            );
+          }
+          const imported = await importFamilySharePack(
+            env.DB,
+            parent.familyId,
+            shareCode,
+            target,
+          );
+          return json(imported);
+        }
+
         // POST /api/parent/drive-sync
         if (path === "/api/parent/drive-sync" && req.method === "POST") {
           const body = (await req.json().catch(() => ({}))) as any;
@@ -634,6 +798,27 @@ export default {
         });
         const prof = await configureHadaiqBotProfile(env.TELEGRAM_BOT_TOKEN, appOrigin);
         return json({ ok: true, webhook: wh.ok, profile: prof });
+      }
+
+      // 7B. Platform Owner Official Store Submission Review (`GET /api/admin/shares/pending`, `POST /api/admin/shares/review`)
+      if (path === "/api/admin/shares/pending" && req.method === "GET") {
+        const parentOrErr = await authenticateParent(req, env);
+        if (parentOrErr instanceof Response) return parentOrErr;
+        const submissions = await listPendingShareSubmissions(parentOrErr.telegramUserId, env);
+        return json({ ok: true, submissions });
+      }
+
+      if (path === "/api/admin/shares/review" && req.method === "POST") {
+        const parentOrErr = await authenticateParent(req, env);
+        if (parentOrErr instanceof Response) return parentOrErr;
+        const body = (await req.json().catch(() => ({}))) as any;
+        const res = await reviewOfficialStoreSubmission(
+          parentOrErr.telegramUserId,
+          env,
+          String(body.shareId ?? ""),
+          Boolean(body.approve),
+        );
+        return json(res);
       }
 
       // 8. Static Assets (`/`, `/kid/*`, `/parent/*`, `/sw.js`, `/assets/*`)

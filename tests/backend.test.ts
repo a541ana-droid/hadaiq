@@ -1,7 +1,10 @@
 import { Database } from "bun:sqlite";
+import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
+import worker from "../src/index";
+import type { Env } from "../src/types";
 import {
   checkAndRecordRateLimit,
   generateChildId,
@@ -19,14 +22,25 @@ import {
   buildChildConfigPayload,
   confirmChildTaskToday,
   createChildProfile,
+  createFamilySharePack,
   deleteChildProfile,
   ensureFamilyForParent,
   getFamilyChild,
+  getFamilySharePackByCode,
   handleKidRpcAction,
+  importFamilySharePack,
+  installStoreItem,
   linkKidDeviceByCode,
   listFamilyChildren,
+  listFamilySharePacks,
+  listPendingShareSubmissions,
   listStoreAndFamilyLibraryForChild,
+  reviewOfficialStoreSubmission,
+  sanitizeSafeUrl,
+  sanitizeSharePayload,
   setChildItemPermission,
+  submitSharePackForOfficialReview,
+  uninstallStoreItem,
   unlinkKidDevice,
   updateChildProfile,
 } from "../src/core/family-service";
@@ -41,6 +55,10 @@ const SCHEMA_SQL = readFileSync(
   join(import.meta.dir, "..", "db", "schema.sql"),
   "utf8"
 );
+const MIGRATION_0002_SQL = readFileSync(
+  join(import.meta.dir, "..", "db", "0002_store_packs_and_sharing.sql"),
+  "utf8"
+);
 
 const TEST_ENV = {
   OFFICIAL_STORE_VIDEOS_FOLDER_ID: "1OfficialHadaiqVideosFolderId0001",
@@ -49,10 +67,10 @@ const TEST_ENV = {
 /**
  * Lightweight Cloudflare D1Database adapter backed by in-memory `bun:sqlite`.
  */
-function createInMemoryD1(): { db: D1Database; raw: Database } {
+function createInMemoryD1(initialSql = SCHEMA_SQL): { db: D1Database; raw: Database } {
   const sqlite = new Database(":memory:");
   sqlite.exec("PRAGMA foreign_keys = ON;");
-  sqlite.exec(SCHEMA_SQL);
+  sqlite.exec(initialSql);
 
   function createPrepared(sql: string, boundValues: unknown[] = []): D1PreparedStatement {
     const normalizedBound = boundValues.map((v) =>
@@ -252,27 +270,59 @@ describe("Hadaiq Backend Core, Multi-Family ACL & Android-Compatible Kid RPC", (
     expect((await checkAndRecordRateLimit(db, "pin:ip2", 2, 300)).allowed).toBe(true);
   });
 
-  test("2. Official Arabic store seeder is idempotent and populates 3 stories, 4 games, and 3 video channels", async () => {
+  test("2. Official Arabic store seeder is idempotent and populates 3 stories, 4 games, 3 video channels, and 3 task packs", async () => {
     const { db, raw } = createInMemoryD1();
     await ensureOfficialStoreSeeded(db, TEST_ENV);
     await ensureOfficialStoreSeeded(db, TEST_ENV);
 
     const rows = raw
-      .query("SELECT id, item_kind, title, cover_url, builtin_slug, drive_folder_id, payload_json FROM store_catalog ORDER BY id ASC")
+      .query("SELECT id, item_kind, title, category, age_range, cover_url, builtin_slug, drive_folder_id, payload_json, is_official FROM store_catalog ORDER BY id ASC")
       .all() as Array<{
       id: string;
       item_kind: string;
       title: string;
+      category: string;
+      age_range: string;
       cover_url: string;
       builtin_slug: string | null;
       drive_folder_id: string | null;
       payload_json: string;
+      is_official: number;
     }>;
 
-    expect(rows.length).toBe(10);
+    expect(rows.length).toBe(13);
     expect(rows.filter((r) => r.item_kind === "STORY").length).toBe(3);
     expect(rows.filter((r) => r.item_kind === "GAME").length).toBe(4);
     expect(rows.filter((r) => r.item_kind === "VIDEO_CHANNEL").length).toBe(3);
+    expect(rows.filter((r) => r.item_kind === "TASK_PACK").length).toBe(3);
+    expect(rows.every((r) => r.is_official === 1)).toBe(true);
+
+    const azkarPack = rows.find((r) => r.id === "pack_tasks_azkar")!;
+    expect(azkarPack.title).toBe("باقة الأذكار والعبادات اليومية");
+    expect(azkarPack.category).toBe("قيم وعبادات");
+    expect(azkarPack.age_range).toBe("٤–١٦ سنة");
+    const azkarTasks = JSON.parse(azkarPack.payload_json).tasks;
+    expect(Array.isArray(azkarTasks)).toBe(true);
+    expect(azkarTasks.length).toBeGreaterThanOrEqual(4);
+    expect(azkarTasks[0]).toHaveProperty("id");
+    expect(azkarTasks[0]).toHaveProperty("title");
+    expect(azkarTasks[0]).toHaveProperty("icon");
+    expect(azkarTasks[0]).toHaveProperty("days");
+
+    const routinePack = rows.find((r) => r.id === "pack_tasks_routine")!;
+    expect(routinePack.title).toBe("باقة التنظيم والاعتماد على النفس");
+    expect(routinePack.category).toBe("مهارات حياتية");
+    expect(routinePack.age_range).toBe("٦–١٤ سنة");
+
+    const knowledgePack = rows.find((r) => r.id === "pack_tasks_knowledge")!;
+    expect(knowledgePack.title).toBe("باقة القراءة والتعلم الذاتي");
+    expect(knowledgePack.category).toBe("علم ومعرفة");
+    expect(knowledgePack.age_range).toBe("٨–١٦ سنة");
+
+    // Zero emojis across all TASK_PACK texts
+    for (const pack of [azkarPack, routinePack, knowledgePack]) {
+      expect(/[\u{1F300}-\u{1FAFF}]/u.test(pack.title + pack.payload_json)).toBe(false);
+    }
 
     const seedStory = rows.find((r) => r.id === "story_seed_journey")!;
     expect(seedStory.title).toBe("رحلة البذرة");
@@ -788,5 +838,636 @@ describe("Hadaiq Backend Core, Multi-Family ACL & Android-Compatible Kid RPC", (
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+
+  test("8. Idempotent SQL migration 0002 & runtime migration preserve existing store_catalog rows and unlock TASK_PACK", async () => {
+    const LEGACY_SCHEMA = SCHEMA_SQL.replace(
+      "CHECK (item_kind IN ('GAME', 'STORY', 'VIDEO_CHANNEL', 'VIDEO', 'TASK_PACK'))",
+      "CHECK (item_kind IN ('GAME', 'STORY', 'VIDEO_CHANNEL', 'VIDEO'))"
+    ).replace(/-- 14\. FAMILY_SHARE_PACKS[\s\S]*$/m, "");
+
+    const { db, raw } = createInMemoryD1(LEGACY_SCHEMA);
+    raw
+      .query(
+        `INSERT INTO store_catalog (
+          id, item_kind, title, subtitle, description, category, age_range,
+          cover_url, payload_json, size_kb, is_official, is_published, created_at
+        ) VALUES ('legacy_custom_story', 'STORY', 'قصة محفوظة', '', '', 'قصص', '٤–٩ سنوات', '/assets/art/stories.jpg', '{}', 20, 1, 1, '2026-12-01T00:00:00.000Z')`
+      )
+      .run();
+
+    // Legacy CHECK constraint rejects TASK_PACK before migration
+    expect(() =>
+      raw
+        .query(
+          `INSERT INTO store_catalog (
+            id, item_kind, title, cover_url, created_at
+          ) VALUES ('bad_before_mig', 'TASK_PACK', 'تست', '/assets/art/garden.jpg', '2026-12-01T00:00:00.000Z')`
+        )
+        .run()
+    ).toThrow();
+
+    // Run 0002 migration SQL twice for idempotency
+    raw.exec(MIGRATION_0002_SQL);
+    raw.exec(MIGRATION_0002_SQL);
+
+    await ensureOfficialStoreSeeded(db, TEST_ENV);
+
+    const preserved = raw
+      .query("SELECT id, title FROM store_catalog WHERE id = 'legacy_custom_story'")
+      .get() as { id: string; title: string } | null;
+    expect(preserved).toEqual({ id: "legacy_custom_story", title: "قصة محفوظة" });
+
+    const total = raw.query("SELECT COUNT(*) AS cnt FROM store_catalog").get() as { cnt: number };
+    expect(total.cnt).toBe(14);
+
+    // Also verify runtime auto-migration helper handles unmigrated legacy D1 directly
+    const legacyRuntime = createInMemoryD1(LEGACY_SCHEMA);
+    legacyRuntime.raw
+      .query(
+        `INSERT INTO store_catalog (
+          id, item_kind, title, cover_url, created_at
+        ) VALUES ('legacy_runtime_row', 'GAME', 'لعبة سابقة', '/assets/art/drawing.jpg', '2026-12-01T00:00:00.000Z')`
+      )
+      .run();
+    await ensureOfficialStoreSeeded(legacyRuntime.db, TEST_ENV);
+    const runtimePreserved = legacyRuntime.raw
+      .query("SELECT id FROM store_catalog WHERE id = 'legacy_runtime_row'")
+      .get() as { id: string } | null;
+    expect(runtimePreserved?.id).toBe("legacy_runtime_row");
+    const shareTable = legacyRuntime.raw
+      .query("SELECT name FROM sqlite_master WHERE type='table' AND name='family_share_packs'")
+      .get() as { name: string } | null;
+    expect(shareTable?.name).toBe("family_share_packs");
+  });
+
+  test("9. Store TASK_PACK install/uninstall to ALL children or single child is idempotent and preserves confirmed history", async () => {
+    const { db } = createInMemoryD1();
+    const fam = await ensureFamilyForParent(db, TEST_ENV, {
+      id: 71001,
+      first_name: "أبو زيد",
+    });
+    const [child1] = await listFamilyChildren(db, fam.familyId);
+    const child2 = await createChildProfile(db, fam.familyId, { name: "زيد" });
+
+    // Confirm starter task on child1 before installing TASK_PACK
+    await confirmChildTaskToday(db, fam.familyId, child1.id, "bed", true);
+
+    // Install official TASK_PACK to ALL children
+    const installAll = await installStoreItem(db, fam.familyId, "pack_tasks_azkar", "ALL");
+    expect(installAll.ok).toBe(true);
+    expect(installAll.itemKind).toBe("TASK_PACK");
+    expect(installAll.target).toBe("ALL");
+    expect(installAll.affectedChildIds).toEqual([child1.id, child2.id]);
+    expect(installAll.addedTaskCount).toBe(10); // 5 tasks * 2 children
+
+    const c1After = await getFamilyChild(db, fam.familyId, child1.id);
+    const c2After = await getFamilyChild(db, fam.familyId, child2.id);
+    expect(c1After.tasks.length).toBe(9); // 4 starter + 5 azkar
+    expect(c2After.tasks.length).toBe(9);
+    expect(c1After.todayConfirmedTasks).toContain("bed");
+
+    // Re-install same pack on child1 -> idempotent (0 duplicates)
+    const reinstallOne = await installStoreItem(db, fam.familyId, "pack_tasks_azkar", child1.id);
+    expect(reinstallOne.addedTaskCount).toBe(0);
+    expect((await getFamilyChild(db, fam.familyId, child1.id)).tasks.length).toBe(9);
+
+    // Confirm a task from the pack, then uninstall ONLY for child1 -> permission disabled, confirmed history kept
+    await confirmChildTaskToday(db, fam.familyId, child1.id, "azkar_salah", true);
+    await uninstallStoreItem(db, fam.familyId, "pack_tasks_azkar", child1.id);
+
+    const libC1 = await listStoreAndFamilyLibraryForChild(db, fam.familyId, child1.id);
+    const libC2 = await listStoreAndFamilyLibraryForChild(db, fam.familyId, child2.id);
+    expect(libC1.storeItems.find((i) => i.id === "pack_tasks_azkar")?.enabled).toBe(false);
+    expect(libC2.storeItems.find((i) => i.id === "pack_tasks_azkar")?.enabled).toBe(true);
+
+    const c1Final = await getFamilyChild(db, fam.familyId, child1.id);
+    expect(c1Final.todayConfirmedTasks).toEqual(["bed", "azkar_salah"]);
+  });
+
+  test("10. Decentralized family_share_packs cross-family import (isOfficial: false) & strict PLATFORM_OWNER_TELEGRAM_ID review", async () => {
+    const { db } = createInMemoryD1();
+    const famA = await ensureFamilyForParent(db, TEST_ENV, {
+      id: 72001,
+      first_name: "أم سارة",
+    });
+    const famB = await ensureFamilyForParent(db, TEST_ENV, {
+      id: 72002,
+      first_name: "أبو خالد",
+    });
+    const [bChild1] = await listFamilyChildren(db, famB.familyId);
+    const bChild2 = await createChildProfile(db, famB.familyId, { name: "خالد" });
+
+    // Parent A creates TASK_PACK and VIDEO_CHANNEL share packs
+    const taskShare = await createFamilySharePack(db, famA.familyId, "أم سارة", {
+      packKind: "TASK_PACK",
+      title: "باقة آداب الاستئذان",
+      category: "آداب وسلوك",
+      payload: {
+        tasks: [
+          {
+            id: "adab_knock",
+            title: "الاستئذان قبل دخول الغرف",
+            icon: "help",
+            days: ["sat", "sun", "mon", "tue", "wed", "thu", "fri"],
+          },
+        ],
+      },
+    });
+    expect(taskShare.shareCode).toMatch(/^HDQ-[A-Z0-9]{8}$/);
+    expect(taskShare.isOfficial).toBe(false);
+    expect(taskShare.sharedBy).toBe("أم سارة");
+    expect(taskShare.reviewStatus).toBe("PRIVATE");
+
+    const chanShare = await createFamilySharePack(db, famA.familyId, "أم سارة", {
+      packKind: "VIDEO_CHANNEL",
+      title: "قناة الحرف اليدوية الهادئة",
+      category: "فنون ومهارات",
+      payload: {
+        coverUrl: "/assets/art/drawing.jpg",
+        videos: [
+          {
+            id: "craft_v1",
+            title: "صنع فانوس ورقي",
+            driveFileId: "1ShareChannelDriveVideo0001",
+            durationSec: 180,
+          },
+        ],
+      },
+    });
+
+    // Preview by code always marks isOfficial: false, sharedBy, and omits creatorFamilyId
+    const preview = await getFamilySharePackByCode(db, taskShare.shareCode.toLowerCase());
+    expect(preview.id).toBe(taskShare.id);
+    expect(preview.isOfficial).toBe(false);
+    expect(preview.sharedBy).toBe("أم سارة");
+    expect("creatorFamilyId" in preview).toBe(false);
+
+    // Parent B imports TASK_PACK ONLY for bChild1
+    const importedTaskRes = await importFamilySharePack(
+      db,
+      famB.familyId,
+      taskShare.shareCode,
+      bChild1.id
+    );
+    expect(importedTaskRes.isOfficial).toBe(false);
+    expect(importedTaskRes.sharedBy).toBe("أم سارة");
+    expect(importedTaskRes.addedTaskCount).toBe(1);
+    expect((await getFamilyChild(db, famB.familyId, bChild1.id)).tasks.some((t) => t.id === "adab_knock")).toBe(true);
+    expect((await getFamilyChild(db, famB.familyId, bChild2.id)).tasks.some((t) => t.id === "adab_knock")).toBe(false);
+
+    // Parent B imports VIDEO_CHANNEL for bChild1 ONLY -> bChild2 must NOT see it!
+    const importedChanRes = await importFamilySharePack(
+      db,
+      famB.familyId,
+      chanShare.shareCode,
+      bChild1.id
+    );
+    expect(importedChanRes.isOfficial).toBe(false);
+    expect(importedChanRes.sharedBy).toBe("أم سارة");
+    expect(importedChanRes.createdChannelId).toBeTruthy();
+    expect(importedChanRes.createdItemIds.length).toBe(1);
+
+    const b1Lib = await listStoreAndFamilyLibraryForChild(db, famB.familyId, bChild1.id);
+    const b2Lib = await listStoreAndFamilyLibraryForChild(db, famB.familyId, bChild2.id);
+    const b1Imported = b1Lib.familyItems.find((i) => i.id === importedChanRes.createdItemIds[0]);
+    const b2Imported = b2Lib.familyItems.find((i) => i.id === importedChanRes.createdItemIds[0]);
+    expect(b1Imported?.enabled).toBe(true);
+    expect(b1Imported?.isOfficial).toBe(false);
+    expect(b1Imported?.sharedBy).toBe("أم سارة");
+    expect(b2Imported?.enabled).toBe(false);
+
+    // Cross-family review submission rejected
+    await expect(
+      submitSharePackForOfficialReview(db, famB.familyId, taskShare.id)
+    ).rejects.toBeInstanceOf(FamilyServiceError);
+
+    // Creator submits for official store review
+    const submitted = await submitSharePackForOfficialReview(db, famA.familyId, taskShare.id);
+    expect(submitted.reviewStatus).toBe("PENDING_STORE");
+
+    const ownerEnv = {
+      DB: db,
+      PLATFORM_OWNER_TELEGRAM_ID: "5538711083",
+    };
+
+    // Non-owner (Parent A, Parent B, or blank) strictly blocked from reviewing
+    await expect(
+      reviewOfficialStoreSubmission(72001, ownerEnv, taskShare.id, true)
+    ).rejects.toMatchObject({ code: "OWNER_ONLY", status: 403 });
+    await expect(
+      reviewOfficialStoreSubmission(72002, ownerEnv, taskShare.id, true)
+    ).rejects.toMatchObject({ code: "OWNER_ONLY", status: 403 });
+    await expect(
+      reviewOfficialStoreSubmission("", ownerEnv, taskShare.id, true)
+    ).rejects.toMatchObject({ code: "OWNER_ONLY", status: 403 });
+
+    const pendingForOwner = await listPendingShareSubmissions("5538711083", ownerEnv);
+    expect(pendingForOwner.map((p) => p.id)).toEqual([taskShare.id]);
+
+    // Platform owner approves taskShare -> promoted to official store_catalog
+    const approved = await reviewOfficialStoreSubmission(5538711083, ownerEnv, taskShare.id, true);
+    expect(approved).toMatchObject({
+      ok: true,
+      shareId: taskShare.id,
+      reviewStatus: "APPROVED",
+      approved: true,
+    });
+    expect(approved.storeItemId).toBeTruthy();
+
+    const famAShares = await listFamilySharePacks(db, famA.familyId);
+    expect(famAShares.find((s) => s.id === taskShare.id)?.reviewStatus).toBe("APPROVED");
+
+    // Any family can now install the approved community TASK_PACK from official store
+    const installPromoted = await installStoreItem(db, famB.familyId, approved.storeItemId!, bChild2.id);
+    expect(installPromoted.addedTaskCount).toBe(1);
+    expect((await getFamilyChild(db, famB.familyId, bChild2.id)).tasks.some((t) => t.id === "adab_knock")).toBe(true);
+
+    // Platform owner rejects chanShare
+    await submitSharePackForOfficialReview(db, famA.familyId, chanShare.id);
+    const rejected = await reviewOfficialStoreSubmission("5538711083", ownerEnv, chanShare.id, false);
+    expect(rejected).toEqual({
+      ok: true,
+      shareId: chanShare.id,
+      reviewStatus: "REJECTED",
+      approved: false,
+      storeItemId: null,
+    });
+  });
+
+  test("11. Worker HTTP routes: /api/public/app-info, /api/parent/store/install, /api/parent/shares, and /api/admin/shares/review", async () => {
+    const { db } = createInMemoryD1();
+    const botToken = "999111222:SYNTHETIC_HADAIQ_BACKEND_HTTP_TEST";
+    const signInit = (userId: number, firstName: string) => {
+      const authDate = Math.floor(Date.now() / 1000);
+      const user = JSON.stringify({ id: userId, first_name: firstName });
+      const secret = createHmac("sha256", "WebAppData").update(botToken).digest();
+      const hash = createHmac("sha256", secret)
+        .update(`auth_date=${authDate}\nuser=${user}`)
+        .digest("hex");
+      return `auth_date=${authDate}&user=${encodeURIComponent(user)}&hash=${hash}`;
+    };
+
+    const makeWorkerEnv = (githubRepo = ""): Env => ({
+      DB: db,
+      AI: { async run() { return { response: "{}" }; } } as any,
+      ASSETS: { async fetch() { return new Response("Not Found", { status: 404 }); } } as any,
+      BOT_USERNAME: "hadaiq_home_bot",
+      PLATFORM_OWNER_TELEGRAM_ID: "5538711083",
+      OFFICIAL_STORE_VIDEOS_FOLDER_ID: TEST_ENV.OFFICIAL_STORE_VIDEOS_FOLDER_ID,
+      OFFICIAL_STORE_INDEX_FOLDER_ID: "1IdxFolder0001",
+      TELEGRAM_BOT_TOKEN: botToken,
+      TELEGRAM_WEBHOOK_SECRET: "wh_secret_123",
+      GITHUB_REPO: githubRepo,
+    });
+
+    const callApi = async (
+      path: string,
+      method = "GET",
+      body?: unknown,
+      initData?: string,
+      envOverride?: Env
+    ) => {
+      const res = await worker.fetch(
+        new Request(`https://hadaiq.example${path}`, {
+          method,
+          headers: {
+            ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+            ...(initData ? { "X-Telegram-Init-Data": initData } : {}),
+          },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        }),
+        envOverride ?? makeWorkerEnv("abdulrahman/hadaiq"),
+        { waitUntil() {}, passThroughOnException() {} } as any
+      );
+      return { status: res.status, data: (await res.json()) as any };
+    };
+
+    // Public app-info (empty vs configured GITHUB_REPO)
+    const emptyInfo = await callApi("/api/public/app-info", "GET", undefined, undefined, makeWorkerEnv(""));
+    expect(emptyInfo.status).toBe(200);
+    expect(emptyInfo.data).toMatchObject({
+      ok: true,
+      apkUrl: "",
+      githubRepo: "",
+      botUsername: "hadaiq_home_bot",
+    });
+
+    const configuredInfo = await callApi("/api/public/app-info");
+    expect(configuredInfo.status).toBe(200);
+    expect(configuredInfo.data).toMatchObject({
+      ok: true,
+      apkUrl: "https://github.com/abdulrahman/hadaiq/releases/latest/download/hadaiq-kid.apk",
+      githubRepo: "abdulrahman/hadaiq",
+      botUsername: "hadaiq_home_bot",
+    });
+
+    const ownerInit = signInit(5538711083, "عبدالرحمن");
+    const otherInit = signInit(888111222, "سالم");
+
+    // Bootstrap other parent + create a 2nd child + install pack via /api/parent/store/install
+    const bootOther = await callApi("/api/parent/bootstrap", "GET", undefined, otherInit);
+    expect(bootOther.status).toBe(200);
+    expect(bootOther.data.storeCatalog.length).toBe(13);
+
+    await callApi("/api/parent/children", "POST", { name: "يوسف" }, otherInit);
+    const installRes = await callApi(
+      "/api/parent/store/install",
+      "POST",
+      { itemId: "pack_tasks_routine", target: "ALL", enabled: true },
+      otherInit
+    );
+    expect(installRes.status).toBe(200);
+    expect(installRes.data.affectedChildIds.length).toBe(2);
+    expect(installRes.data.addedTaskCount).toBe(10);
+
+    // Other parent creates a share pack & submits for official review
+    const createdShare = await callApi(
+      "/api/parent/shares",
+      "POST",
+      {
+        packKind: "STORY",
+        title: "حكاية النحلة العاملة",
+        category: "طبيعة",
+        payload: {
+          coverUrl: "/assets/art/nature.jpg",
+          pages: [{ img: "/assets/art/nature.jpg", text: "نحلةٌ نشيطةٌ تجمعُ الرحيق." }],
+        },
+      },
+      otherInit
+    );
+    expect(createdShare.status).toBe(200);
+    const shareId = createdShare.data.pack.id as string;
+    const shareCode = createdShare.data.pack.shareCode as string;
+
+    const submitRes = await callApi(
+      "/api/parent/shares",
+      "POST",
+      { action: "submit_review", shareId },
+      otherInit
+    );
+    expect(submitRes.status).toBe(200);
+    expect(submitRes.data.pack.reviewStatus).toBe("PENDING_STORE");
+
+    // Owner previews by ?code= and imports into own family
+    const previewRes = await callApi(
+      `/api/parent/shares?code=${encodeURIComponent(shareCode)}`,
+      "GET",
+      undefined,
+      ownerInit
+    );
+    expect(previewRes.status).toBe(200);
+    expect(previewRes.data.pack.isOfficial).toBe(false);
+    expect(previewRes.data.pack.sharedBy).toBe("سالم");
+
+    const importRes = await callApi(
+      "/api/parent/shares/import",
+      "POST",
+      { shareCode, target: "ALL" },
+      ownerInit
+    );
+    expect(importRes.status).toBe(200);
+    expect(importRes.data.isOfficial).toBe(false);
+    expect(importRes.data.sharedBy).toBe("سالم");
+
+    // Non-owner cannot approve via /api/admin/shares/review
+    const forbiddenReview = await callApi(
+      "/api/admin/shares/review",
+      "POST",
+      { shareId, approve: true },
+      otherInit
+    );
+    expect(forbiddenReview.status).toBe(403);
+    expect(forbiddenReview.data.error).toBe("OWNER_ONLY");
+
+    // Platform owner approves via /api/admin/shares/review
+    const approvedReview = await callApi(
+      "/api/admin/shares/review",
+      "POST",
+      { shareId, approve: true },
+      ownerInit
+    );
+    expect(approvedReview.status).toBe(200);
+    expect(approvedReview.data.reviewStatus).toBe("APPROVED");
+
+    const bootAfter = await callApi("/api/parent/bootstrap", "GET", undefined, otherInit);
+    expect(bootAfter.data.storeCatalog.some((s: any) => s.id === approvedReview.data.storeItemId && s.isOfficial === true)).toBe(true);
+  });
+
+  test("12. Security hardening: share URL XSS stripping, legacy DB payload sanitization, public preview omission, and 429 share enumeration rate limit", async () => {
+    const { db, raw } = createInMemoryD1();
+    const botToken = "999111222:SYNTHETIC_HADAIQ_SECURITY_TEST";
+    const signInit = (userId: number, firstName: string) => {
+      const authDate = Math.floor(Date.now() / 1000);
+      const user = JSON.stringify({ id: userId, first_name: firstName });
+      const secret = createHmac("sha256", "WebAppData").update(botToken).digest();
+      const hash = createHmac("sha256", secret)
+        .update(`auth_date=${authDate}\nuser=${user}`)
+        .digest("hex");
+      return `auth_date=${authDate}&user=${encodeURIComponent(user)}&hash=${hash}`;
+    };
+
+    // 1. Strict sanitizeSafeUrl checks
+    expect(sanitizeSafeUrl("/assets/art/nature.jpg")).toBe("/assets/art/nature.jpg");
+    expect(sanitizeSafeUrl("/assets/art/sea.jpg#visual-clip-sea")).toBe("/assets/art/sea.jpg#visual-clip-sea");
+    expect(sanitizeSafeUrl("/drive/v3/files/1AbCdEfGhIjK?alt=media")).toBe("/drive/v3/files/1AbCdEfGhIjK?alt=media");
+    expect(sanitizeSafeUrl("/api/media/family/fit_123?sig=abc")).toBe("/api/media/family/fit_123?sig=abc");
+    expect(sanitizeSafeUrl("https://drive.google.com/file/d/1FileIdAbCdEfGhIjKlMnOpQr/preview")).toBe(
+      "https://drive.google.com/file/d/1FileIdAbCdEfGhIjKlMnOpQr/preview"
+    );
+
+    const maliciousUrls = [
+      "javascript:alert(1)",
+      "  JavaScript:alert(document.cookie)",
+      "java\tscript:alert(1)",
+      "data:text/html,<script>alert(1)</script>",
+      "vbscript:msgbox(1)",
+      "file:///etc/passwd",
+      "http://evil.example/video.mp4",
+      "//evil.example/xss.js",
+      "/\\evil.example",
+      "/assets\\..\\secret",
+      "/assets/art/nature.jpg\n",
+      "https://user:pass@evil.example/game.html",
+      "https://evil.example\\@good.example/game.html",
+    ];
+    for (const bad of maliciousUrls) {
+      expect(sanitizeSafeUrl(bad)).toBeNull();
+    }
+
+    const famA = await ensureFamilyForParent(db, TEST_ENV, { id: 81001, first_name: "أم فيصل" });
+    const famB = await ensureFamilyForParent(db, TEST_ENV, { id: 81002, first_name: "أبو زيد" });
+    const [bChild] = await listFamilyChildren(db, famB.familyId);
+
+    // 2. createFamilySharePack strips javascript:/data: URLs across GAME, STORY, VIDEO_CHANNEL
+    const xssGame = await createFamilySharePack(db, famA.familyId, "أم فيصل", {
+      packKind: "GAME",
+      title: "لعبة ملوثة",
+      payload: {
+        coverUrl: "javascript:alert('cover')",
+        htmlUrl: "javascript:alert('html')",
+        gameUrl: "data:text/html,<script>alert('game')</script>",
+      },
+    });
+    expect(xssGame.payload.coverUrl).toBe("/assets/art/nature.jpg");
+    expect(xssGame.payload.htmlUrl).toBeUndefined();
+    expect(xssGame.payload.gameUrl).toBeUndefined();
+
+    const xssStory = await createFamilySharePack(db, famA.familyId, "أم فيصل", {
+      packKind: "STORY",
+      title: "قصة ملوثة",
+      payload: {
+        coverUrl: "data:image/svg+xml,<svg onload=alert(1)>",
+        pdfUrl: "javascript:alert('pdf')",
+        pages: [
+          { img: "javascript:alert('p1')", text: "نص آمن" },
+          { img: "/assets/art/stories.jpg", text: "صفحة ثانية" },
+        ],
+      },
+    });
+    expect(xssStory.payload.coverUrl).toBe("/assets/art/nature.jpg");
+    expect(xssStory.payload.pdfUrl).toBeUndefined();
+    expect(xssStory.payload.pages).toEqual([
+      { img: "/assets/art/nature.jpg", text: "نص آمن" },
+      { img: "/assets/art/stories.jpg", text: "صفحة ثانية" },
+    ]);
+
+    const xssChan = await createFamilySharePack(db, famA.familyId, "أم فيصل", {
+      packKind: "VIDEO_CHANNEL",
+      title: "قناة مختلطة",
+      payload: {
+        coverUrl: "http://insecure.example/c.jpg",
+        streamUrl: "javascript:alert('top_stream')",
+        videos: [
+          {
+            title: "مقطع ضار",
+            coverUrl: "data:text/html,xss",
+            streamUrl: "javascript:alert('vid')",
+          },
+          {
+            title: "مقطع آمن",
+            coverUrl: "/assets/art/sea.jpg",
+            streamUrl: "https://drive.google.com/file/d/1ValidDriveVid00001/preview",
+          },
+        ],
+      },
+    });
+    expect(xssChan.payload.coverUrl).toBe("/assets/art/nature.jpg");
+    expect(xssChan.payload.streamUrl).toBeUndefined();
+    expect((xssChan.payload.videos as any[])[0].coverUrl).toBe("/assets/art/nature.jpg");
+    expect((xssChan.payload.videos as any[])[0].streamUrl).toBeUndefined();
+    expect((xssChan.payload.videos as any[])[1].streamUrl).toBe(
+      "https://drive.google.com/file/d/1ValidDriveVid00001/preview"
+    );
+
+    // 3. Legacy/poisoned raw row in family_share_packs is STILL sanitized by getFamilySharePackByCode, importFamilySharePack, reviewOfficialStoreSubmission, and buildChildConfigPayload
+    raw
+      .query(
+        `INSERT INTO family_share_packs (
+          id, share_code, creator_family_id, creator_name, pack_kind,
+          title, category, payload_json, review_status, created_at
+        ) VALUES (?1, ?2, ?3, ?4, 'GAME', ?5, 'ألعاب', ?6, 'PENDING_STORE', '2026-12-08T00:00:00.000Z')`
+      )
+      .run(
+        "fsp_legacy_poison_1",
+        "HDQ-9X4M",
+        famA.familyId,
+        "أم فيصل",
+        "لعبة قديمة ملوثة",
+        JSON.stringify({
+          coverUrl: "javascript:alert(9)",
+          htmlUrl: "javascript:alert(10)",
+          gameUrl: "data:text/html,<script>1</script>",
+          mode: "calm_matching",
+        })
+      );
+
+    const legacyPreview = await getFamilySharePackByCode(db, "HDQ-9X4M");
+    expect("creatorFamilyId" in legacyPreview).toBe(false);
+    expect(legacyPreview.payload.coverUrl).toBe("/assets/art/nature.jpg");
+    expect(legacyPreview.payload.htmlUrl).toBeUndefined();
+    expect(legacyPreview.payload.gameUrl).toBeUndefined();
+
+    const importedLegacy = await importFamilySharePack(db, famB.familyId, "HDQ-9X4M", bChild.id);
+    expect(importedLegacy.createdItemIds.length).toBe(1);
+    const bConfig = await buildChildConfigPayload(db, bChild.id, "https://hadaiq.example");
+    const importedGame = bConfig.catalog?.games.find((g) => g.id === importedLegacy.createdItemIds[0]);
+    expect(importedGame?.coverUrl).toBe("/assets/art/nature.jpg");
+    expect(importedGame?.config?.htmlUrl).toBeUndefined();
+    expect(importedGame?.config?.gameUrl).toBeUndefined();
+
+    const approved = await reviewOfficialStoreSubmission(
+      5538711083,
+      { DB: db, PLATFORM_OWNER_TELEGRAM_ID: "5538711083" },
+      "fsp_legacy_poison_1",
+      true
+    );
+    const promotedRow = raw
+      .query("SELECT cover_url, payload_json FROM store_catalog WHERE id = ?1")
+      .get(approved.storeItemId!) as { cover_url: string; payload_json: string };
+    expect(promotedRow.cover_url).toBe("/assets/art/nature.jpg");
+    expect(promotedRow.payload_json).not.toContain("javascript:");
+    expect(promotedRow.payload_json).not.toContain("data:text/html");
+
+    // 4. Rate limiting (HTTP 429) on GET /api/parent/shares?code= & POST /api/parent/shares/import
+    const workerEnv: Env = {
+      DB: db,
+      AI: { async run() { return { response: "{}" }; } } as any,
+      ASSETS: { async fetch() { return new Response("Not Found", { status: 404 }); } } as any,
+      BOT_USERNAME: "hadaiq_home_bot",
+      PLATFORM_OWNER_TELEGRAM_ID: "5538711083",
+      OFFICIAL_STORE_VIDEOS_FOLDER_ID: TEST_ENV.OFFICIAL_STORE_VIDEOS_FOLDER_ID,
+      OFFICIAL_STORE_INDEX_FOLDER_ID: "1IdxFolder0001",
+      TELEGRAM_BOT_TOKEN: botToken,
+      TELEGRAM_WEBHOOK_SECRET: "wh_secret_123",
+    };
+
+    const callHttp = async (path: string, method = "GET", body?: unknown, initData?: string) => {
+      const res = await worker.fetch(
+        new Request(`https://hadaiq.example${path}`, {
+          method,
+          headers: {
+            ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+            ...(initData ? { "X-Telegram-Init-Data": initData } : {}),
+          },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        }),
+        workerEnv,
+        { waitUntil() {}, passThroughOnException() {} } as any
+      );
+      return { status: res.status, data: (await res.json()) as any };
+    };
+
+    const attackerInit = signInit(91001, "مهاجم");
+    const otherUserInit = signInit(91002, "مستخدم آخر");
+
+    // 20 lookup attempts allowed (even if 404), 21st returns 429
+    for (let i = 0; i < 20; i++) {
+      const res = await callHttp(`/api/parent/shares?code=HDQ-0000000${i}`, "GET", undefined, attackerInit);
+      expect(res.status).toBe(404);
+    }
+    const throttledLookup = await callHttp(`/api/parent/shares?code=${xssGame.shareCode}`, "GET", undefined, attackerInit);
+    expect(throttledLookup.status).toBe(429);
+    expect(throttledLookup.data.error).toBe("RATE_LIMITED");
+
+    const throttledImport = await callHttp(
+      "/api/parent/shares/import",
+      "POST",
+      { shareCode: xssGame.shareCode, target: "ALL" },
+      attackerInit
+    );
+    expect(throttledImport.status).toBe(429);
+    expect(throttledImport.data.error).toBe("RATE_LIMITED");
+
+    // Other family bucket remains independent and succeeds without leaking creatorFamilyId
+    const otherPreview = await callHttp(
+      `/api/parent/shares?code=${encodeURIComponent(xssGame.shareCode)}`,
+      "GET",
+      undefined,
+      otherUserInit
+    );
+    expect(otherPreview.status).toBe(200);
+    expect(otherPreview.data.pack.creatorFamilyId).toBeUndefined();
+    expect("creatorFamilyId" in otherPreview.data.pack).toBe(false);
   });
 });

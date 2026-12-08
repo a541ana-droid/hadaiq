@@ -247,17 +247,135 @@
             </button>
           </div>
 
-          <!-- Store Sub-View -->
+          <!-- Store Sub-View (4-Gate Store + Decentralized Family Sharing) -->
           <div id="libraryStoreView" class="subview-stack">
-            <div class="filter-bar" id="storeFilterRow" role="group" aria-label="تصفية المتجر">
-              <button type="button" class="filter-btn is-active" data-filter="ALL">الكل</button>
-              <button type="button" class="filter-btn" data-filter="GAME">الألعاب</button>
-              <button type="button" class="filter-btn" data-filter="STORY">الحكايات</button>
-              <button type="button" class="filter-btn" data-filter="VIDEO">القنوات</button>
+            <div class="filter-bar" id="storeFilterRow" role="tablist" aria-label="أقسام متجر حدائق">
+              <button type="button" role="tab" class="filter-btn is-active" aria-selected="true" tabindex="0" data-filter="VIDEO">
+                <span class="gate-icon tone-sky" data-ph="television" aria-hidden="true"></span>
+                <span>القنوات والمقاطع</span>
+              </button>
+              <button type="button" role="tab" class="filter-btn" aria-selected="false" tabindex="-1" data-filter="STORY">
+                <span class="gate-icon tone-indigo" data-ph="books" aria-hidden="true"></span>
+                <span>الكتب والقصص</span>
+              </button>
+              <button type="button" role="tab" class="filter-btn" aria-selected="false" tabindex="-1" data-filter="GAME">
+                <span class="gate-icon tone-amber" data-ph="game-controller" aria-hidden="true"></span>
+                <span>الألعاب</span>
+              </button>
+              <button type="button" role="tab" class="filter-btn" aria-selected="false" tabindex="-1" data-filter="TASK_PACK">
+                <span class="gate-icon tone-emerald" data-ph="check-circle" aria-hidden="true"></span>
+                <span>باقات المهام</span>
+              </button>
             </div>
-            <div id="storeCatalogGrid" class="inset-group">
+
+            <div id="storeCatalogGrid" class="store-cards-list">
               <!-- Populated dynamically -->
             </div>
+
+            <!-- Decentralized Family Sharing Section -->
+            <section class="group-section" id="familySharingSection" aria-labelledby="headingFamilySharing">
+              <div class="section-header-row">
+                <h2 class="section-title section-title-with-icon" id="headingFamilySharing">
+                  <span class="gate-icon tone-teal" data-ph="hand-heart" aria-hidden="true"></span>
+                  <span>المشاركة العائلية للباقات</span>
+                </h2>
+              </div>
+
+              <!-- Import by HDQ-XXXX Code -->
+              <div class="exec-card share-card">
+                <div class="share-block-head">
+                  <h3 class="share-block-title">استيراد باقة برمز عائلي</h3>
+                  <p class="meta-line">أدخل رمز الباقة لمعاينة تفاصيلها ومُنشئها قبل إضافتها لأبنائك.</p>
+                </div>
+                <form id="sharePreviewForm" class="share-import-form" autocomplete="off">
+                  <label for="shareCodeImportInput" class="field-label">رمز الباقة (HDQ-XXXX)</label>
+                  <div class="share-code-input-row">
+                    <input
+                      id="shareCodeImportInput"
+                      name="shareCode"
+                      type="text"
+                      class="text-input share-code-input"
+                      dir="ltr"
+                      autocapitalize="characters"
+                      autocorrect="off"
+                      spellcheck="false"
+                      maxlength="16"
+                      placeholder="HDQ-XXXX"
+                      required
+                    />
+                    <button type="submit" class="btn-secondary-sm share-preview-btn" id="btnPreviewShare">
+                      معاينة الباقة
+                    </button>
+                  </div>
+                </form>
+                <div id="sharePreviewResult" class="share-preview-box" hidden></div>
+              </div>
+
+              <!-- Create & Share Family Pack -->
+              <div class="exec-card share-card">
+                <div class="share-block-head">
+                  <h3 class="share-block-title">تصدير ومشاركة باقة</h3>
+                  <p class="meta-line">أنشئ رمز مشاركة لقناة أو مادة من مكتبة العائلة أو لباقة مهام يومية.</p>
+                </div>
+                <form id="createShareForm" class="sheet-form" autocomplete="off">
+                  <div class="form-field">
+                    <label for="shareSourceSelect">اختر المحتوى أو الباقة</label>
+                    <select id="shareSourceSelect" name="source" class="select-input">
+                      <option value="CUSTOM_TASK_PACK">باقة مهام يومية مخصصة</option>
+                    </select>
+                  </div>
+                  <div class="form-field">
+                    <label for="shareTitleInput">عنوان الباقة</label>
+                    <input
+                      id="shareTitleInput"
+                      name="title"
+                      type="text"
+                      class="text-input"
+                      maxlength="80"
+                      placeholder="مثال: باقة مهام العطلة أو قناة الطبيعة"
+                      required
+                    />
+                  </div>
+                  <div class="form-field">
+                    <label for="shareCategorySelect">التصنيف</label>
+                    <select id="shareCategorySelect" name="category" class="select-input">
+                      <option value="قيم وعبادات">قيم وعبادات</option>
+                      <option value="مهارات حياتية">مهارات حياتية</option>
+                      <option value="علم ومعرفة">علم ومعرفة</option>
+                      <option value="علوم وطبيعة">علوم وطبيعة</option>
+                      <option value="قصص وحكايات">قصص وحكايات</option>
+                      <option value="عام">عام</option>
+                    </select>
+                  </div>
+                  <div class="form-field" id="shareTasksField">
+                    <div class="section-header-row">
+                      <label for="shareTasksTextarea">المهام اليومية (مهمة في كل سطر)</label>
+                      <button type="button" class="text-action-btn share-fill-btn" id="btnFillChildTasks">
+                        تعبئة من مهام الطفل
+                      </button>
+                    </div>
+                    <textarea
+                      id="shareTasksTextarea"
+                      name="tasksText"
+                      class="text-input share-textarea"
+                      rows="3"
+                      placeholder="المحافظة على الصلوات الخمس&#10;قراءة عشرين دقيقة من كتاب نافع&#10;ترتيب السرير والغرفة"
+                    ></textarea>
+                  </div>
+                  <button type="submit" class="btn-primary-full" id="btnCreateShare">
+                    إنشاء رمز مشاركة (HDQ)
+                  </button>
+                </form>
+
+                <div id="mySharesSection" class="my-shares-block" hidden>
+                  <div class="section-header-row">
+                    <h4 class="share-block-subtitle">الباقات التي أنشأتها عائلتك</h4>
+                    <span class="meta-line" id="mySharesCountBadge"></span>
+                  </div>
+                  <div id="mySharesList" class="my-shares-list"></div>
+                </div>
+              </div>
+            </section>
           </div>
 
           <!-- Family Library Sub-View -->
@@ -729,6 +847,7 @@
       </div>
       <img src="/assets/art/garden.jpg" alt="" id="previewItemImg" class="preview-cover-img" />
       <div class="preview-copy-block">
+        <div class="attribution-badge" id="previewItemAttribution" hidden></div>
         <p class="meta-line" id="previewItemMeta"></p>
         <p class="preview-desc" id="previewItemDesc" hidden></p>
       </div>

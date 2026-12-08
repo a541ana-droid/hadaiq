@@ -214,6 +214,51 @@
       .replace(/'/g, "&#39;");
   }
 
+  function isSafeAppOrHttpsUrl(url) {
+    if (typeof url !== "string") return false;
+    if (/[\u0000-\u001f\u007f-\u009f]/.test(url)) return false;
+    const s = url.trim();
+    if (!s) return false;
+    if (s.startsWith("/")) {
+      if (s.startsWith("//") || s.indexOf("\\") !== -1) return false;
+      try {
+        const origin =
+          typeof window !== "undefined" &&
+          window.location &&
+          window.location.origin &&
+          window.location.origin !== "null"
+            ? window.location.origin
+            : "https://hadaiq.local";
+        const resolved = new URL(s, origin);
+        return resolved.origin === origin && resolved.pathname.startsWith("/");
+      } catch (_e) {
+        return false;
+      }
+    }
+    if (!/^https:\/\//i.test(s)) return false;
+    const afterProto = s.slice(8);
+    const authEnd = afterProto.search(/[/?#]/);
+    const authority = authEnd === -1 ? afterProto : afterProto.slice(0, authEnd);
+    if (!authority || authority.indexOf("\\") !== -1 || authority.indexOf("@") !== -1) {
+      return false;
+    }
+    try {
+      const parsed = new URL(s);
+      return (
+        parsed.protocol === "https:" &&
+        !parsed.username &&
+        !parsed.password &&
+        Boolean(parsed.hostname)
+      );
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  function safeAssetUrl(url, fallback) {
+    return isSafeAppOrHttpsUrl(url) ? String(url).trim() : fallback;
+  }
+
   function applyChildAccent(hexColor) {
     const clean = /^#[0-9A-Fa-f]{6}$/.test(String(hexColor || "").trim())
       ? String(hexColor).trim()
@@ -1508,7 +1553,11 @@
       showToast("جاري حفظ المقطع بالفعل، انتظر لحظات...");
       return;
     }
-    const cleanUrl = video.streamUrl.split("#")[0];
+    const cleanUrl = String(video.streamUrl || "").split("#")[0].trim();
+    if (!isSafeAppOrHttpsUrl(cleanUrl)) {
+      showToast("رابط هذا المقطع غير صالح للحفظ");
+      return;
+    }
     const absUrl = new URL(cleanUrl, window.location.origin).href;
     const cache = await caches.open(OFFLINE_MEDIA_CACHE);
 
@@ -1715,7 +1764,7 @@
       html +=
         '<section class="yt-hero-banner">' +
         '<button type="button" class="yt-hero-thumb-wrap" data-play-vid="' + escapeHtml(featured.id) + '" aria-label="تشغيل ' + escapeHtml(featured.title) + '">' +
-        '<img class="yt-hero-thumb" src="' + escapeHtml(featured.coverUrl || "/assets/art/sea.jpg") + '" alt="">' +
+        '<img class="yt-hero-thumb" src="' + escapeHtml(safeAssetUrl(featured.coverUrl, "/assets/art/sea.jpg")) + '" alt="">' +
         '<span class="yt-play-overlay" aria-hidden="true">' + ICONS.play + "</span>" +
         (fDur > 0 ? '<span class="yt-duration-badge">' + formatDurationAr(fDur) + "</span>" : "") +
         "</button>" +
@@ -1760,7 +1809,7 @@
         html +=
           '<article class="yt-video-card">' +
           '<button type="button" class="yt-thumb-box" data-play-vid="' + escapeHtml(v.id) + '" aria-label="تشغيل ' + escapeHtml(v.title) + '">' +
-          '<img class="yt-thumb-img" src="' + escapeHtml(v.coverUrl || "/assets/art/nature.jpg") + '" alt="' + escapeHtml(v.title) + '">' +
+          '<img class="yt-thumb-img" src="' + escapeHtml(safeAssetUrl(v.coverUrl, "/assets/art/nature.jpg")) + '" alt="' + escapeHtml(v.title) + '">' +
           (totalSec > 0 ? '<span class="yt-duration-badge">' + formatDurationAr(totalSec) + "</span>" : "") +
           (pct > 0 ? '<div class="yt-resume-bar" aria-hidden="true"><i style="width:' + pct + '%"></i></div>' : "") +
           "</button>" +
@@ -1857,7 +1906,7 @@
       videoEl.hidden = false;
       controlsBar.hidden = false;
       videoEl.removeAttribute("src");
-      videoEl.poster = video.coverUrl || "/assets/art/sea.jpg";
+      videoEl.poster = safeAssetUrl(video.coverUrl, "/assets/art/sea.jpg");
 
       let simCurrent = resumeAt > 0 && resumeAt < (video.durationSec || 180) ? resumeAt : 0;
       const simTotal = video.durationSec || 180;
@@ -1890,14 +1939,16 @@
     }
 
     videoEl.dataset.simMode = "0";
+    const rawStreamUrl = typeof video.streamUrl === "string" ? video.streamUrl.trim() : "";
+    const safeStreamUrl = isSafeAppOrHttpsUrl(rawStreamUrl) ? rawStreamUrl : "";
     const isEmbedPreviewOnly =
-      /drive\.google\.com\/file\/d\/[^/]+\/preview/i.test(video.streamUrl);
+      /^https:\/\/drive\.google\.com\/file\/d\/[A-Za-z0-9_-]+\/preview(?:\?.*)?$/i.test(safeStreamUrl);
 
     if (isEmbedPreviewOnly) {
       videoEl.hidden = true;
       controlsBar.hidden = true;
       driveFrame.hidden = false;
-      driveFrame.src = video.streamUrl;
+      driveFrame.src = safeStreamUrl;
       startVideoQuotaTicker(video.id, function () {
         return true;
       });
@@ -1906,10 +1957,17 @@
 
     driveFrame.hidden = true;
     driveFrame.removeAttribute("src");
+    if (!safeStreamUrl) {
+      videoEl.hidden = true;
+      controlsBar.hidden = true;
+      videoEl.removeAttribute("src");
+      showToast("تعذر تشغيل المقطع · الرابط غير صالح للتشغيل الآمن");
+      return;
+    }
     videoEl.hidden = false;
     controlsBar.hidden = false;
 
-    videoEl.src = video.streamUrl;
+    videoEl.src = safeStreamUrl;
     totTimeEl.textContent = formatDurationAr(video.durationSec || 0);
     curTimeEl.textContent = formatDurationAr(resumeAt);
 
@@ -2106,7 +2164,7 @@
             '<button type="button" class="book-volume-btn" data-open-story="' + escapeHtml(st.id) + '" aria-label="فتح كتاب ' + escapeHtml(st.title) + '">' +
             '<div class="book-3d-wrap">' +
             '<div class="book-cover-face">' +
-            '<img class="book-cover-img" src="' + escapeHtml(st.coverUrl || "/assets/art/stories.jpg") + '" alt="' + escapeHtml(st.title) + '">' +
+            '<img class="book-cover-img" src="' + escapeHtml(safeAssetUrl(st.coverUrl, "/assets/art/stories.jpg")) + '" alt="' + escapeHtml(st.title) + '">' +
             '<span class="book-spine-crease" aria-hidden="true"></span>' +
             '<span class="book-pages-badge">' + countLabel + "</span>" +
             "</div>" +
@@ -2237,13 +2295,13 @@
     const nextLabel = document.getElementById("btn-story-next-label");
     const narrateBtn = document.getElementById("btn-narrate-story");
 
-    if (story.pdfUrl && pages.length === 0) {
+    if (story.pdfUrl && isSafeAppOrHttpsUrl(story.pdfUrl) && pages.length === 0) {
       visualFrame.hidden = true;
       if (prosePanel) prosePanel.hidden = true;
       textEl.hidden = true;
       narrateBtn.hidden = true;
       pdfFrame.hidden = false;
-      pdfFrame.src = story.pdfUrl;
+      pdfFrame.src = String(story.pdfUrl).trim();
       counterEl.textContent = "ملف القصة المصورة";
       prevBtn.disabled = true;
       nextLabel.textContent = "إتمام";
@@ -2261,7 +2319,7 @@
     const idx = Math.min(Math.max(0, state.storyPageIdx), total - 1);
     const page = pages[idx] || { img: story.coverUrl || "/assets/art/stories.jpg", text: story.subtitle || "" };
 
-    imgEl.src = page.img || story.coverUrl || "/assets/art/stories.jpg";
+    imgEl.src = safeAssetUrl(page.img || story.coverUrl, "/assets/art/stories.jpg");
     imgEl.alt = story.title + " · صفحة " + toAr(idx + 1);
     textEl.textContent = page.text || "";
     counterEl.textContent = "صفحة " + toAr(idx + 1) + " من " + toAr(total);
@@ -2326,7 +2384,7 @@
       // ١. بانر المنصة السينمائي العريض بنمط PlayStation / Steam Deck
       html +=
         '<section class="console-hero-banner">' +
-        '<img class="console-hero-bg" src="' + escapeHtml(spotlight.coverUrl || "/assets/art/garden.jpg") + '" alt="">' +
+        '<img class="console-hero-bg" src="' + escapeHtml(safeAssetUrl(spotlight.coverUrl, "/assets/art/garden.jpg")) + '" alt="">' +
         '<div class="console-hero-scrim" aria-hidden="true"></div>' +
         '<div class="console-hero-content">' +
         '<div class="console-meta-tags">' +
@@ -2357,7 +2415,7 @@
         const isHero = idx === heroIdx;
         html +=
           '<button type="button" class="console-game-tile' + (isHero ? " is-featured" : "") + '" data-open-game="' + escapeHtml(g.id) + '">' +
-          '<img class="console-tile-img" src="' + escapeHtml(g.coverUrl || "/assets/art/garden.jpg") + '" alt="' + escapeHtml(g.title) + '">' +
+          '<img class="console-tile-img" src="' + escapeHtml(safeAssetUrl(g.coverUrl, "/assets/art/garden.jpg")) + '" alt="' + escapeHtml(g.title) + '">' +
           '<div class="console-tile-scrim" aria-hidden="true"></div>' +
           '<span class="console-tile-genre">' + escapeHtml(catLabel) + "</span>" +
           '<div class="console-tile-footer">' +
@@ -2419,13 +2477,18 @@
       gameItem.config &&
       (typeof gameItem.config.htmlUrl === "string" || typeof gameItem.config.gameUrl === "string")
     ) {
-      const targetGameUrl = gameItem.config.htmlUrl || gameItem.config.gameUrl;
-      mountEl.innerHTML =
-        '<iframe src="' +
-        escapeHtml(targetGameUrl) +
-        '" title="' +
-        escapeHtml(gameItem.title) +
-        '" style="width:100%;height:72vh;border:2px solid var(--border);border-radius:18px;background:#17120F" sandbox="allow-scripts allow-same-origin"></iframe>';
+      const rawGameUrl = String(gameItem.config.htmlUrl || gameItem.config.gameUrl || "").trim();
+      if (isSafeAppOrHttpsUrl(rawGameUrl)) {
+        mountEl.innerHTML =
+          '<iframe src="' +
+          escapeHtml(rawGameUrl) +
+          '" title="' +
+          escapeHtml(gameItem.title) +
+          '" style="width:100%;height:72vh;border:2px solid var(--border);border-radius:18px;background:#17120F" sandbox="allow-scripts allow-same-origin"></iframe>';
+      } else {
+        mountEl.innerHTML =
+          '<div class="empty-garden-box"><p>رابط هذه اللعبة غير متاح للتشغيل الآمن.</p></div>';
+      }
     } else {
       mountEl.innerHTML =
         '<div class="empty-garden-box"><p>هذه اللعبة قيد التحضير في الحديقة.</p></div>';

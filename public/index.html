@@ -249,6 +249,31 @@
       background-color: var(--surface-hi);
     }
 
+    .btn-apk {
+      grid-column: 1 / -1;
+      min-block-size: 54px;
+      border-color: rgba(70, 211, 180, 0.45);
+      color: var(--text);
+    }
+
+    .btn-apk.is-unconfigured {
+      border-color: var(--border);
+      color: var(--text-2);
+    }
+
+    .apk-meta {
+      margin: -0.35rem 0 0;
+      font-size: 0.84rem;
+      color: var(--text-3);
+      line-height: 1.45;
+    }
+
+    .apk-meta a {
+      color: var(--done);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+
     .pillars {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
@@ -326,7 +351,18 @@
             </svg>
             <span>تجربة الحديقة مباشرة</span>
           </a>
+          <a class="btn btn-outline btn-apk" id="apkDownloadBtn" href="#apk-releases">
+            <svg class="i-stroke" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="7 10 12 15 17 10"/>
+              <line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+            <span>تحميل تطبيق الأندرويد المباشر (APK)</span>
+          </a>
         </div>
+        <p class="apk-meta" id="apkReleaseMeta" aria-live="polite">
+          يعمل كتطبيق أندرويد مستقل للتابلت أو مباشرة عبر المتصفح دون إنترنت.
+        </p>
       </article>
 
       <article class="gateway-card parent-gateway">
@@ -335,7 +371,7 @@
           <p>تحكّم كامل بأوقات المشاهدة والقنوات والقراءة والألعاب وتأكيد المهام اليومية.</p>
         </div>
         <div class="gateway-actions">
-          <a class="btn btn-done" href="https://t.me/hadaiq_home_bot" rel="noopener noreferrer">
+          <a class="btn btn-done" id="parentTelegramBtn" href="https://t.me/hadaiq_home_bot" rel="noopener noreferrer">
             <svg class="i-stroke" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
               <path d="M21 5 2 12.5l7 2.2 2.2 6.8L21 5Z"/>
               <path d="M9 14.7 21 5"/>
@@ -404,5 +440,104 @@
       </div>
     </section>
   </main>
+  <script>
+    (() => {
+      "use strict";
+      const apkBtn = document.getElementById("apkDownloadBtn");
+      const apkMeta = document.getElementById("apkReleaseMeta");
+      const tgBtn = document.getElementById("parentTelegramBtn");
+
+      function safeHttpUrl(raw) {
+        const str = String(raw || "").trim();
+        if (!str) return "";
+        try {
+          const parsed = new URL(str, window.location.origin);
+          if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+            return parsed.href;
+          }
+        } catch {
+          // ignore malformed URL
+        }
+        return "";
+      }
+
+      function normalizeGithubReleasesUrl(rawRepo) {
+        const clean = String(rawRepo || "").trim().replace(/\/+$/, "");
+        if (!clean) return "";
+        if (clean.startsWith("https://") || clean.startsWith("http://")) {
+          const safe = safeHttpUrl(clean);
+          return safe ? safe + "/releases" : "";
+        }
+        if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(clean)) {
+          return "https://github.com/" + clean + "/releases";
+        }
+        return "";
+      }
+
+      let hasConfiguredApk = false;
+      apkBtn?.addEventListener("click", (e) => {
+        if (!hasConfiguredApk) {
+          e.preventDefault();
+          if (apkMeta) {
+            apkMeta.textContent =
+              "رابط APK المباشر غير مفعّل بعد على هذا الخادم (يُضبط عبر متغير GITHUB_REPO)، ويمكنك تثبيت شاشة الطفل مباشرة من زر «فتح شاشة الطفل».";
+          }
+        }
+      });
+
+      fetch("/api/public/app-info", {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        credentials: "same-origin",
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (!data || data.ok === false) return;
+
+          if (tgBtn && typeof data.botUsername === "string") {
+            const bot = data.botUsername.trim().replace(/^@+/, "");
+            if (/^[A-Za-z0-9_]{3,64}$/.test(bot)) {
+              tgBtn.href = "https://t.me/" + bot;
+            }
+          }
+
+          const apkUrl = safeHttpUrl(data.apkUrl);
+          const releasesUrl = normalizeGithubReleasesUrl(data.githubRepo);
+
+          if (apkUrl && apkBtn) {
+            hasConfiguredApk = true;
+            apkBtn.href = apkUrl;
+            apkBtn.setAttribute("rel", "noopener noreferrer");
+            apkBtn.setAttribute("download", "hadaiq-kid.apk");
+            apkBtn.classList.remove("is-unconfigured");
+            if (apkMeta) {
+              apkMeta.textContent = "حزمة الأندرويد المباشرة جاهزة للتنزيل من GitHub Releases";
+              if (releasesUrl) {
+                const sep = document.createTextNode(" · ");
+                const link = document.createElement("a");
+                link.href = releasesUrl;
+                link.target = "_blank";
+                link.rel = "noopener noreferrer";
+                link.textContent = "صفحة الإصدارات";
+                apkMeta.appendChild(sep);
+                apkMeta.appendChild(link);
+              }
+            }
+          } else if (apkBtn) {
+            hasConfiguredApk = false;
+            apkBtn.href = "#";
+            apkBtn.removeAttribute("download");
+            apkBtn.classList.add("is-unconfigured");
+            if (apkMeta) {
+              apkMeta.textContent =
+                "يتم ربط تحميل APK المباشر تلقائياً من GitHub Releases عند تفعيل GITHUB_REPO.";
+            }
+          }
+        })
+        .catch(() => {
+          // Keep static fallback cleanly when offline
+        });
+    })();
+  </script>
 </body>
 </html>

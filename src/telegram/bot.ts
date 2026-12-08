@@ -1,4 +1,5 @@
 import {
+  checkAndRecordRateLimit,
   escapeHtml,
   normalizeDigits,
   nowIso,
@@ -11,15 +12,26 @@ import {
   addFamilyMediaItem,
   confirmChildTaskToday,
   createChildProfile,
+  createFamilySharePack,
   ensureFamilyForParent,
+  getFamilySharePackByCode,
+  importFamilySharePack,
+  installStoreItem,
   linkKidDeviceByCode,
   listFamilyChannels,
   listFamilyChildren,
+  listFamilySharePacks,
   listStoreAndFamilyLibraryForChild,
+  reviewOfficialStoreSubmission,
+  safeJsonParse,
   setChildItemPermission,
+  submitSharePackForOfficialReview,
+  uninstallStoreItem,
   updateChildProfile,
   type FamilyChildProfile,
+  type FamilySharePack,
   type ParentTaskNotification,
+  type PublicFamilySharePack,
 } from "../core/family-service";
 import {
   parseGoogleDriveIdFromInput,
@@ -31,6 +43,7 @@ import {
   type ChildPlaces,
   type Env,
   type PlaceKey,
+  type StoreItemKind,
 } from "../types";
 import {
   answerCallbackQuery,
@@ -72,7 +85,78 @@ interface PendingUploadRow {
 }
 
 const PAIRING_CODE_LINE_RE = /^\s*[0-9\u0660-\u0669\u06F0-\u06F9\s]{6,9}\s*$/;
+const SHARE_CODE_LINE_RE = /^\s*HDQ[-\s]?[A-Z0-9\u0660-\u0669\u06F0-\u06F9]{4,12}\s*$/i;
+const SHARE_CODE_EMBEDDED_RE = /\bHDQ-[A-Z0-9\u0660-\u0669\u06F0-\u06F9]{4,12}\b/i;
 const GOOGLE_DRIVE_HINT_RE = /(?:drive|docs)\.google\.com\/\S+/i;
+
+type StoreGateKey = "vid" | "sto" | "gam" | "tsk";
+
+const STORE_GATES: ReadonlyArray<{
+  key: StoreGateKey;
+  label: string;
+  kinds: readonly StoreItemKind[];
+}> = [
+  { key: "vid", label: "القنوات والمقاطع", kinds: ["VIDEO_CHANNEL", "VIDEO"] },
+  { key: "sto", label: "الكتب والقصص", kinds: ["STORY"] },
+  { key: "gam", label: "الألعاب", kinds: ["GAME"] },
+  { key: "tsk", label: "باقات المهام", kinds: ["TASK_PACK"] },
+];
+
+function isStoreGateKey(raw: string): raw is StoreGateKey {
+  return raw === "vid" || raw === "sto" || raw === "gam" || raw === "tsk";
+}
+
+function getStoreGateMeta(key: StoreGateKey) {
+  return STORE_GATES.find((g) => g.key === key) || STORE_GATES[0];
+}
+
+function inferStoreGateFromKind(kind: StoreItemKind | "CHANNEL_LOGO"): StoreGateKey {
+  if (kind === "STORY") return "sto";
+  if (kind === "GAME") return "gam";
+  if (kind === "TASK_PACK") return "tsk";
+  return "vid";
+}
+
+function packKindArabicLabel(kind: StoreItemKind | "CHANNEL_LOGO"): string {
+  if (kind === "VIDEO_CHANNEL") return "قناة مقاطع";
+  if (kind === "VIDEO") return "مقطع مرئي";
+  if (kind === "STORY") return "كتاب وقصة";
+  if (kind === "GAME") return "لعبة تفاعلية";
+  if (kind === "CHANNEL_LOGO") return "شعار قناة";
+  return "باقة مهام";
+}
+
+function shareStatusArabicLabel(status: FamilySharePack["reviewStatus"]): string {
+  if (status === "PENDING_STORE") return "قيد مراجعة المتجر الرسمي";
+  if (status === "APPROVED") return "معتمدة في المتجر الرسمي";
+  if (status === "REJECTED") return "مرفوضة من المتجر العام";
+  return "مشاركة عائلية خاصة";
+}
+
+function extractShareCodeFromText(rawText: string): string | null {
+  const trimmed = (rawText || "").trim();
+  if (!trimmed) return null;
+  if (SHARE_CODE_LINE_RE.test(trimmed)) {
+    const clean = normalizeDigits(trimmed).toUpperCase().replace(/\s+/g, "");
+    return clean.startsWith("HDQ-") ? clean : `HDQ-${clean.slice(3)}`;
+  }
+  const embedded = trimmed.match(SHARE_CODE_EMBEDDED_RE);
+  if (embedded) {
+    return normalizeDigits(embedded[0]).toUpperCase();
+  }
+  return null;
+}
+
+function buildAndroidApkReleaseUrl(githubRepo?: string): string | null {
+  const raw = (githubRepo || "").trim();
+  if (!raw) return null;
+  const repoBase =
+    raw.startsWith("https://") || raw.startsWith("http://")
+      ? raw.replace(/\/+$/, "")
+      : `https://github.com/${raw.replace(/^\/+|\/+$/g, "")}`;
+  if (!repoBase.startsWith("https://")) return null;
+  return `${repoBase}/releases/latest/download/hadaiq-kid.apk`;
+}
 
 const CATEGORY_PRESETS: Record<string, string> = {
   sci: "علوم",
@@ -408,7 +492,10 @@ async function consumePendingBotUpload(
 
 /* -------------------- Keyboards & Views Builders -------------------- */
 
-function buildWelcomeHomeMarkup(appOrigin: string): TelegramInlineKeyboardMarkup {
+function buildWelcomeHomeMarkup(
+  appOrigin: string,
+  githubRepo?: string
+): TelegramInlineKeyboardMarkup {
   const rows: TelegramInlineKeyboardButton[][] = [];
 
   const portalBtn = safeWebAppButton(
@@ -438,10 +525,25 @@ function buildWelcomeHomeMarkup(appOrigin: string): TelegramInlineKeyboardMarkup
       callback_data: fitCallbackData("menu:store"),
     },
     {
+      text: "مشاركة عائلية",
+      callback_data: fitCallbackData("menu:share"),
+    },
+  ]);
+
+  rows.push([
+    {
       text: "ربط الأجهزة",
       callback_data: fitCallbackData("kidlink"),
     },
   ]);
+
+  const apkUrl = buildAndroidApkReleaseUrl(githubRepo);
+  const apkBtn = apkUrl
+    ? safeUrlButton("تحميل تطبيق الأندرويد المباشر (APK)", apkUrl)
+    : null;
+  if (apkBtn) {
+    rows.push([apkBtn]);
+  }
 
   return { inline_keyboard: rows };
 }
@@ -674,13 +776,12 @@ function buildQuietControlView(
   return { text, reply_markup: { inline_keyboard: rows } };
 }
 
-async function buildStoreQuickControlView(
+async function buildStoreGatesHomeView(
   db: D1Database,
   familyId: string,
   children: FamilyChildProfile[],
   selectedChild: FamilyChildProfile,
-  appOrigin: string,
-  page = 0
+  appOrigin: string
 ): Promise<{ text: string; reply_markup: TelegramInlineKeyboardMarkup }> {
   const lib = await listStoreAndFamilyLibraryForChild(
     db,
@@ -688,25 +789,30 @@ async function buildStoreQuickControlView(
     selectedChild.id
   );
   const allItems = lib.allItems;
-  const enabledCount = allItems.filter((i) => i.enabled).length;
 
-  const PAGE_SIZE = 6;
-  const totalPages = Math.max(1, Math.ceil(allItems.length / PAGE_SIZE));
-  const safePage = Math.max(0, Math.min(page, totalPages - 1));
-  const pageItems = allItems.slice(
-    safePage * PAGE_SIZE,
-    (safePage + 1) * PAGE_SIZE
-  );
+  const gateStats = STORE_GATES.map((gate) => {
+    const items = allItems.filter((item) =>
+      (gate.kinds as readonly string[]).includes(item.itemKind)
+    );
+    const enabledCount = items.filter((item) => item.enabled).length;
+    return {
+      ...gate,
+      total: items.length,
+      enabledCount,
+    };
+  });
 
-  const pageLine =
-    totalPages > 1
-      ? ` · صفحة <b>${toArabicDigits(safePage + 1)}</b> من <b>${toArabicDigits(totalPages)}</b>`
-      : "";
+  const summaryLines = gateStats
+    .map(
+      (g) =>
+        `• <b>${g.label}</b>: ${toArabicDigits(g.enabledCount)} من ${toArabicDigits(g.total)}`
+    )
+    .join("\n");
 
   const text =
     `<b>المكتبة والمتجر · «${escapeHtml(selectedChild.name)}»</b>\n\n` +
-    `المتاح لطفلك: <b>${toArabicDigits(enabledCount)}</b> من أصل <b>${toArabicDigits(allItems.length)}</b> (متجر حدائق: ${toArabicDigits(lib.storeItems.length)} · مكتبة العائلة: ${toArabicDigits(lib.familyItems.length)})${pageLine}\n` +
-    `اضغط على أي عنوان لتثبيته أو إخفائه فوراً:`;
+    `اختر إحدى البوابات الأربع لإدارة المحتوى لطفلك أو تثبيته لجميع الأطفال:\n\n` +
+    `${summaryLines}`;
 
   const rows: TelegramInlineKeyboardButton[][] = [];
 
@@ -722,40 +828,33 @@ async function buildStoreQuickControlView(
     );
   }
 
-  for (const item of pageItems) {
-    const kindLabel =
-      item.itemKind === "GAME"
-        ? "لعبة"
-        : item.itemKind === "STORY"
-        ? "قصة"
-        : "قناة";
-    rows.push([
-      {
-        text: `${item.enabled ? "●" : "○"} ${truncateText(item.title, 26)} · ${kindLabel}`,
-        callback_data: fitCallbackData(
-          `st:${selectedChild.id}:${safePage}:${item.id}`
-        ),
-        ...(item.enabled ? { style: "success" as const } : {}),
-      },
-    ]);
-  }
+  rows.push([
+    {
+      text: `${gateStats[0].label} (${toArabicDigits(gateStats[0].total)})`,
+      callback_data: fitCallbackData(`stcat:${selectedChild.id}:vid:0`),
+    },
+    {
+      text: `${gateStats[1].label} (${toArabicDigits(gateStats[1].total)})`,
+      callback_data: fitCallbackData(`stcat:${selectedChild.id}:sto:0`),
+    },
+  ]);
+  rows.push([
+    {
+      text: `${gateStats[2].label} (${toArabicDigits(gateStats[2].total)})`,
+      callback_data: fitCallbackData(`stcat:${selectedChild.id}:gam:0`),
+    },
+    {
+      text: `${gateStats[3].label} (${toArabicDigits(gateStats[3].total)})`,
+      callback_data: fitCallbackData(`stcat:${selectedChild.id}:tsk:0`),
+    },
+  ]);
 
-  if (totalPages > 1) {
-    const navRow: TelegramInlineKeyboardButton[] = [];
-    if (safePage > 0) {
-      navRow.push({
-        text: "السابق",
-        callback_data: fitCallbackData(`stp:${selectedChild.id}:${safePage - 1}`),
-      });
-    }
-    if (safePage < totalPages - 1) {
-      navRow.push({
-        text: "التالي",
-        callback_data: fitCallbackData(`stp:${selectedChild.id}:${safePage + 1}`),
-      });
-    }
-    if (navRow.length > 0) rows.push(navRow);
-  }
+  rows.push([
+    {
+      text: "مشاركة عائلية (HDQ)",
+      callback_data: fitCallbackData("menu:share"),
+    },
+  ]);
 
   const portalBtn = safeWebAppButton(
     "المكتبة الكاملة في بوابة ولي الأمر",
@@ -770,21 +869,340 @@ async function buildStoreQuickControlView(
   return { text, reply_markup: { inline_keyboard: rows } };
 }
 
-function buildKidInstallGuideMessage(appOrigin: string): {
+async function buildStoreGateItemsView(
+  db: D1Database,
+  familyId: string,
+  children: FamilyChildProfile[],
+  selectedChild: FamilyChildProfile,
+  gateKey: StoreGateKey,
+  appOrigin: string,
+  page = 0
+): Promise<{ text: string; reply_markup: TelegramInlineKeyboardMarkup }> {
+  const gate = getStoreGateMeta(gateKey);
+  const lib = await listStoreAndFamilyLibraryForChild(
+    db,
+    familyId,
+    selectedChild.id
+  );
+  const filteredItems = lib.allItems.filter((i) =>
+    (gate.kinds as readonly string[]).includes(i.itemKind)
+  );
+  const enabledCount = filteredItems.filter((i) => i.enabled).length;
+
+  const PAGE_SIZE = 4;
+  const totalPages = Math.max(1, Math.ceil(filteredItems.length / PAGE_SIZE));
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const pageItems = filteredItems.slice(
+    safePage * PAGE_SIZE,
+    (safePage + 1) * PAGE_SIZE
+  );
+
+  const pageLine =
+    totalPages > 1
+      ? ` · صفحة <b>${toArabicDigits(safePage + 1)}</b> من <b>${toArabicDigits(totalPages)}</b>`
+      : "";
+
+  const text =
+    filteredItems.length > 0
+      ? `<b>${gate.label} · «${escapeHtml(selectedChild.name)}»</b>\n\n` +
+        `المتاح لطفلك: <b>${toArabicDigits(enabledCount)}</b> من أصل <b>${toArabicDigits(filteredItems.length)}</b>${pageLine}\n` +
+        `اضغط على العنوان لتفعيله أو إخفاءه لـ «${escapeHtml(selectedChild.name)}»، أو ثبّته للجميع:`
+      : `<b>${gate.label} · «${escapeHtml(selectedChild.name)}»</b>\n\n` +
+        `لا توجد مواد في هذه البوابة حالياً. يمكنك إرسال ملفات أو روابط في المحادثة أو استيراد حزمة مشاركة عائلية.`;
+
+  const rows: TelegramInlineKeyboardButton[][] = [];
+
+  if (children.length > 1) {
+    rows.push(
+      children.slice(0, 4).map((ch) => ({
+        text:
+          ch.id === selectedChild.id
+            ? `● ${truncateText(ch.name, 16)}`
+            : truncateText(ch.name, 16),
+        callback_data: fitCallbackData(`stcat:${ch.id}:${gateKey}:0`),
+      }))
+    );
+  }
+
+  for (const item of pageItems) {
+    rows.push([
+      {
+        text: `${item.enabled ? "●" : "○"} ${truncateText(item.title, 26)} · ${truncateText(selectedChild.name, 10)}`,
+        callback_data: fitCallbackData(
+          `st:${selectedChild.id}:${gateKey}:${safePage}:${item.id}`
+        ),
+        ...(item.enabled ? { style: "success" as const } : {}),
+      },
+    ]);
+    rows.push([
+      {
+        text: "تثبيت للجميع",
+        callback_data: fitCallbackData(
+          `sta:${selectedChild.id}:${gateKey}:${safePage}:${item.id}`
+        ),
+      },
+      {
+        text: "إزالة من الجميع",
+        callback_data: fitCallbackData(
+          `stu:${selectedChild.id}:${gateKey}:${safePage}:${item.id}`
+        ),
+      },
+    ]);
+  }
+
+  if (totalPages > 1) {
+    const navRow: TelegramInlineKeyboardButton[] = [];
+    if (safePage > 0) {
+      navRow.push({
+        text: "السابق",
+        callback_data: fitCallbackData(
+          `stcat:${selectedChild.id}:${gateKey}:${safePage - 1}`
+        ),
+      });
+    }
+    if (safePage < totalPages - 1) {
+      navRow.push({
+        text: "التالي",
+        callback_data: fitCallbackData(
+          `stcat:${selectedChild.id}:${gateKey}:${safePage + 1}`
+        ),
+      });
+    }
+    if (navRow.length > 0) rows.push(navRow);
+  }
+
+  rows.push([
+    {
+      text: "البوابات الأربع",
+      callback_data: fitCallbackData(`stv:${selectedChild.id}`),
+    },
+    {
+      text: "مشاركة عائلية",
+      callback_data: fitCallbackData("menu:share"),
+    },
+  ]);
+
+  const portalBtn = safeWebAppButton(
+    "المكتبة الكاملة في بوابة ولي الأمر",
+    appOrigin,
+    `/parent/?tab=library&child=${selectedChild.id}`,
+    "primary"
+  );
+  if (portalBtn) {
+    rows.push([portalBtn]);
+  }
+
+  return { text, reply_markup: { inline_keyboard: rows } };
+}
+
+async function buildShareHomeView(
+  db: D1Database,
+  familyId: string,
+  appOrigin: string
+): Promise<{ text: string; reply_markup: TelegramInlineKeyboardMarkup }> {
+  const myPacks = await listFamilySharePacks(db, familyId);
+
+  const packLines =
+    myPacks.length > 0
+      ? `\n\n<b>حزم المشاركة التي أنشأتها:</b>\n` +
+        myPacks
+          .slice(0, 5)
+          .map(
+            (p) =>
+              `• <code>${escapeHtml(p.shareCode)}</code> · ${escapeHtml(p.title)} (${packKindArabicLabel(p.packKind)} · ${shareStatusArabicLabel(p.reviewStatus)})`
+          )
+          .join("\n")
+      : "";
+
+  const text =
+    `<b>مشاركة عائلية (مجموعات الأهل)</b>\n\n` +
+    `يمكنك إنشاء رمز مشاركة عائلي (<code>HDQ-XXXX</code>) لقنواتك أو قصصك أو ألعابك أو باقة مهام أطفالك وإرساله عبر واتساب أو تليجرام.\n` +
+    `وللاستيراد من عائلة أخرى، <b>أرسل رمز المشاركة هنا مباشرة في المحادثة</b> (مثال: <code>HDQ-A7K9</code>).${packLines}`;
+
+  const rows: TelegramInlineKeyboardButton[][] = [
+    [
+      {
+        text: "إنشاء رمز لقناة أو محتوى",
+        callback_data: fitCallbackData("shnew:media"),
+        style: "primary",
+      },
+      {
+        text: "إنشاء رمز لباقة مهام",
+        callback_data: fitCallbackData("shnew:tasks"),
+      },
+    ],
+    [
+      {
+        text: "استيراد رمز مشاركة",
+        callback_data: fitCallbackData("shhelp:import"),
+      },
+      {
+        text: "المكتبة والمتجر",
+        callback_data: fitCallbackData("menu:store"),
+      },
+    ],
+  ];
+
+  for (const pack of myPacks.slice(0, 4)) {
+    rows.push([
+      {
+        text: `${pack.shareCode} · ${truncateText(pack.title, 22)}`,
+        callback_data: fitCallbackData(`shview:${pack.id}`),
+      },
+    ]);
+  }
+
+  const portalBtn = safeWebAppButton(
+    "إدارة المشاركات في بوابة ولي الأمر",
+    appOrigin,
+    "/parent/?tab=library",
+    "primary"
+  );
+  if (portalBtn) {
+    rows.push([portalBtn]);
+  }
+
+  return { text, reply_markup: { inline_keyboard: rows } };
+}
+
+function buildSharePackDetailView(
+  pack: FamilySharePack,
+  appOrigin: string
+): { text: string; reply_markup: TelegramInlineKeyboardMarkup } {
+  const statusLine = shareStatusArabicLabel(pack.reviewStatus);
+  const text =
+    `<b>حزمة مشاركة عائلية</b>\n\n` +
+    `• العنوان: <b>${escapeHtml(pack.title)}</b>\n` +
+    `• النوع: <b>${packKindArabicLabel(pack.packKind)}</b> · التصنيف: <b>${escapeHtml(pack.category)}</b>\n` +
+    `• رمز المشاركة: <code>${escapeHtml(pack.shareCode)}</code>\n` +
+    `• الحالة: <b>${statusLine}</b>\n\n` +
+    `شارك الرمز <code>${escapeHtml(pack.shareCode)}</code> مع من تحب ليتمكن من تثبيت الحزمة فوراً في عائلته.`;
+
+  const rows: TelegramInlineKeyboardButton[][] = [];
+  if (pack.reviewStatus === "PRIVATE" || pack.reviewStatus === "REJECTED") {
+    rows.push([
+      {
+        text: "اقتراح للمتجر الرسمي",
+        callback_data: fitCallbackData(`shsub:${pack.id}`),
+        style: "success",
+      },
+    ]);
+  }
+  rows.push([
+    {
+      text: "قائمة المشاركة العائلية",
+      callback_data: fitCallbackData("menu:share"),
+    },
+    {
+      text: "المكتبة والمتجر",
+      callback_data: fitCallbackData("menu:store"),
+    },
+  ]);
+
+  const portalBtn = safeWebAppButton(
+    "بوابة ولي الأمر",
+    appOrigin,
+    "/parent/?tab=library",
+    "primary"
+  );
+  if (portalBtn) {
+    rows.push([portalBtn]);
+  }
+
+  return { text, reply_markup: { inline_keyboard: rows } };
+}
+
+function buildSharePreviewView(
+  pack: PublicFamilySharePack,
+  children: FamilyChildProfile[]
+): { text: string; reply_markup: TelegramInlineKeyboardMarkup } {
+  const tasksCount =
+    pack.packKind === "TASK_PACK" && Array.isArray(pack.payload.tasks)
+      ? pack.payload.tasks.length
+      : 0;
+  const videosCount =
+    pack.packKind === "VIDEO_CHANNEL" && Array.isArray(pack.payload.videos)
+      ? pack.payload.videos.length
+      : 0;
+
+  const extraDetail =
+    tasksCount > 0
+      ? `\n• عدد المهام: <b>${toArabicDigits(tasksCount)}</b>`
+      : videosCount > 0
+      ? `\n• عدد المقاطع: <b>${toArabicDigits(videosCount)}</b>`
+      : "";
+
+  const text =
+    `مشاركة عائلية من: ${escapeHtml(pack.creatorName)} — ليست من المتجر الرسمي\n\n` +
+    `• العنوان: <b>${escapeHtml(pack.title)}</b>\n` +
+    `• النوع: <b>${packKindArabicLabel(pack.packKind)}</b> · التصنيف: <b>${escapeHtml(pack.category)}</b>\n` +
+    `• الرمز: <code>${escapeHtml(pack.shareCode)}</code>${extraDetail}\n\n` +
+    `اختر لمن تريد تثبيت هذه الحزمة في عائلتك:`;
+
+  const rows: TelegramInlineKeyboardButton[][] = [
+    [
+      {
+        text: "تثبيت للجميع",
+        callback_data: fitCallbackData(`shimp:${pack.shareCode}:ALL`),
+        style: "success",
+      },
+    ],
+  ];
+
+  for (const child of children.slice(0, 4)) {
+    rows.push([
+      {
+        text: `تثبيت لـ ${truncateText(child.name, 18)}`,
+        callback_data: fitCallbackData(`shimp:${pack.shareCode}:${child.id}`),
+        style: "primary",
+      },
+    ]);
+  }
+
+  rows.push([
+    {
+      text: "تجاهل",
+      callback_data: fitCallbackData(`shign:${pack.shareCode}`),
+    },
+  ]);
+
+  return { text, reply_markup: { inline_keyboard: rows } };
+}
+
+function renderKidLinkScreen(
+  appOrigin: string,
+  githubRepo?: string
+): {
   text: string;
   reply_markup: TelegramInlineKeyboardMarkup;
 } {
   const origin = cleanOriginUrl(appOrigin);
   const kidUrl = origin ? `${origin}/kid/` : "/kid/";
+  const apkUrl = buildAndroidApkReleaseUrl(githubRepo);
+
+  const apkInstruction = apkUrl
+    ? `• <b>تطبيق الأندرويد المباشر (APK):</b> اضغط زر التحميل أدناه لتثبيت التطبيق مباشرة على تابلت أو هاتف الطفل.`
+    : `• <b>تطبيق الأندرويد (APK):</b> عند تفعيل مستودع GitHub Releases يمكنك تحميل ملف <code>hadaiq-kid.apk</code> من صفحة الإصدارات، أو فتح <code>${escapeHtml(kidUrl)}</code> مباشرة من المتصفح.`;
 
   const text =
     `<b>ربط الأجهزة وتثبيت شاشة الطفل</b>\n\n` +
     `١. افتح الرابط التالي في متصفح جهاز طفلك:\n` +
-    `<code>${escapeHtml(kidUrl)}</code>\n\n` +
+    `<code>${escapeHtml(kidUrl)}</code>\n` +
+    `${apkInstruction}\n\n` +
     `٢. اختر من قائمة المتصفح <b>«إضافة إلى الشاشة الرئيسية»</b> لتعمل الشاشة بملء الجهاز.\n` +
     `٣. سيظهر لك على شاشة الطفل <b>رمز ربط مكوّن من ٦ أرقام</b> · أرسله هنا مباشرة ليرتبط الجهاز فوراً.`;
 
   const rows: TelegramInlineKeyboardButton[][] = [];
+  if (apkUrl) {
+    const apkBtn = safeUrlButton(
+      "تحميل تطبيق الأندرويد المباشر (APK)",
+      apkUrl,
+      "primary"
+    );
+    if (apkBtn) {
+      rows.push([apkBtn]);
+    }
+  }
   const openKidBtn = safeUrlButton("فتح ومعاينة شاشة الطفل", kidUrl);
   if (openKidBtn) {
     rows.push([openKidBtn]);
@@ -793,7 +1211,7 @@ function buildKidInstallGuideMessage(appOrigin: string): {
     "ربط الأجهزة في بوابة ولي الأمر",
     appOrigin,
     "/parent/?tab=pair",
-    "primary"
+    apkUrl ? undefined : "primary"
   );
   if (pairPortalBtn) {
     rows.push([pairPortalBtn]);
@@ -864,13 +1282,18 @@ async function handleIncomingMessage(
 
       const children = await listFamilyChildren(env.DB, familyId);
       const firstChildName = children[0]?.name || "طفلك";
+      const apkUrl = buildAndroidApkReleaseUrl(env.GITHUB_REPO);
+      const kidInstallLine = apkUrl
+        ? `\nلتثبيت شاشة الطفل على أندرويد مباشرة، استخدم زر تحميل ملف APK أدناه أو افتح <code>/kid/</code>.`
+        : `\nلتثبيت شاشة الطفل افتح المسار <code>/kid/</code> في متصفح جهاز طفلك، أو راجع إصدارات GitHub Releases لتطبيق الأندرويد.`;
       const welcomeText =
         `<b>أهلاً بك في «حدائق»</b>\n\n` +
         `${familyInfo.isNew ? "أصبحت مساحة" : "مرحباً بعودتك إلى مساحة"} <b>${escapeHtml(familyInfo.familyTitle)}</b> جاهزة لـ <b>«${escapeHtml(firstChildName)}»</b>.\n` +
-        `أرسل هنا مقطعاً أو قصة PDF أو صورة أو رابط جوجل درايف أو رمز الربط، أو افتح بوابة ولي الأمر للتحكم الكامل.`;
+        `أرسل هنا مقطعاً أو قصة PDF أو صورة أو رابط جوجل درايف أو رمز الربط أو رمز مشاركة عائلية (<code>HDQ-XXXX</code>)، أو افتح بوابة ولي الأمر للتحكم الكامل.` +
+        kidInstallLine;
 
       await sendMessage(env, chatId, welcomeText, {
-        reply_markup: buildWelcomeHomeMarkup(appOrigin),
+        reply_markup: buildWelcomeHomeMarkup(appOrigin, env.GITHUB_REPO),
       });
       return;
     }
@@ -916,16 +1339,36 @@ async function handleIncomingMessage(
       const active =
         children[0] || (await createChildWithPalette(env.DB, familyId, 0));
       const all = children.length ? children : [active];
-      const view = await buildStoreQuickControlView(
+      const view = await buildStoreGatesHomeView(
         env.DB,
         familyId,
         all,
         active,
-        appOrigin,
-        0
+        appOrigin
       );
       await sendMessage(env, chatId, view.text, {
         reply_markup: view.reply_markup,
+      });
+      return;
+    }
+
+    if (cmd === "/share") {
+      const argCode = extractShareCodeFromText(cmdArg);
+      if (argCode) {
+        await handleShareCodeLookup(env, chatId, familyId, argCode);
+        return;
+      }
+      const view = await buildShareHomeView(env.DB, familyId, appOrigin);
+      await sendMessage(env, chatId, view.text, {
+        reply_markup: view.reply_markup,
+      });
+      return;
+    }
+
+    if (cmd === "/kidlink") {
+      const guide = renderKidLinkScreen(appOrigin, env.GITHUB_REPO);
+      await sendMessage(env, chatId, guide.text, {
+        reply_markup: guide.reply_markup,
       });
       return;
     }
@@ -988,13 +1431,14 @@ async function handleIncomingMessage(
       `<b>دليل الاستخدام السريع في «حدائق»</b>\n\n` +
         `أرسل مباشرةً في المحادثة أياً مما يلي:\n` +
         `• <b>رمز من ٦ أرقام:</b> لربط جهاز طفلك فوراً.\n` +
+        `• <b>رمز مشاركة عائلية (HDQ-XXXX):</b> لمعاينة وتثبيت حزم الأهل والأصدقاء.\n` +
         `• <b>رابط جوجل درايف:</b> لربط مجلد مقاطع أو قصص أو ألعاب (١٥ جيجا مجانية).\n` +
         `• <b>مقطع فيديو:</b> لإضافته إلى القناة التي تختارها في المسرح.\n` +
         `• <b>ملف PDF:</b> لإضافته كقصة أو كتاب مصور في قسم القراءة والحكايات.\n` +
         `• <b>ملف لعبة خفيفة:</b> لإضافته إلى ركن الألعاب.\n` +
         `• <b>صورة:</b> لجعلها شعار قناة، أو قصة مصورة، أو رسالة تشجيع.\n\n` +
-        `الأوامر المتاحة: /start · /kids · /garden · /quiet · /store · /drive · /pair · /help`,
-      { reply_markup: buildWelcomeHomeMarkup(appOrigin) }
+        `الأوامر المتاحة: /start · /kids · /garden · /quiet · /store · /share · /drive · /pair · /kidlink · /help`,
+      { reply_markup: buildWelcomeHomeMarkup(appOrigin, env.GITHUB_REPO) }
     );
     return;
   }
@@ -1021,6 +1465,15 @@ async function handleIncomingMessage(
       caption || rawText
     );
     return;
+  }
+
+  // 3B. Decentralized Family Share Code (`HDQ-XXXX`) sent directly in chat
+  if (rawText && !msg.video && !msg.photo && !msg.document) {
+    const shareCode = extractShareCodeFromText(rawText);
+    if (shareCode) {
+      await handleShareCodeLookup(env, chatId, familyId, shareCode);
+      return;
+    }
   }
 
   // Also check if parent pasted a bare Google Drive ID when no media attached
@@ -1285,9 +1738,66 @@ async function handleIncomingMessage(
     env,
     chatId,
     `<b>أهلاً بك في «حدائق»</b>\n\n` +
-      `أرسل <b>رمز الربط المكوّن من ٦ أرقام</b> الظاهر على جهاز طفلك، أو أرسل أي <b>مقطع فيديو أو قصة PDF أو صورة أو رابط جوجل درايف</b>.`,
-    { reply_markup: buildWelcomeHomeMarkup(appOrigin) }
+      `أرسل <b>رمز الربط المكوّن من ٦ أرقام</b> الظاهر على جهاز طفلك، أو رمز مشاركة عائلية (<code>HDQ-XXXX</code>)، أو أي <b>مقطع فيديو أو قصة PDF أو صورة أو رابط جوجل درايف</b>.`,
+    { reply_markup: buildWelcomeHomeMarkup(appOrigin, env.GITHUB_REPO) }
   );
+}
+
+async function handleShareCodeLookup(
+  env: Env,
+  chatId: number,
+  familyId: string,
+  shareCode: string
+): Promise<void> {
+  const rl = await checkAndRecordRateLimit(
+    env.DB,
+    `share_lookup:${familyId}`,
+    20,
+    600
+  );
+  if (!rl.allowed) {
+    await sendMessage(
+      env,
+      chatId,
+      `<b>تم تجاوز الحد المسموح مؤقتاً</b>\n\nمحاولات كثيرة للبحث عن رموز المشاركة، يرجى الانتظار بضع دقائق ثم المحاولة مجدداً.`
+    );
+    return;
+  }
+
+  try {
+    const pack = await getFamilySharePackByCode(env.DB, shareCode);
+    const children = await listFamilyChildren(env.DB, familyId);
+    const activeChildren =
+      children.length > 0
+        ? children
+        : [await createChildWithPalette(env.DB, familyId, 0)];
+    const preview = buildSharePreviewView(pack, activeChildren);
+    await sendMessage(env, chatId, preview.text, {
+      reply_markup: preview.reply_markup,
+    });
+  } catch (err) {
+    const msg =
+      err instanceof FamilyServiceError
+        ? err.message
+        : "تعذر العثور على حزمة مشاركة بهذا الرمز.";
+    await sendMessage(
+      env,
+      chatId,
+      `<b>لم يتم العثور على الحزمة</b>\n\n${escapeHtml(msg)} (<code>${escapeHtml(shareCode)}</code>).`,
+      {
+        reply_markup: {
+          inline_keyboard: [
+            [
+              {
+                text: "فتح المشاركة العائلية",
+                callback_data: fitCallbackData("menu:share"),
+              },
+            ],
+          ],
+        },
+      }
+    );
+  }
 }
 
 async function handleSixDigitPairingCode(
@@ -1434,24 +1944,73 @@ async function handleCallbackQuery(
     return;
   }
 
+  // 0. Platform Owner Official Store Review (`own_app:<shareId>` / `own_rej:<shareId>`)
+  if (data.startsWith("own_app:") || data.startsWith("own_rej:")) {
+    const approve = data.startsWith("own_app:");
+    const shareId = data.slice(8).trim();
+    const ownerId = String(env.PLATFORM_OWNER_TELEGRAM_ID || "").trim();
+    if (!ownerId || String(cb.from.id) !== ownerId) {
+      await answerCallbackQuery(
+        env,
+        cb.id,
+        "هذا الإجراء مخصص لمالك المنصة فقط.",
+        true
+      );
+      return;
+    }
+    try {
+      const res = await reviewOfficialStoreSubmission(
+        cb.from.id,
+        env,
+        shareId,
+        approve
+      );
+      await answerCallbackQuery(
+        env,
+        cb.id,
+        res.approved
+          ? "تم اعتماد الحزمة في المتجر العام بنجاح"
+          : "تم رفض طلب النشر"
+      );
+      if (messageId) {
+        await editMessageText(
+          env,
+          chatId,
+          messageId,
+          res.approved
+            ? `<b>تم اعتماد الحزمة في المتجر العام</b>\n• معرّف الطلب: <code>${escapeHtml(res.shareId)}</code>\n• معرّف العنصر الرسمي: <code>${escapeHtml(res.storeItemId || "")}</code>`
+            : `<b>تم رفض طلب الاعتماد في المتجر العام</b>\n• معرّف الطلب: <code>${escapeHtml(res.shareId)}</code>`
+        );
+      }
+    } catch (err) {
+      const arMsg =
+        err instanceof FamilyServiceError
+          ? err.message
+          : "تعذر تنفيذ المراجعة، يرجى المحاولة مجدداً.";
+      await answerCallbackQuery(env, cb.id, arMsg, true);
+    }
+    return;
+  }
+
   const familyInfo = await ensureFamilyForParent(env.DB, env, {
     id: cb.from.id,
     first_name: cb.from.first_name || "ولي الأمر",
   });
   const familyId = familyInfo.familyId;
+  const actorName = (cb.from.first_name || "").trim() || "ولي الأمر";
 
   try {
     // 1. Kid Install Link
     if (data === "kidlink") {
       await answerCallbackQuery(env, cb.id, "رابط تثبيت شاشة الطفل");
-      const guide = buildKidInstallGuideMessage(appOrigin);
+      const guide = renderKidLinkScreen(appOrigin, env.GITHUB_REPO);
       await sendMessage(env, chatId, guide.text, {
         reply_markup: guide.reply_markup,
       });
       return;
     }
 
-    // 2. Quick Menu Navigation (`menu:store`, `menu:drive`, `menu:kids`, `menu:garden`, `menu:quiet`)
+    // 2. Quick Menu Navigation (`menu:store`, `menu:share`, `menu:drive`, `menu:kids`, `menu:garden`, `menu:quiet`)
     if (data.startsWith("menu:")) {
       const sub = data.slice(5);
       await answerCallbackQuery(env, cb.id);
@@ -1464,19 +2023,26 @@ async function handleCallbackQuery(
         return;
       }
 
+      if (sub === "share") {
+        const view = await buildShareHomeView(env.DB, familyId, appOrigin);
+        await sendMessage(env, chatId, view.text, {
+          reply_markup: view.reply_markup,
+        });
+        return;
+      }
+
       const children = await listFamilyChildren(env.DB, familyId);
       const active =
         children[0] || (await createChildWithPalette(env.DB, familyId, 0));
       const all = children.length ? children : [active];
 
       if (sub === "store") {
-        const view = await buildStoreQuickControlView(
+        const view = await buildStoreGatesHomeView(
           env.DB,
           familyId,
           all,
           active,
-          appOrigin,
-          0
+          appOrigin
         );
         await sendMessage(env, chatId, view.text, {
           reply_markup: view.reply_markup,
@@ -1659,11 +2225,14 @@ async function handleCallbackQuery(
       return;
     }
 
-    // 5. Child Switcher (`stv:<childId>`), Pagination (`stp:<childId>:<page>`), & Library Toggle (`st:<childId>:<page>:<itemId>`)
+    // 5. 4-Gate Store Navigation, Child/ALL Install & Uninstall (`stv:`, `stcat:`, `stp:`, `st:`, `sta:`, `stu:`)
     if (
       data.startsWith("stv:") ||
+      data.startsWith("stcat:") ||
       data.startsWith("stp:") ||
-      data.startsWith("st:")
+      data.startsWith("st:") ||
+      data.startsWith("sta:") ||
+      data.startsWith("stu:")
     ) {
       const parts = data.split(":");
       const childId = parts[1];
@@ -1674,45 +2243,165 @@ async function handleCallbackQuery(
         return;
       }
 
+      if (data.startsWith("stv:")) {
+        await answerCallbackQuery(env, cb.id);
+        const view = await buildStoreGatesHomeView(
+          env.DB,
+          familyId,
+          children,
+          target,
+          appOrigin
+        );
+        if (messageId) {
+          await editMessageText(env, chatId, messageId, view.text, {
+            reply_markup: view.reply_markup,
+          });
+        }
+        return;
+      }
+
+      let gateKey: StoreGateKey = "vid";
       let page = 0;
-      if (data.startsWith("stp:")) {
+
+      if (data.startsWith("stcat:")) {
+        gateKey = isStoreGateKey(parts[2] || "") ? (parts[2] as StoreGateKey) : "vid";
+        page = Math.max(0, Number(parts[3]) || 0);
+        await answerCallbackQuery(env, cb.id);
+      } else if (data.startsWith("stp:")) {
         page = Math.max(0, Number(parts[2]) || 0);
         await answerCallbackQuery(env, cb.id);
-      } else if (data.startsWith("st:")) {
-        const hasPage = parts.length >= 4 && /^\d+$/.test(parts[2]);
-        page = hasPage ? Math.max(0, Number(parts[2]) || 0) : 0;
-        const itemId = hasPage ? parts.slice(3).join(":") : parts.slice(2).join(":");
+      } else if (
+        data.startsWith("st:") ||
+        data.startsWith("sta:") ||
+        data.startsWith("stu:")
+      ) {
+        const isAllInstall = data.startsWith("sta:");
+        const isAllUninstall = data.startsWith("stu:");
+        const hasGateAndPage =
+          parts.length >= 5 && isStoreGateKey(parts[2] || "") && /^\d+$/.test(parts[3] || "");
+        const hasLegacyPage =
+          !hasGateAndPage && parts.length >= 4 && /^\d+$/.test(parts[2] || "");
+
+        const itemId = hasGateAndPage
+          ? parts.slice(4).join(":")
+          : hasLegacyPage
+          ? parts.slice(3).join(":")
+          : parts.slice(2).join(":");
+
+        page = hasGateAndPage
+          ? Math.max(0, Number(parts[3]) || 0)
+          : hasLegacyPage
+          ? Math.max(0, Number(parts[2]) || 0)
+          : 0;
+
         const currentLib = await listStoreAndFamilyLibraryForChild(
           env.DB,
           familyId,
           target.id
         );
         const found = currentLib.allItems.find((i) => i.id === itemId);
-        const nextEnabled = found ? !found.enabled : true;
-        await setChildItemPermission(
-          env.DB,
-          familyId,
-          target.id,
-          found?.itemSource ?? "STORE",
-          itemId,
-          nextEnabled
-        );
-        await answerCallbackQuery(
-          env,
-          cb.id,
-          nextEnabled
-            ? `تمت إتاحة المحتوى على شاشة «${target.name}»`
-            : `تم إخفاء المحتوى عن شاشة «${target.name}»`
-        );
-      } else {
-        await answerCallbackQuery(env, cb.id);
+        gateKey = hasGateAndPage
+          ? (parts[2] as StoreGateKey)
+          : found
+          ? inferStoreGateFromKind(found.itemKind)
+          : "vid";
+
+        const source = found?.itemSource ?? "STORE";
+
+        if (isAllInstall) {
+          if (source === "STORE") {
+            const res = await installStoreItem(env.DB, familyId, itemId, "ALL");
+            const taskSuffix =
+              res.addedTaskCount > 0
+                ? ` (أضيفت ${toArabicDigits(res.addedTaskCount)} مهام)`
+                : "";
+            await answerCallbackQuery(
+              env,
+              cb.id,
+              `تم التثبيت لجميع الأطفال${taskSuffix}`
+            );
+          } else {
+            for (const ch of children) {
+              await setChildItemPermission(
+                env.DB,
+                familyId,
+                ch.id,
+                "FAMILY",
+                itemId,
+                true
+              );
+            }
+            await answerCallbackQuery(env, cb.id, "تمت الإتاحة لجميع الأطفال");
+          }
+        } else if (isAllUninstall) {
+          if (source === "STORE") {
+            await uninstallStoreItem(env.DB, familyId, itemId, "ALL");
+          } else {
+            for (const ch of children) {
+              await setChildItemPermission(
+                env.DB,
+                familyId,
+                ch.id,
+                "FAMILY",
+                itemId,
+                false
+              );
+            }
+          }
+          await answerCallbackQuery(env, cb.id, "تمت الإزالة من جميع الأطفال");
+        } else {
+          const nextEnabled = found ? !found.enabled : true;
+          if (source === "STORE") {
+            if (nextEnabled) {
+              const res = await installStoreItem(
+                env.DB,
+                familyId,
+                itemId,
+                target.id
+              );
+              const taskSuffix =
+                res.addedTaskCount > 0
+                  ? ` (أضيفت ${toArabicDigits(res.addedTaskCount)} مهام)`
+                  : "";
+              await answerCallbackQuery(
+                env,
+                cb.id,
+                `تمت إتاحة المحتوى على شاشة «${target.name}»${taskSuffix}`
+              );
+            } else {
+              await uninstallStoreItem(env.DB, familyId, itemId, target.id);
+              await answerCallbackQuery(
+                env,
+                cb.id,
+                `تم إخفاء المحتوى عن شاشة «${target.name}»`
+              );
+            }
+          } else {
+            await setChildItemPermission(
+              env.DB,
+              familyId,
+              target.id,
+              "FAMILY",
+              itemId,
+              nextEnabled
+            );
+            await answerCallbackQuery(
+              env,
+              cb.id,
+              nextEnabled
+                ? `تمت إتاحة المحتوى على شاشة «${target.name}»`
+                : `تم إخفاء المحتوى عن شاشة «${target.name}»`
+            );
+          }
+        }
       }
 
-      const view = await buildStoreQuickControlView(
+      const view = await buildStoreGateItemsView(
         env.DB,
         familyId,
         children,
         target,
+        gateKey,
         appOrigin,
         page
       );
@@ -1720,6 +2409,500 @@ async function handleCallbackQuery(
         await editMessageText(env, chatId, messageId, view.text, {
           reply_markup: view.reply_markup,
         });
+      }
+      return;
+    }
+
+    // 5B. Decentralized Family Sharing Callbacks (`shhelp:`, `shnew:`, `shmk:`, `shview:`, `shsub:`, `shimp:`, `shign:`)
+    if (data === "shhelp:import") {
+      await answerCallbackQuery(env, cb.id);
+      await sendMessage(
+        env,
+        chatId,
+        `<b>استيراد حزمة مشاركة عائلية</b>\n\n` +
+          `أرسل الآن رمز المشاركة الذي وصلك (مثل <code>HDQ-A7K9</code>) مباشرة في هذه المحادثة، وسأعرض لك معاينة الحزمة قبل تثبيتها.`,
+        {
+          reply_markup: {
+            inline_keyboard: [
+              [
+                {
+                  text: "العودة للمشاركة العائلية",
+                  callback_data: fitCallbackData("menu:share"),
+                },
+              ],
+            ],
+          },
+        }
+      );
+      return;
+    }
+
+    if (data === "shnew:tasks") {
+      const children = await listFamilyChildren(env.DB, familyId);
+      if (children.length === 0) {
+        await answerCallbackQuery(env, cb.id, "لا يوجد ملف طفل حالياً", true);
+        return;
+      }
+      if (children.length === 1) {
+        const ch = children[0];
+        if (ch.tasks.length === 0) {
+          await answerCallbackQuery(
+            env,
+            cb.id,
+            "لا توجد مهام مسجلة لدى هذا الطفل للمشاركة",
+            true
+          );
+          return;
+        }
+        const pack = await createFamilySharePack(env.DB, familyId, actorName, {
+          packKind: "TASK_PACK",
+          title: `باقة مهام ${ch.name}`,
+          category: "مهام يومية",
+          payload: {
+            tasks: ch.tasks,
+            description: `باقة مهام يومية من عائلة ${familyInfo.familyTitle}`,
+          },
+        });
+        await answerCallbackQuery(env, cb.id, `تم إنشاء الرمز ${pack.shareCode}`);
+        const detail = buildSharePackDetailView(pack, appOrigin);
+        if (messageId) {
+          await editMessageText(env, chatId, messageId, detail.text, {
+            reply_markup: detail.reply_markup,
+          });
+        } else {
+          await sendMessage(env, chatId, detail.text, {
+            reply_markup: detail.reply_markup,
+          });
+        }
+        return;
+      }
+
+      await answerCallbackQuery(env, cb.id);
+      const rows: TelegramInlineKeyboardButton[][] = children
+        .slice(0, 6)
+        .map((ch) => [
+          {
+            text: `مشاركة مهام «${truncateText(ch.name, 20)}»`,
+            callback_data: fitCallbackData(`shmk:t:${ch.id}`),
+          },
+        ]);
+      rows.push([
+        {
+          text: "العودة للمشاركة العائلية",
+          callback_data: fitCallbackData("menu:share"),
+        },
+      ]);
+      if (messageId) {
+        await editMessageText(
+          env,
+          chatId,
+          messageId,
+          `اختر الطفل الذي تريد مشاركة باقة مهامه اليومية:`,
+          { reply_markup: { inline_keyboard: rows } }
+        );
+      }
+      return;
+    }
+
+    if (data === "shnew:media") {
+      await answerCallbackQuery(env, cb.id);
+      const [channels, children] = await Promise.all([
+        listFamilyChannels(env.DB, familyId),
+        listFamilyChildren(env.DB, familyId),
+      ]);
+      const child0 = children[0];
+      const lib = child0
+        ? await listStoreAndFamilyLibraryForChild(env.DB, familyId, child0.id)
+        : null;
+      const familyItems = lib ? lib.familyItems : [];
+
+      if (channels.length === 0 && familyItems.length === 0) {
+        const emptyRows: TelegramInlineKeyboardButton[][] = [
+          [
+            {
+              text: "إنشاء رمز لباقة مهام",
+              callback_data: fitCallbackData("shnew:tasks"),
+            },
+          ],
+          [
+            {
+              text: "العودة للمشاركة العائلية",
+              callback_data: fitCallbackData("menu:share"),
+            },
+          ],
+        ];
+        const emptyText =
+          `<b>لا توجد قنوات أو مواد عائلية مخصصة بعد</b>\n\n` +
+          `أرسل أي مقطع فيديو أو قصة PDF أو لعبة أو رابط جوجل درايف في المحادثة أولاً لتتمكن من مشاركتها برمز عائلي، أو أنشئ رمزاً لباقة المهام اليومية.`;
+        if (messageId) {
+          await editMessageText(env, chatId, messageId, emptyText, {
+            reply_markup: { inline_keyboard: emptyRows },
+          });
+        }
+        return;
+      }
+
+      const rows: TelegramInlineKeyboardButton[][] = [];
+      for (const ch of channels.slice(0, 6)) {
+        rows.push([
+          {
+            text: `قناة: ${truncateText(ch.title, 26)}`,
+            callback_data: fitCallbackData(`shmk:c:${ch.id}`),
+          },
+        ]);
+      }
+      for (const item of familyItems.slice(0, 6)) {
+        rows.push([
+          {
+            text: `${packKindArabicLabel(item.itemKind)}: ${truncateText(item.title, 22)}`,
+            callback_data: fitCallbackData(`shmk:i:${item.id}`),
+          },
+        ]);
+      }
+      rows.push([
+        {
+          text: "العودة للمشاركة العائلية",
+          callback_data: fitCallbackData("menu:share"),
+        },
+      ]);
+      if (messageId) {
+        await editMessageText(
+          env,
+          chatId,
+          messageId,
+          `اختر القناة أو المادة العائلية التي تريد إنشاء رمز مشاركة (<code>HDQ-XXXX</code>) لها:`,
+          { reply_markup: { inline_keyboard: rows } }
+        );
+      }
+      return;
+    }
+
+    if (data.startsWith("shmk:")) {
+      const [, kindFlag, targetId] = data.split(":");
+      let pack: FamilySharePack | null = null;
+
+      if (kindFlag === "t") {
+        const children = await listFamilyChildren(env.DB, familyId);
+        const child = children.find((c) => c.id === targetId);
+        if (!child || child.tasks.length === 0) {
+          await answerCallbackQuery(
+            env,
+            cb.id,
+            "تعذر العثور على مهام لهذا الطفل",
+            true
+          );
+          return;
+        }
+        pack = await createFamilySharePack(env.DB, familyId, actorName, {
+          packKind: "TASK_PACK",
+          title: `باقة مهام ${child.name}`,
+          category: "مهام يومية",
+          payload: {
+            tasks: child.tasks,
+            description: `باقة مهام يومية من عائلة ${familyInfo.familyTitle}`,
+          },
+        });
+      } else if (kindFlag === "c") {
+        const ch = await env.DB.prepare(
+          `SELECT id, channel_kind, title, cover_url, drive_folder_id
+           FROM family_channels
+           WHERE id = ?1 AND family_id = ?2
+           LIMIT 1`
+        )
+          .bind(targetId, familyId)
+          .first<{
+            id: string;
+            channel_kind: "VIDEOS" | "STORIES" | "GAMES";
+            title: string;
+            cover_url: string;
+            drive_folder_id: string | null;
+          }>();
+        if (!ch) {
+          await answerCallbackQuery(env, cb.id, "القناة غير موجودة", true);
+          return;
+        }
+        const itemsRes = await env.DB.prepare(
+          `SELECT id, item_kind, title, category, cover_url, drive_file_id,
+                  telegram_file_id, mime_type, duration_sec, payload_json
+           FROM family_items
+           WHERE family_id = ?1 AND channel_id = ?2 AND item_kind != 'CHANNEL_LOGO'
+           ORDER BY created_at ASC, rowid ASC`
+        )
+          .bind(familyId, ch.id)
+          .all<{
+            id: string;
+            item_kind: StoreItemKind;
+            title: string;
+            category: string;
+            cover_url: string;
+            drive_file_id: string | null;
+            telegram_file_id: string | null;
+            mime_type: string;
+            duration_sec: number;
+            payload_json: string;
+          }>();
+        const chItems = itemsRes.results || [];
+        if (ch.channel_kind === "VIDEOS") {
+          pack = await createFamilySharePack(env.DB, familyId, actorName, {
+            packKind: "VIDEO_CHANNEL",
+            title: ch.title,
+            category: chItems[0]?.category || "قنوات",
+            payload: {
+              coverUrl: ch.cover_url,
+              ...(ch.drive_folder_id ? { driveFolderId: ch.drive_folder_id } : {}),
+              videos: chItems.map((it) => ({
+                title: it.title,
+                coverUrl: it.cover_url,
+                ...(it.drive_file_id ? { driveFileId: it.drive_file_id } : {}),
+                ...(it.telegram_file_id
+                  ? { telegramFileId: it.telegram_file_id }
+                  : {}),
+                mimeType: it.mime_type,
+                durationSec: it.duration_sec,
+              })),
+            },
+          });
+        } else {
+          const first = chItems[0];
+          if (!first) {
+            await answerCallbackQuery(
+              env,
+              cb.id,
+              "هذه القناة لا تحتوي على مواد للمشاركة بعد",
+              true
+            );
+            return;
+          }
+          const extra = safeJsonParse<Record<string, unknown>>(
+            first.payload_json,
+            {}
+          );
+          pack = await createFamilySharePack(env.DB, familyId, actorName, {
+            packKind: first.item_kind,
+            title: ch.title,
+            category: first.category || "عام",
+            payload: {
+              ...extra,
+              channelTitle: ch.title,
+              coverUrl: first.cover_url,
+              ...(first.drive_file_id ? { driveFileId: first.drive_file_id } : {}),
+              ...(first.telegram_file_id
+                ? { telegramFileId: first.telegram_file_id }
+                : {}),
+              mimeType: first.mime_type,
+            },
+          });
+        }
+      } else if (kindFlag === "i") {
+        const item = await env.DB.prepare(
+          `SELECT id, item_kind, title, category, cover_url, drive_file_id,
+                  telegram_file_id, mime_type, duration_sec, payload_json
+           FROM family_items
+           WHERE id = ?1 AND family_id = ?2 AND item_kind != 'CHANNEL_LOGO'
+           LIMIT 1`
+        )
+          .bind(targetId, familyId)
+          .first<{
+            id: string;
+            item_kind: StoreItemKind;
+            title: string;
+            category: string;
+            cover_url: string;
+            drive_file_id: string | null;
+            telegram_file_id: string | null;
+            mime_type: string;
+            duration_sec: number;
+            payload_json: string;
+          }>();
+        if (!item) {
+          await answerCallbackQuery(env, cb.id, "المادة غير موجودة", true);
+          return;
+        }
+        const extra = safeJsonParse<Record<string, unknown>>(
+          item.payload_json,
+          {}
+        );
+        pack = await createFamilySharePack(env.DB, familyId, actorName, {
+          packKind: item.item_kind,
+          title: item.title,
+          category: item.category || "عام",
+          payload: {
+            ...extra,
+            coverUrl: item.cover_url,
+            ...(item.drive_file_id ? { driveFileId: item.drive_file_id } : {}),
+            ...(item.telegram_file_id
+              ? { telegramFileId: item.telegram_file_id }
+              : {}),
+            mimeType: item.mime_type,
+            durationSec: item.duration_sec,
+          },
+        });
+      }
+
+      if (!pack) {
+        await answerCallbackQuery(env, cb.id, "تعذر إنشاء حزمة المشاركة", true);
+        return;
+      }
+
+      await answerCallbackQuery(env, cb.id, `تم إنشاء الرمز ${pack.shareCode}`);
+      const detail = buildSharePackDetailView(pack, appOrigin);
+      if (messageId) {
+        await editMessageText(env, chatId, messageId, detail.text, {
+          reply_markup: detail.reply_markup,
+        });
+      }
+      return;
+    }
+
+    if (data.startsWith("shview:")) {
+      const shareId = data.slice(7).trim();
+      const myPacks = await listFamilySharePacks(env.DB, familyId);
+      const pack = myPacks.find((p) => p.id === shareId);
+      if (!pack) {
+        await answerCallbackQuery(env, cb.id, "الحزمة غير موجودة", true);
+        return;
+      }
+      await answerCallbackQuery(env, cb.id);
+      const detail = buildSharePackDetailView(pack, appOrigin);
+      if (messageId) {
+        await editMessageText(env, chatId, messageId, detail.text, {
+          reply_markup: detail.reply_markup,
+        });
+      }
+      return;
+    }
+
+    if (data.startsWith("shsub:")) {
+      const shareId = data.slice(6).trim();
+      const pack = await submitSharePackForOfficialReview(
+        env.DB,
+        familyId,
+        shareId
+      );
+      await answerCallbackQuery(
+        env,
+        cb.id,
+        "تم إرسال الاقتراح لمراجعة المتجر الرسمي"
+      );
+
+      const ownerId = String(env.PLATFORM_OWNER_TELEGRAM_ID || "").trim();
+      if (ownerId && /^\d+$/.test(ownerId)) {
+        await sendMessage(
+          env,
+          Number(ownerId),
+          `<b>اقتراح جديد للمتجر الرسمي</b>\n\n` +
+            `• العنوان: <b>${escapeHtml(pack.title)}</b>\n` +
+            `• النوع: <b>${packKindArabicLabel(pack.packKind)}</b> · التصنيف: <b>${escapeHtml(pack.category)}</b>\n` +
+            `• من: <b>${escapeHtml(pack.creatorName)}</b>\n` +
+            `• رمز المشاركة: <code>${escapeHtml(pack.shareCode)}</code>\n` +
+            `• معرّف الحزمة: <code>${escapeHtml(pack.id)}</code>`,
+          {
+            reply_markup: {
+              inline_keyboard: [
+                [
+                  {
+                    text: "اعتماد في المتجر العام",
+                    callback_data: fitCallbackData(`own_app:${pack.id}`),
+                    style: "success",
+                  },
+                  {
+                    text: "رفض",
+                    callback_data: fitCallbackData(`own_rej:${pack.id}`),
+                    style: "danger",
+                  },
+                ],
+              ],
+            },
+          }
+        );
+      }
+
+      const detail = buildSharePackDetailView(pack, appOrigin);
+      if (messageId) {
+        await editMessageText(env, chatId, messageId, detail.text, {
+          reply_markup: detail.reply_markup,
+        });
+      }
+      return;
+    }
+
+    if (data.startsWith("shimp:")) {
+      const rl = await checkAndRecordRateLimit(
+        env.DB,
+        `share_lookup:${familyId}`,
+        20,
+        600
+      );
+      if (!rl.allowed) {
+        await answerCallbackQuery(
+          env,
+          cb.id,
+          "محاولات كثيرة، يرجى الانتظار بضع دقائق",
+          true
+        );
+        return;
+      }
+      const [, shareCode, target] = data.split(":");
+      const res = await importFamilySharePack(
+        env.DB,
+        familyId,
+        shareCode || "",
+        target || "ALL"
+      );
+      await answerCallbackQuery(env, cb.id, "تم تثبيت الحزمة العائلية بنجاح");
+
+      const children = await listFamilyChildren(env.DB, familyId);
+      const targetChild =
+        res.target === "ALL"
+          ? null
+          : children.find((c) => c.id === res.target) || null;
+      const targetLabel = targetChild
+        ? `لـ «${escapeHtml(targetChild.name)}»`
+        : "لجميع الأطفال";
+      const countLine =
+        res.packKind === "TASK_PACK"
+          ? `\n• المهام المضافة: <b>${toArabicDigits(res.addedTaskCount)}</b>`
+          : `\n• العناصر المضافة: <b>${toArabicDigits(res.createdItemIds.length)}</b>`;
+
+      const footer = buildActionFooterMarkup(appOrigin, "?tab=library", {
+        text: "المكتبة والمتجر",
+        callbackData: "menu:store",
+      });
+      if (messageId) {
+        await editMessageText(
+          env,
+          chatId,
+          messageId,
+          `<b>تم تثبيت «${escapeHtml(res.title)}» (${targetLabel})</b>\n` +
+            `مشاركة عائلية من: ${escapeHtml(res.sharedBy)} — ليست من المتجر الرسمي${countLine}`,
+          { ...(footer ? { reply_markup: footer } : {}) }
+        );
+      }
+      return;
+    }
+
+    if (data.startsWith("shign:")) {
+      const shareCode = data.slice(6).trim();
+      await answerCallbackQuery(env, cb.id, "تم التجاهل");
+      if (messageId) {
+        await editMessageText(
+          env,
+          chatId,
+          messageId,
+          `تم تجاهل رمز المشاركة <code>${escapeHtml(shareCode)}</code>.`,
+          {
+            reply_markup: {
+              inline_keyboard: [
+                [
+                  {
+                    text: "قائمة المشاركة العائلية",
+                    callback_data: fitCallbackData("menu:share"),
+                  },
+                ],
+              ],
+            },
+          }
+        );
       }
       return;
     }

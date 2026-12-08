@@ -11,7 +11,21 @@ export interface Env {
   TELEGRAM_BOT_TOKEN: string;
   TELEGRAM_WEBHOOK_SECRET: string;
   GOOGLE_DRIVE_API_KEY?: string;
+  GITHUB_REPO?: string;
 }
+
+export type StoreItemKind =
+  | "GAME"
+  | "STORY"
+  | "VIDEO_CHANNEL"
+  | "VIDEO"
+  | "TASK_PACK";
+
+export type ShareReviewStatus =
+  | "PRIVATE"
+  | "PENDING_STORE"
+  | "APPROVED"
+  | "REJECTED";
 
 export type PlaceKey = "watch" | "stories" | "games" | "seeds" | "channels";
 
@@ -61,7 +75,7 @@ export interface ChildConfigPayload {
   packs: Array<{
     id: string;
     title?: string;
-    kind?: "GAME" | "STORY" | "VIDEO_CHANNEL" | "VIDEO";
+    kind?: StoreItemKind;
     manifest: string;
     file: string;
   }>;

@@ -88,10 +88,10 @@ CREATE TABLE IF NOT EXISTS kid_events (
 
 CREATE INDEX IF NOT EXISTS idx_kid_events_date ON kid_events(child_id, riyadh_date, occurred_at DESC);
 
--- 7. STORE_CATALOG («متجر ومكتبة حدائق المشترك» — Curated Public Games, Stories & Channels)
+-- 7. STORE_CATALOG («متجر ومكتبة حدائق المشترك» — Curated Public Games, Stories, Channels & Task Packs)
 CREATE TABLE IF NOT EXISTS store_catalog (
   id TEXT PRIMARY KEY,
-  item_kind TEXT NOT NULL CHECK (item_kind IN ('GAME', 'STORY', 'VIDEO_CHANNEL', 'VIDEO')),
+  item_kind TEXT NOT NULL CHECK (item_kind IN ('GAME', 'STORY', 'VIDEO_CHANNEL', 'VIDEO', 'TASK_PACK')),
   title TEXT NOT NULL,
   subtitle TEXT NOT NULL DEFAULT '',
   description TEXT NOT NULL DEFAULT '',
@@ -191,3 +191,19 @@ CREATE TABLE IF NOT EXISTS parent_sessions (
   expires_at TEXT NOT NULL,
   created_at TEXT NOT NULL
 ) STRICT;
+
+-- 14. FAMILY_SHARE_PACKS (Decentralized WhatsApp-style family sharing + owner-reviewed official store submissions)
+CREATE TABLE IF NOT EXISTS family_share_packs (
+  id TEXT PRIMARY KEY,
+  share_code TEXT NOT NULL UNIQUE,
+  creator_family_id TEXT NOT NULL,
+  creator_name TEXT NOT NULL,
+  pack_kind TEXT NOT NULL CHECK (pack_kind IN ('VIDEO_CHANNEL', 'VIDEO', 'STORY', 'GAME', 'TASK_PACK')),
+  title TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'عام',
+  payload_json TEXT NOT NULL,
+  review_status TEXT NOT NULL DEFAULT 'PRIVATE' CHECK (review_status IN ('PRIVATE', 'PENDING_STORE', 'APPROVED', 'REJECTED')),
+  created_at TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_family_share_packs_creator ON family_share_packs(creator_family_id, created_at DESC);
