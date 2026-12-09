@@ -3298,7 +3298,11 @@ describe("Hadaiq Backend Core, Multi-Family ACL & Android-Compatible Kid RPC", (
         (call) => call.method === "editMessageText"
       );
       expect(finalStep?.body?.text).toContain("مساحة عائلتك جاهزة");
-      expect(finalStep?.body?.text).toContain("https://hadaiq.example/install");
+      expect(finalStep?.body?.text).not.toContain("https://");
+      expect(JSON.stringify(finalStep?.body?.reply_markup)).toContain(
+        "https://hadaiq.example/install"
+      );
+      expect(JSON.stringify(finalStep?.body?.reply_markup)).toContain("menu:home");
 
       const ownerFamily = raw
         .query("SELECT id FROM families WHERE owner_telegram_id = ?1")

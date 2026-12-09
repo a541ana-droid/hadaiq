@@ -513,7 +513,7 @@ describe("Hadaiq Full-Stack E2E: Smart Telegram Bot Triage + Parent API + Kid Ap
       const child2Id = addedChild.data.child.id as string;
       await callApi("/api/parent/bootstrap", "GET", undefined, parent2Init);
 
-      // A. /kidlink without GITHUB_REPO mentions /kid/ + GitHub Releases, no APK URL button
+      // A. /kidlink without GITHUB_REPO has NO raw URL or GitHub Releases jargon, includes direct button + back button
       outboundCalls.length = 0;
       await sendWebhook({
         message: {
@@ -524,10 +524,13 @@ describe("Hadaiq Full-Stack E2E: Smart Telegram Bot Triage + Parent API + Kid Ap
         },
       });
       const kidlinkNoRepo = outboundCalls.find((c) => c.method === "sendMessage");
-      expect(kidlinkNoRepo?.body?.text).toContain("/kid/");
-      expect(kidlinkNoRepo?.body?.text).toContain("GitHub Releases");
+      expect(kidlinkNoRepo?.body?.text).not.toContain("https://");
+      expect(kidlinkNoRepo?.body?.text).not.toContain("GitHub Releases");
+      const kidlinkNoRepoMarkup = JSON.stringify(kidlinkNoRepo?.body?.reply_markup || {});
+      expect(kidlinkNoRepoMarkup).toContain("https://hadaiq.example/install");
+      expect(kidlinkNoRepoMarkup).toContain("menu:home");
 
-      // A2. /start and /kidlink WITH GITHUB_REPO include direct APK URL button
+      // A2. /start and /kidlink WITH GITHUB_REPO include direct Android app URL button
       const envWithRepo: Env = { ...env, GITHUB_REPO: "abdulrahman/hadaiq" };
       outboundCalls.length = 0;
       await sendWebhook(
@@ -542,7 +545,7 @@ describe("Hadaiq Full-Stack E2E: Smart Telegram Bot Triage + Parent API + Kid Ap
         envWithRepo,
       );
       const startButtons = JSON.stringify(outboundCalls.find((c) => c.method === "sendMessage")?.body?.reply_markup || {});
-      expect(startButtons).toContain("تحميل تطبيق الأندرويد المباشر (APK)");
+      expect(startButtons).toContain("تطبيق أندرويد");
       expect(startButtons).toContain("https://github.com/abdulrahman/hadaiq/releases/latest/download/hadaiq-kid.apk");
 
       // B. 4-Gate Store (/store) -> opens 4 category gates -> TASK_PACK gate -> Install ALL & Uninstall ALL
@@ -726,6 +729,201 @@ describe("Hadaiq Full-Stack E2E: Smart Telegram Bot Triage + Parent API + Kid Ap
 
       const bootAfterApprove = await callApi("/api/parent/bootstrap", "GET", undefined, parent2Init);
       expect(bootAfterApprove.data.storeCatalog.some((s: any) => s.id === `community_${shareId}`)).toBe(true);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  test("5. Interactive Bot Widget: In-Place editMessageText, Colored Buttons, Universal Back & Child Add/Rename/Delete", async () => {
+    const origFetch = globalThis.fetch;
+    const outboundCalls: Array<{ method: string; body: any }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("api.telegram.org/bot")) {
+        const method = url.split("/").pop() || "";
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        outboundCalls.push({ method, body });
+        return new Response(JSON.stringify({ ok: true, result: { message_id: 777 } }), {
+          status: 200,
+        });
+      }
+      return origFetch(input, init);
+    }) as typeof fetch;
+
+    try {
+      const env = makeEnv();
+      const parentInit = signInit(5538711083, "عبدالرحمن");
+      let updateSeq = 9000;
+
+      const sendWebhook = async (payload: Record<string, unknown>) => {
+        const ctx = makeCtx();
+        const res = await worker.fetch(
+          new Request("https://hadaiq.example/tg/webhook", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Telegram-Bot-Api-Secret-Token": TEST_SECRET,
+            },
+            body: JSON.stringify({ update_id: ++updateSeq, ...payload }),
+          }),
+          env,
+          ctx as any,
+        );
+        await ctx.flush();
+        expect(res.status).toBe(200);
+      };
+
+      const callApi = async (path: string, method = "GET", body?: unknown) => {
+        const ctx = makeCtx();
+        const res = await worker.fetch(
+          new Request(`https://hadaiq.example${path}`, {
+            method,
+            headers: {
+              "Content-Type": "application/json",
+              "X-Telegram-Init-Data": parentInit,
+            },
+            ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+          }),
+          env,
+          ctx as any,
+        );
+        await ctx.flush();
+        return { status: res.status, data: (await res.json().catch(() => null)) as any };
+      };
+
+      // Bootstrap family first so parent has 1 starter child
+      const boot0 = await callApi("/api/parent/bootstrap");
+      expect(boot0.status).toBe(200);
+
+      // 1. child:list renders in-place via editMessageText with colored primary button and menu:home back
+      outboundCalls.length = 0;
+      await sendWebhook({
+        callback_query: {
+          id: "cb_child_list",
+          from: { id: 5538711083, first_name: "عبدالرحمن" },
+          message: { message_id: 500, chat: { id: 5538711083, type: "private" }, date: 0 },
+          chat_instance: "ci_w",
+          data: "child:list",
+        },
+      });
+      const listEdit = outboundCalls.find((c) => c.method === "editMessageText");
+      expect(listEdit).toBeTruthy();
+      expect(outboundCalls.some((c) => c.method === "sendMessage")).toBe(false);
+      const listMarkup = JSON.stringify(listEdit?.body?.reply_markup || {});
+      expect(listMarkup).toContain('"callback_data":"child:add"');
+      expect(listMarkup).toContain('"style":"primary"');
+      expect(listMarkup).toContain('"callback_data":"menu:home"');
+
+      // 2. child:add prompts for name in-place -> parent sends "خالد" -> child created as "خالد"
+      outboundCalls.length = 0;
+      await sendWebhook({
+        callback_query: {
+          id: "cb_child_add",
+          from: { id: 5538711083, first_name: "عبدالرحمن" },
+          message: { message_id: 500, chat: { id: 5538711083, type: "private" }, date: 0 },
+          chat_instance: "ci_w",
+          data: "child:add",
+        },
+      });
+      const addPrompt = outboundCalls.find((c) => c.method === "editMessageText");
+      expect(addPrompt?.body?.text).toContain("اكتب اسم الطفل الجديد");
+      expect(JSON.stringify(addPrompt?.body?.reply_markup || {})).toContain("child:cancel");
+
+      outboundCalls.length = 0;
+      await sendWebhook({
+        message: {
+          message_id: 501,
+          from: { id: 5538711083, first_name: "عبدالرحمن" },
+          chat: { id: 5538711083, type: "private" },
+          text: "خالد",
+        },
+      });
+      const createdMsg = outboundCalls.find((c) => c.method === "sendMessage");
+      expect(createdMsg?.body?.text).toContain("خالد");
+      const bootAfterAdd = await callApi("/api/parent/bootstrap");
+      const khalid = bootAfterAdd.data.children.find((c: any) => c.name === "خالد");
+      expect(khalid).toBeTruthy();
+      const khalidId = khalid.id as string;
+
+      // 3. child:ren:<id> -> parent sends "خالد البطل" -> renamed cleanly
+      outboundCalls.length = 0;
+      await sendWebhook({
+        callback_query: {
+          id: "cb_child_ren",
+          from: { id: 5538711083, first_name: "عبدالرحمن" },
+          message: { message_id: 502, chat: { id: 5538711083, type: "private" }, date: 0 },
+          chat_instance: "ci_w",
+          data: `child:ren:${khalidId}`,
+        },
+      });
+      expect(outboundCalls.find((c) => c.method === "editMessageText")?.body?.text).toContain("اكتب الاسم الجديد");
+
+      outboundCalls.length = 0;
+      await sendWebhook({
+        message: {
+          message_id: 503,
+          from: { id: 5538711083, first_name: "عبدالرحمن" },
+          chat: { id: 5538711083, type: "private" },
+          text: "خالد البطل",
+        },
+      });
+      const bootAfterRen = await callApi("/api/parent/bootstrap");
+      const khalidRenamed = bootAfterRen.data.children.find((c: any) => c.id === khalidId);
+      expect(khalidRenamed?.name).toBe("خالد البطل");
+      const renamedSend = outboundCalls.find((c) => c.method === "sendMessage");
+      const renamedMarkup = JSON.stringify(renamedSend?.body?.reply_markup || {});
+      expect(renamedMarkup).toContain('"style":"success"');
+      expect(renamedMarkup).toContain('"style":"danger"');
+
+      // 4. kidlink callback uses editMessageText, has NO raw https:// URL in text, and includes menu:home back button
+      outboundCalls.length = 0;
+      await sendWebhook({
+        callback_query: {
+          id: "cb_kidlink_widget",
+          from: { id: 5538711083, first_name: "عبدالرحمن" },
+          message: { message_id: 504, chat: { id: 5538711083, type: "private" }, date: 0 },
+          chat_instance: "ci_w",
+          data: "kidlink",
+        },
+      });
+      const kidlinkEdit = outboundCalls.find((c) => c.method === "editMessageText");
+      expect(kidlinkEdit).toBeTruthy();
+      expect(outboundCalls.some((c) => c.method === "sendMessage")).toBe(false);
+      expect(kidlinkEdit?.body?.text).not.toContain("https://");
+      const kidlinkMarkup = JSON.stringify(kidlinkEdit?.body?.reply_markup || {});
+      expect(kidlinkMarkup).toContain('"callback_data":"menu:home"');
+      expect(kidlinkMarkup).toContain('"style":"primary"');
+
+      // 5. child:del:<id> -> danger confirmation -> child:delok:<id> deletes child cleanly
+      outboundCalls.length = 0;
+      await sendWebhook({
+        callback_query: {
+          id: "cb_child_del",
+          from: { id: 5538711083, first_name: "عبدالرحمن" },
+          message: { message_id: 505, chat: { id: 5538711083, type: "private" }, date: 0 },
+          chat_instance: "ci_w",
+          data: `child:del:${khalidId}`,
+        },
+      });
+      const delConfirm = outboundCalls.find((c) => c.method === "editMessageText");
+      expect(delConfirm?.body?.text).toContain("تأكيد حذف");
+      const delMarkup = JSON.stringify(delConfirm?.body?.reply_markup || {});
+      expect(delMarkup).toContain(`child:delok:${khalidId}`);
+      expect(delMarkup).toContain('"style":"danger"');
+
+      outboundCalls.length = 0;
+      await sendWebhook({
+        callback_query: {
+          id: "cb_child_delok",
+          from: { id: 5538711083, first_name: "عبدالرحمن" },
+          message: { message_id: 505, chat: { id: 5538711083, type: "private" }, date: 0 },
+          chat_instance: "ci_w",
+          data: `child:delok:${khalidId}`,
+        },
+      });
+      expect(outboundCalls.find((c) => c.method === "editMessageText")).toBeTruthy();
+      const bootAfterDel = await callApi("/api/parent/bootstrap");
+      expect(bootAfterDel.data.children.some((c: any) => c.id === khalidId)).toBe(false);
     } finally {
       globalThis.fetch = origFetch;
     }

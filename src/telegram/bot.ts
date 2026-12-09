@@ -14,6 +14,7 @@ import {
   confirmChildTaskToday,
   createChildProfile,
   createFamilySharePack,
+  deleteChildProfile,
   ensureFamilyForParent,
   getCurrentFamilyMember,
   getFamilySharePackByCode,
@@ -560,32 +561,191 @@ async function consumePendingBotUpload(
     .run();
 }
 
+type BotAwaitingStateKind = "ADD_CHILD" | "RENAME_CHILD" | "PAIR_CHILD";
+
+interface BotAwaitingState {
+  id: string;
+  kind: BotAwaitingStateKind;
+  childId: string;
+  messageId?: number;
+}
+
+const BOT_STATE_PREFIX = "BOT_STATE:";
+
+async function clearBotAwaitingState(
+  db: D1Database,
+  familyId: string,
+  telegramUserId: number,
+  chatId: number | string
+): Promise<void> {
+  await db
+    .prepare(
+      `DELETE FROM pending_bot_uploads
+       WHERE family_id = ?1 AND telegram_user_id = ?2 AND chat_id = ?3
+         AND suggested_role LIKE 'BOT_STATE:%'`
+    )
+    .bind(familyId, telegramUserId, String(chatId))
+    .run();
+}
+
+async function setBotAwaitingState(
+  db: D1Database,
+  params: {
+    familyId: string;
+    telegramUserId: number;
+    chatId: number | string;
+    kind: BotAwaitingStateKind;
+    childId?: string;
+    messageId?: number;
+  }
+): Promise<void> {
+  await clearBotAwaitingState(
+    db,
+    params.familyId,
+    params.telegramUserId,
+    params.chatId
+  );
+  const id = mintShortUploadId();
+  const now = new Date();
+  const createdAt = now.toISOString();
+  const expiresAt = new Date(now.getTime() + 10 * 60 * 1000).toISOString();
+
+  await db
+    .prepare(
+      `INSERT INTO pending_bot_uploads (
+        id, family_id, telegram_user_id, chat_id, detected_kind,
+        suggested_role, suggested_category, suggested_title,
+        telegram_file_id, drive_id_or_url, mime_type, file_name,
+        duration_sec, byte_size, expires_at, created_at
+      ) VALUES (?1, ?2, ?3, ?4, 'DRIVE_LINK', ?5, 'state', ?6, NULL, ?7, NULL, NULL, 0, 0, ?8, ?9)`
+    )
+    .bind(
+      id,
+      params.familyId,
+      params.telegramUserId,
+      String(params.chatId),
+      `${BOT_STATE_PREFIX}${params.kind}`,
+      params.childId || "",
+      params.messageId ? String(params.messageId) : null,
+      expiresAt,
+      createdAt
+    )
+    .run();
+}
+
+async function loadBotAwaitingState(
+  db: D1Database,
+  familyId: string,
+  telegramUserId: number,
+  chatId: number | string
+): Promise<BotAwaitingState | null> {
+  const row = await db
+    .prepare(
+      `SELECT id, suggested_role, suggested_title, drive_id_or_url, expires_at
+       FROM pending_bot_uploads
+       WHERE family_id = ?1 AND telegram_user_id = ?2 AND chat_id = ?3
+         AND suggested_role LIKE 'BOT_STATE:%'
+       ORDER BY created_at DESC
+       LIMIT 1`
+    )
+    .bind(familyId, telegramUserId, String(chatId))
+    .first<{
+      id: string;
+      suggested_role: string;
+      suggested_title: string;
+      drive_id_or_url: string | null;
+      expires_at: string;
+    }>();
+
+  if (!row) return null;
+  if (row.expires_at <= nowIso()) {
+    await db
+      .prepare("DELETE FROM pending_bot_uploads WHERE id = ?1")
+      .bind(row.id)
+      .run();
+    return null;
+  }
+  const rawKind = row.suggested_role.slice(BOT_STATE_PREFIX.length);
+  if (
+    rawKind !== "ADD_CHILD" &&
+    rawKind !== "RENAME_CHILD" &&
+    rawKind !== "PAIR_CHILD"
+  ) {
+    return null;
+  }
+  const parsedMsgId = row.drive_id_or_url ? Number(row.drive_id_or_url) : NaN;
+  return {
+    id: row.id,
+    kind: rawKind,
+    childId: row.suggested_title || "",
+    ...(Number.isFinite(parsedMsgId) && parsedMsgId > 0
+      ? { messageId: parsedMsgId }
+      : {}),
+  };
+}
+
+async function renderWidget(
+  env: Env,
+  chatId: number | string,
+  messageId: number | undefined,
+  text: string,
+  replyMarkup?: TelegramInlineKeyboardMarkup
+): Promise<void> {
+  const opts = replyMarkup ? { reply_markup: replyMarkup } : undefined;
+  if (messageId) {
+    const res = await editMessageText(env, chatId, messageId, text, opts);
+    if (res.ok) return;
+    const desc = (res.description || "").toLowerCase();
+    if (desc.includes("message is not modified")) return;
+  }
+  await sendMessage(env, chatId, text, opts);
+}
+
+function formatChildrenCountAr(count: number): string {
+  if (count === 0) return "لا يوجد أطفال بعد";
+  if (count === 1) return "طفل واحد";
+  if (count === 2) return "طفلان";
+  if (count <= 10) return `${toArabicDigits(count)} أطفال`;
+  return `${toArabicDigits(count)} طفلاً`;
+}
+
+function formatDevicesCountAr(count: number): string {
+  if (count === 0) return "لا توجد أجهزة مرتبطة";
+  if (count === 1) return "جهاز واحد مرتبط";
+  if (count === 2) return "جهازان مرتبطان";
+  if (count <= 10) return `${toArabicDigits(count)} أجهزة مرتبطة`;
+  return `${toArabicDigits(count)} جهازاً مرتبطاً`;
+}
+
+function formatChildDeviceBadgeAr(count: number): string {
+  if (count === 0) return "غير مرتبط بعد";
+  if (count === 1) return "جهاز مرتبط";
+  if (count === 2) return "جهازان مرتبطان";
+  return `${toArabicDigits(count)} أجهزة مرتبطة`;
+}
+
 /* -------------------- Keyboards & Views Builders -------------------- */
 
 function buildWelcomeHomeMarkup(
   appOrigin: string,
-  githubRepo?: string
+  githubRepo?: string,
+  childrenCount?: number
 ): TelegramInlineKeyboardMarkup {
   const rows: TelegramInlineKeyboardButton[][] = [];
-
-  const portalBtn = safeWebAppButton(
-    "بوابة ولي الأمر",
-    appOrigin,
-    "/parent/",
-    "primary"
-  );
-  if (portalBtn) {
-    rows.push([portalBtn]);
-  }
+  const kidsLabel =
+    typeof childrenCount === "number"
+      ? `أطفالي (${toArabicDigits(childrenCount)})`
+      : "أطفالي";
 
   rows.push([
     {
-      text: "اليوم والبستان",
-      callback_data: fitCallbackData("menu:garden"),
+      text: kidsLabel,
+      callback_data: fitCallbackData("child:list"),
+      style: "primary",
     },
     {
-      text: "الإعدادات والوقت",
-      callback_data: fitCallbackData("menu:kids"),
+      text: "اليوم والبستان",
+      callback_data: fitCallbackData("menu:garden"),
     },
   ]);
 
@@ -595,43 +755,119 @@ function buildWelcomeHomeMarkup(
       callback_data: fitCallbackData("menu:store"),
     },
     {
-      text: "شارك مع أهل أو أصدقاء بكود",
+      text: "مشاركة بكود",
       callback_data: fitCallbackData("menu:share"),
     },
   ]);
 
-  const installUrl = cleanOriginUrl(appOrigin)
-    ? `${cleanOriginUrl(appOrigin)}/install`
-    : "";
-  const installBtn = installUrl
-    ? safeUrlButton("جهّز جهاز الطفل", installUrl)
-    : null;
-  rows.push(
-    installBtn
-      ? [
-          installBtn,
-          {
-            text: "ربط الأجهزة",
-            callback_data: fitCallbackData("kidlink"),
-          },
-        ]
-      : [
-          {
-            text: "ربط الأجهزة",
-            callback_data: fitCallbackData("kidlink"),
-          },
-        ]
-  );
+  rows.push([
+    {
+      text: "ربط جهاز الطفل",
+      callback_data: fitCallbackData("kidlink"),
+    },
+    {
+      text: "جوجل درايف",
+      callback_data: fitCallbackData("menu:drive"),
+    },
+  ]);
 
+  const bottomRow: TelegramInlineKeyboardButton[] = [];
   const apkUrl = buildAndroidApkReleaseUrl(githubRepo);
-  const apkBtn = apkUrl
-    ? safeUrlButton("تحميل تطبيق الأندرويد المباشر (APK)", apkUrl)
-    : null;
+  const apkBtn = apkUrl ? safeUrlButton("تطبيق أندرويد", apkUrl) : null;
   if (apkBtn) {
-    rows.push([apkBtn]);
+    bottomRow.push(apkBtn);
+  }
+  const portalBtn = safeWebAppButton(
+    "لوحة الأسرة",
+    appOrigin,
+    "/parent/",
+    "primary"
+  );
+  if (portalBtn) {
+    bottomRow.push(portalBtn);
+  }
+  if (bottomRow.length > 0) {
+    rows.push(bottomRow);
   }
 
   return { inline_keyboard: rows };
+}
+
+function buildHomeDashboardView(
+  familyTitle: string,
+  children: FamilyChildProfile[],
+  appOrigin: string,
+  githubRepo?: string
+): { text: string; reply_markup: TelegramInlineKeyboardMarkup } {
+  const childCount = children.length;
+  const deviceCount = children.reduce((sum, ch) => sum + ch.devices.length, 0);
+  const text =
+    `<b>أهلاً بك في «حدائق»</b>\n` +
+    `<b>${escapeHtml(familyTitle)}</b>\n\n` +
+    `مساحة أطفالك الآمنة للمشاهدة والقصص والألعاب والمهام اليومية، مجاناً وبلا إعلانات.\n` +
+    `أرسل هنا أي مقطع أو كتاب أو صورة أو رابط جوجل درايف، أو رمز ربط من ٦ أرقام.\n\n` +
+    `لديك الآن: <b>${formatChildrenCountAr(childCount)}</b> · <b>${formatDevicesCountAr(deviceCount)}</b>`;
+  return {
+    text,
+    reply_markup: buildWelcomeHomeMarkup(appOrigin, githubRepo, childCount),
+  };
+}
+
+function buildChildrenListView(
+  children: FamilyChildProfile[],
+  member: FamilyMemberProfile,
+  appOrigin: string
+): { text: string; reply_markup: TelegramInlineKeyboardMarkup } {
+  const deviceCount = children.reduce((sum, ch) => sum + ch.devices.length, 0);
+  const listLines =
+    children.length > 0
+      ? children
+          .map(
+            (ch) =>
+              `• <b>${escapeHtml(ch.name)}</b> — ${formatChildDeviceBadgeAr(ch.devices.length)}`
+          )
+          .join("\n")
+      : "• لم يُضف أي طفل بعد. اضغط «إضافة طفل» للبدء.";
+
+  const text =
+    `<b>أطفالي (${toArabicDigits(children.length)})</b>\n\n` +
+    `الأجهزة المرتبطة: <b>${formatDevicesCountAr(deviceCount)}</b>\n\n` +
+    `${listLines}\n\n` +
+    `اختر طفلاً للتحكم بإعداداته ووقته وربط أجهزته:`;
+
+  const rows: TelegramInlineKeyboardButton[][] = [];
+  for (const ch of children.slice(0, 8)) {
+    rows.push([
+      {
+        text: `${truncateText(ch.name, 18)} · ${formatChildDeviceBadgeAr(ch.devices.length)}`,
+        callback_data: fitCallbackData(`kidv:${ch.id}`),
+      },
+    ]);
+  }
+
+  if (member.isFamilyOwner) {
+    rows.push([
+      {
+        text: "إضافة طفل",
+        callback_data: fitCallbackData("child:add"),
+        style: "primary",
+      },
+    ]);
+  }
+
+  const navRow: TelegramInlineKeyboardButton[] = [
+    {
+      text: "رجوع",
+      callback_data: fitCallbackData("menu:home"),
+    },
+  ];
+  const portalBtn = safeWebAppButton("لوحة الأسرة", appOrigin, "/parent/?tab=controls");
+  if (portalBtn) {
+    navRow.push(portalBtn);
+  }
+  rows.push(navRow);
+
+  return { text, reply_markup: { inline_keyboard: rows } };
 }
 
 function buildOnboardingStep1View(
@@ -640,8 +876,9 @@ function buildOnboardingStep1View(
   return {
     text:
       `<b>أهلاً بك في «حدائق»</b>\n\n` +
-      `أصبحت مساحة <b>${escapeHtml(familyTitle)}</b> جاهزة لأطفالك مجاناً وبلا إعلانات.\n` +
-      `أنا مدير الأسرة — اختر صفتك للبدء:`,
+      `أصبحت <b>${escapeHtml(familyTitle)}</b> جاهزة لأطفالك مجاناً وبلا إعلانات.\n` +
+      `مساحة هادئة للمقاطع المختارة والقصص والألعاب والمهام اليومية بإشرافك الكامل.\n\n` +
+      `اختر صفتك في الأسرة للبدء:`,
     reply_markup: {
       inline_keyboard: [
         [
@@ -664,14 +901,15 @@ function buildOnboardingStep2View(
     text:
       `تم اعتماد صفتك: <b>${escapeHtml(relationLabel)}</b>\n\n` +
       `<b>ربط جوجل درايف (١٥ جيجابايت مجانية)</b>\n` +
-      `اربط حساب جوجل درايف ليُحفظ أي فيديو أو كتاب PDF أو صورة ترسلها هنا تلقائياً في مجلد عائلتك، وتعمل المقاطع الكبيرة حتى ٥٠٠ ميجابايت بسلاسة.`,
+      `اربط حساب جوجل درايف بضغطة واحدة ليُحفظ كل مقطع أو كتاب أو صورة ترسلها هنا تلقائياً في مجلد عائلتك وتعمل المقاطع الكبيرة بسلاسة.\n` +
+      `ويمكنك أيضاً لاحقاً لصق أي رابط مجلد عام من جوجل درايف مباشرة دون تسجيل دخول.`,
     reply_markup: {
       inline_keyboard: [
         [
           {
-            text: "اربط جوجل درايف",
+            text: "ربط جوجل درايف",
             callback_data: fitCallbackData("drv:connect"),
-            style: "primary",
+            style: "success",
           },
         ],
         [
@@ -682,6 +920,13 @@ function buildOnboardingStep2View(
           {
             text: "أكمل مباشرة",
             callback_data: fitCallbackData("onb:finish"),
+            style: "primary",
+          },
+        ],
+        [
+          {
+            text: "رجوع",
+            callback_data: fitCallbackData("onb:step1"),
           },
         ],
       ],
@@ -695,23 +940,30 @@ function buildOnboardingWhyDriveView(): {
 } {
   return {
     text:
-      `<b>لماذا نطلب ربط جوجل درايف؟</b>\n\n` +
-      `• <b>الخصوصية التامة:</b> نستخدم صلاحية <code>drive.file</code> المحدودة فقط لمجلد «حدائق»، ولا نصل إلى ملفاتك الشخصية الأخرى.\n` +
-      `• <b>المقاطع الكبيرة:</b> يحد تيليجرام الملفات المباشرة بـ ٢٠ ميجابايت، بينما يدعم جوجل درايف مقاطع حتى ٥٠٠ ميجابايت مجاناً.\n` +
-      `• <b>حفظ تلقائي:</b> كل ملف ترسله هنا يُحفظ مباشرة في مجلد عائلتك ويصل لأطفالك فوراً.`,
+      `<b>لماذا نرشّح ربط جوجل درايف؟</b>\n\n` +
+      `• <b>الخصوصية التامة:</b> نصل فقط إلى مجلد «حدائق» الذي ننشئه لعائلتك، ولا نطّلع على أي ملفات شخصية أخرى.\n` +
+      `• <b>المقاطع الكبيرة:</b> يعمل بسلاسة مع المقاطع الكبيرة حتى ٥٠٠ ميجابايت بمساحة ١٥ جيجابايت مجانية.\n` +
+      `• <b>طريقتان مرنتان:</b> اربط حسابك بضغطة واحدة للحفظ التلقائي من المحادثة، أو الصق رابط أي مجلد عام مباشرة دون تسجيل دخول.`,
     reply_markup: {
       inline_keyboard: [
         [
           {
-            text: "اربط جوجل درايف",
+            text: "ربط جوجل درايف",
             callback_data: fitCallbackData("drv:connect"),
-            style: "primary",
+            style: "success",
           },
         ],
         [
           {
             text: "أكمل مباشرة",
             callback_data: fitCallbackData("onb:finish"),
+            style: "primary",
+          },
+        ],
+        [
+          {
+            text: "رجوع",
+            callback_data: fitCallbackData("onb:step2"),
           },
         ],
       ],
@@ -723,9 +975,11 @@ function buildOnboardingStep3View(
   appOrigin: string
 ): { text: string; reply_markup: TelegramInlineKeyboardMarkup } {
   const origin = cleanOriginUrl(appOrigin);
-  const installUrl = origin ? `${origin}/install` : "/install";
-  const installBtn = safeUrlButton("جهّز جهاز الطفل", installUrl, "primary");
-  const portalBtn = safeWebAppButton("افتح لوحة الأسرة", appOrigin, "/parent/");
+  const installUrl = origin ? `${origin}/install` : "";
+  const installBtn = installUrl
+    ? safeUrlButton("جهّز جهاز الطفل", installUrl, "primary")
+    : null;
+  const portalBtn = safeWebAppButton("افتح لوحة الأسرة", appOrigin, "/parent/", "primary");
 
   const row: TelegramInlineKeyboardButton[] = [];
   if (installBtn) {
@@ -741,19 +995,25 @@ function buildOnboardingStep3View(
     row.push(portalBtn);
   } else {
     row.push({
-      text: "افتح لوحة الأسرة",
-      callback_data: fitCallbackData("menu:kids"),
+      text: "أطفالي",
+      callback_data: fitCallbackData("child:list"),
     });
   }
 
   return {
     text:
       `<b>مساحة عائلتك جاهزة الآن!</b>\n\n` +
-      `لتجهيز تابلت أو هاتف الطفل افتح:\n` +
-      `<code>${escapeHtml(installUrl)}</code>\n` +
-      `أو افتح لوحة الأسرة للتحكم الكامل وإدارة المهام والمحتوى.`,
+      `اضغط «جهّز جهاز الطفل» لفتح شاشة الطفل على التابلت أو الهاتف، أو افتح «لوحة الأسرة» للتحكم الكامل وإدارة المهام والمحتوى.`,
     reply_markup: {
-      inline_keyboard: [row],
+      inline_keyboard: [
+        row,
+        [
+          {
+            text: "القائمة الرئيسية",
+            callback_data: fitCallbackData("menu:home"),
+          },
+        ],
+      ],
     },
   };
 }
@@ -761,7 +1021,8 @@ function buildOnboardingStep3View(
 function buildKidsQuickControlView(
   children: FamilyChildProfile[],
   selectedChild: FamilyChildProfile,
-  appOrigin: string
+  appOrigin: string,
+  member?: FamilyMemberProfile
 ): { text: string; reply_markup: TelegramInlineKeyboardMarkup } {
   const doneCount = selectedChild.todayCompletedTasks.length;
   const confCount = selectedChild.todayConfirmedTasks.length;
@@ -771,7 +1032,7 @@ function buildKidsQuickControlView(
 
   const text =
     `<b>إعدادات «${escapeHtml(selectedChild.name)}» السريعة</b>\n\n` +
-    `• الأجهزة المرتبطة: <b>${toArabicDigits(selectedChild.devices.length)}</b>\n` +
+    `• الأجهزة المرتبطة: <b>${formatChildDeviceBadgeAr(selectedChild.devices.length)}</b>\n` +
     `• وقت الشاشة اليوم: <b>${toArabicDigits(watchedMin)} من ${toArabicDigits(quotaDay)} دقيقة</b>\n` +
     `• وضع الهدوء: <b>${isQuiet ? "مفعّل" : "متوقف"}</b>\n` +
     `• مهام اليوم: المنجز <b>${toArabicDigits(doneCount)}</b> · المؤكد <b>${toArabicDigits(confCount)}</b>\n\n` +
@@ -843,8 +1104,35 @@ function buildKidsQuickControlView(
     },
   ]);
 
+  const isOwner = !member || member.isFamilyOwner;
+  const canRename = !member || memberHasPermission(member, ["OWNER", "FULL"]);
+  const manageRow: TelegramInlineKeyboardButton[] = [];
+  if (isOwner) {
+    manageRow.push({
+      text: "ربط جهاز",
+      callback_data: fitCallbackData(`child:pair:${selectedChild.id}`),
+      style: "primary",
+    });
+  }
+  if (canRename) {
+    manageRow.push({
+      text: "تغيير الاسم",
+      callback_data: fitCallbackData(`child:ren:${selectedChild.id}`),
+    });
+  }
+  if (isOwner) {
+    manageRow.push({
+      text: "حذف الطفل",
+      callback_data: fitCallbackData(`child:del:${selectedChild.id}`),
+      style: "danger",
+    });
+  }
+  if (manageRow.length > 0) {
+    rows.push(manageRow);
+  }
+
   const portalBtn = safeWebAppButton(
-    "بوابة ولي الأمر",
+    "افتح لوحة الأسرة",
     appOrigin,
     `/parent/?tab=controls&child=${selectedChild.id}`,
     "primary"
@@ -854,7 +1142,14 @@ function buildKidsQuickControlView(
   }
 
   rows.push([
-    { text: "إضافة طفل جديد", callback_data: fitCallbackData("addchild") },
+    {
+      text: "رجوع لقائمة الأطفال",
+      callback_data: fitCallbackData("child:list"),
+    },
+    {
+      text: "القائمة الرئيسية",
+      callback_data: fitCallbackData("menu:home"),
+    },
   ]);
 
   return { text, reply_markup: { inline_keyboard: rows } };
@@ -938,6 +1233,13 @@ function buildGardenView(
     rows.push([portalBtn]);
   }
 
+  rows.push([
+    {
+      text: "رجوع",
+      callback_data: fitCallbackData("menu:home"),
+    },
+  ]);
+
   return { text, reply_markup: { inline_keyboard: rows } };
 }
 
@@ -981,6 +1283,13 @@ function buildQuietControlView(
       rows.push([portalBtn]);
     }
   }
+
+  rows.push([
+    {
+      text: "رجوع",
+      callback_data: fitCallbackData("menu:home"),
+    },
+  ]);
 
   return { text, reply_markup: { inline_keyboard: rows } };
 }
@@ -1060,13 +1369,13 @@ async function buildStoreGatesHomeView(
 
   rows.push([
     {
-      text: "شارك مع أهل أو أصدقاء بكود (HDQ)",
+      text: "شارك مع أهل أو أصدقاء بكود",
       callback_data: fitCallbackData("menu:share"),
     },
   ]);
 
   const portalBtn = safeWebAppButton(
-    "المكتبة الكاملة في بوابة ولي الأمر",
+    "المكتبة الكاملة في لوحة الأسرة",
     appOrigin,
     `/parent/?tab=library&child=${selectedChild.id}`,
     "primary"
@@ -1074,6 +1383,13 @@ async function buildStoreGatesHomeView(
   if (portalBtn) {
     rows.push([portalBtn]);
   }
+
+  rows.push([
+    {
+      text: "رجوع",
+      callback_data: fitCallbackData("menu:home"),
+    },
+  ]);
 
   return { text, reply_markup: { inline_keyboard: rows } };
 }
@@ -1115,7 +1431,7 @@ async function buildStoreGateItemsView(
     filteredItems.length > 0
       ? `<b>${gate.label} · «${escapeHtml(selectedChild.name)}»</b>\n\n` +
         `المتاح لطفلك: <b>${toArabicDigits(enabledCount)}</b> من أصل <b>${toArabicDigits(filteredItems.length)}</b>${pageLine}\n` +
-        `اضغط على العنوان لتفعيله أو إخفاءه لـ «${escapeHtml(selectedChild.name)}»، أو ثبّته للجميع:`
+        `اضغط على العنوان لتفعيله أو إخفائه لـ «${escapeHtml(selectedChild.name)}»، أو ثبّته للجميع:`
       : `<b>${gate.label} · «${escapeHtml(selectedChild.name)}»</b>\n\n` +
         `لا توجد مواد في هذه البوابة حالياً. يمكنك إرسال ملفات أو روابط في المحادثة أو استيراد حزمة مشاركة عائلية.`;
 
@@ -1182,17 +1498,17 @@ async function buildStoreGateItemsView(
 
   rows.push([
     {
-      text: "البوابات الأربع",
+      text: "رجوع للبوابات الأربع",
       callback_data: fitCallbackData(`stv:${selectedChild.id}`),
     },
     {
-      text: "شارك مع أهل أو أصدقاء بكود",
-      callback_data: fitCallbackData("menu:share"),
+      text: "القائمة الرئيسية",
+      callback_data: fitCallbackData("menu:home"),
     },
   ]);
 
   const portalBtn = safeWebAppButton(
-    "المكتبة الكاملة في بوابة ولي الأمر",
+    "المكتبة الكاملة في لوحة الأسرة",
     appOrigin,
     `/parent/?tab=library&child=${selectedChild.id}`,
     "primary"
@@ -1225,8 +1541,8 @@ async function buildShareHomeView(
 
   const text =
     `<b>مشاركة عائلية — شارك مع أهل أو أصدقاء بكود</b>\n\n` +
-    `يمكنك إنشاء كود مشاركة (<code>HDQ-XXXX</code>) لقنواتك أو قصصك أو ألعابك أو مجموعة مهام أطفالك وإرساله عبر واتساب أو تليجرام.\n` +
-    `وللاستيراد من عائلة أخرى، <b>أرسل كود المشاركة هنا مباشرة في المحادثة</b> (مثال: <code>HDQ-A7K9</code>).${packLines}`;
+    `يمكنك إنشاء رمز مشاركة لقنواتك أو قصصك أو ألعابك أو مجموعة مهام أطفالك وإرساله عبر واتساب أو تليجرام.\n` +
+    `وللاستيراد من عائلة أخرى، <b>أرسل رمز المشاركة هنا مباشرة في المحادثة</b>.${packLines}`;
 
   const rows: TelegramInlineKeyboardButton[][] = [
     [
@@ -1262,7 +1578,7 @@ async function buildShareHomeView(
   }
 
   const portalBtn = safeWebAppButton(
-    "إدارة المشاركات في بوابة ولي الأمر",
+    "إدارة المشاركات في لوحة الأسرة",
     appOrigin,
     "/parent/?tab=library",
     "primary"
@@ -1270,6 +1586,13 @@ async function buildShareHomeView(
   if (portalBtn) {
     rows.push([portalBtn]);
   }
+
+  rows.push([
+    {
+      text: "رجوع",
+      callback_data: fitCallbackData("menu:home"),
+    },
+  ]);
 
   return { text, reply_markup: { inline_keyboard: rows } };
 }
@@ -1386,47 +1709,49 @@ function renderKidLinkScreen(
   reply_markup: TelegramInlineKeyboardMarkup;
 } {
   const origin = cleanOriginUrl(appOrigin);
-  const kidUrl = origin ? `${origin}/kid/` : "/kid/";
+  const installUrl = origin ? `${origin}/install` : "";
+  const kidUrl = origin ? `${origin}/kid/` : "";
   const apkUrl = buildAndroidApkReleaseUrl(githubRepo);
 
-  const apkInstruction = apkUrl
-    ? `• <b>تطبيق الأندرويد المباشر (APK):</b> اضغط زر التحميل أدناه لتثبيت التطبيق مباشرة على تابلت أو هاتف الطفل.`
-    : `• <b>تطبيق الأندرويد (APK):</b> عند تفعيل مستودع GitHub Releases يمكنك تحميل ملف <code>hadaiq-kid.apk</code> من صفحة الإصدارات، أو فتح <code>${escapeHtml(kidUrl)}</code> مباشرة من المتصفح.`;
+  const apkLine = apkUrl
+    ? `\n• <b>تطبيق أندرويد:</b> يمكنك تحميله مباشرة من زر «تطبيق أندرويد» بالأسفل وتثبيته على جهاز طفلك.`
+    : "";
 
   const text =
-    `<b>ربط الأجهزة وتثبيت شاشة الطفل</b>\n\n` +
-    `١. افتح الرابط التالي في متصفح جهاز طفلك:\n` +
-    `<code>${escapeHtml(kidUrl)}</code>\n` +
-    `${apkInstruction}\n\n` +
+    `<b>ربط جهاز الطفل وتثبيت شاشته</b>\n\n` +
+    `١. افتح شاشة الطفل على التابلت أو الهاتف عبر الزر بالأسفل.\n` +
     `٢. اختر من قائمة المتصفح <b>«إضافة إلى الشاشة الرئيسية»</b> لتعمل الشاشة بملء الجهاز.\n` +
-    `٣. سيظهر لك على شاشة الطفل <b>رمز ربط مكوّن من ٦ أرقام</b> · أرسله هنا مباشرة ليرتبط الجهاز فوراً.`;
+    `٣. سيظهر لك <b>رمز ربط من ٦ أرقام</b> · أرسله هنا في المحادثة ليرتبط الجهاز فوراً.${apkLine}`;
 
   const rows: TelegramInlineKeyboardButton[][] = [];
+  const openKidBtn = installUrl
+    ? safeUrlButton("فتح شاشة الطفل", installUrl, "primary")
+    : kidUrl
+    ? safeUrlButton("فتح شاشة الطفل", kidUrl, "primary")
+    : null;
+  if (openKidBtn) {
+    rows.push([openKidBtn]);
+  }
   if (apkUrl) {
-    const apkBtn = safeUrlButton(
-      "تحميل تطبيق الأندرويد المباشر (APK)",
-      apkUrl,
-      "primary"
-    );
+    const apkBtn = safeUrlButton("تطبيق أندرويد", apkUrl);
     if (apkBtn) {
       rows.push([apkBtn]);
     }
   }
-  const openKidBtn = safeUrlButton("فتح ومعاينة شاشة الطفل", kidUrl);
-  if (openKidBtn) {
-    rows.push([openKidBtn]);
-  }
   const pairPortalBtn = safeWebAppButton(
-    "ربط الأجهزة في بوابة ولي الأمر",
+    "ربط الأجهزة في لوحة الأسرة",
     appOrigin,
-    "/parent/?tab=pair",
-    apkUrl ? undefined : "primary"
+    "/parent/?tab=pair"
   );
   if (pairPortalBtn) {
     rows.push([pairPortalBtn]);
-  } else {
-    rows.push([{ text: "العودة للقائمة", callback_data: fitCallbackData("menu:kids") }]);
   }
+  rows.push([
+    {
+      text: "رجوع",
+      callback_data: fitCallbackData("menu:home"),
+    },
+  ]);
   return { text, reply_markup: { inline_keyboard: rows } };
 }
 
@@ -1435,14 +1760,21 @@ function buildDriveGuideMessage(appOrigin: string): {
   reply_markup: TelegramInlineKeyboardMarkup;
 } {
   const text =
-    `<b>مساحة كبيرة مجانية للمقاطع والكتب (١٥ جيجابايت)</b>\n\n` +
-    `• <b>أسهل طريقة (بضغطة واحدة):</b> افتح «بوابة ولي الأمر» بالأسفل واربط حساب جوجل درايف بضغطة واحدة؛ سيُجهّز مجلد العائلة تلقائياً دون أي خطوات معقّدة.\n` +
-    `• <b>للمقاطع الكبيرة (حتى ٥٠٠ ميجابايت):</b> ارفع الفيديو في مجلد جوجل درايف العائلي ليعمل بسلاسة على جهاز طفلك بلا حدود.\n` +
-    `• وإذا كان لديك رابط مجلد أو ملف جاهز، يمكنك إرساله هنا مباشرة في المحادثة.`;
+    `<b>جوجل درايف — مساحة مجانية ١٥ جيجابايت</b>\n\n` +
+    `• <b>ربط بضغطة واحدة:</b> اربط حساب جوجل درايف ليُحفظ كل مقطع أو كتاب أو صورة ترسلها هنا تلقائياً في مجلد عائلتك وتعمل المقاطع الكبيرة حتى ٥٠٠ ميجابايت بسلاسة.\n` +
+    `• <b>أو بدون تسجيل دخول:</b> الصق رابط أي مجلد أو ملف عام من جوجل درايف هنا مباشرة في المحادثة لإضافته فوراً.`;
 
-  const rows: TelegramInlineKeyboardButton[][] = [];
+  const rows: TelegramInlineKeyboardButton[][] = [
+    [
+      {
+        text: "ربط جوجل درايف",
+        callback_data: fitCallbackData("drv:connect"),
+        style: "success",
+      },
+    ],
+  ];
   const driveBtn = safeWebAppButton(
-    "مكتبة العائلة في بوابة ولي الأمر",
+    "مكتبة العائلة في لوحة الأسرة",
     appOrigin,
     "/parent/?tab=drive",
     "primary"
@@ -1450,6 +1782,12 @@ function buildDriveGuideMessage(appOrigin: string): {
   if (driveBtn) {
     rows.push([driveBtn]);
   }
+  rows.push([
+    {
+      text: "رجوع",
+      callback_data: fitCallbackData("menu:home"),
+    },
+  ]);
   return { text, reply_markup: { inline_keyboard: rows } };
 }
 
@@ -1781,6 +2119,7 @@ async function handleIncomingMessage(
 
   // 1. Slash Commands (/start, /kids, /garden, /quiet, /store, /drive, /pair, /help)
   if (rawText.startsWith("/")) {
+    await clearBotAwaitingState(env.DB, familyId, tgUser.id, chatId);
     const [rawCmd, ...argParts] = rawText.split(/\s+/);
     const cmd = rawCmd.toLowerCase().split("@")[0];
     const cmdArg = argParts.join(" ").trim();
@@ -1811,19 +2150,14 @@ async function handleIncomingMessage(
       }
 
       const children = await listFamilyChildren(env.DB, familyId);
-      const firstChildName = children[0]?.name || "طفلك";
-      const apkUrl = buildAndroidApkReleaseUrl(env.GITHUB_REPO);
-      const kidInstallLine = apkUrl
-        ? `\nلتثبيت شاشة الطفل على أندرويد مباشرة، استخدم زر تحميل ملف APK أدناه أو افتح <code>/install</code>.`
-        : `\nلتجهيز شاشة الطفل افتح المسار <code>/install</code> في متصفح جهاز طفلك، أو راجع إصدارات GitHub Releases لتطبيق الأندرويد.`;
-      const welcomeText =
-        `<b>أهلاً بك في «حدائق»</b>\n\n` +
-        `مرحباً بعودتك إلى مساحة <b>${escapeHtml(familyInfo.familyTitle)}</b> لـ <b>«${escapeHtml(firstChildName)}»</b>.\n` +
-        `أرسل هنا مقطعاً أو كتاب PDF أو صورة أو رمز الربط أو كود مشاركة مع الأهل والأصدقاء (<code>HDQ-XXXX</code>)، أو افتح بوابة ولي الأمر للتحكم الكامل وربط جوجل درايف بضغطة واحدة للمقاطع الكبيرة (حتى ٥٠٠ ميجابايت — ١٥ جيجا مجانية).` +
-        kidInstallLine;
-
-      await sendMessage(env, chatId, welcomeText, {
-        reply_markup: buildWelcomeHomeMarkup(appOrigin, env.GITHUB_REPO),
+      const home = buildHomeDashboardView(
+        familyInfo.familyTitle,
+        children,
+        appOrigin,
+        env.GITHUB_REPO
+      );
+      await sendMessage(env, chatId, home.text, {
+        reply_markup: home.reply_markup,
       });
       return;
     }
@@ -1838,7 +2172,7 @@ async function handleIncomingMessage(
         await sendMessage(env, chatId, "لا يوجد ملف طفل حالياً. اطلب من مدير العائلة إضافة طفل.");
         return;
       }
-      const view = buildKidsQuickControlView(children, active, appOrigin);
+      const view = buildKidsQuickControlView(children, active, appOrigin, currentMember);
       await sendMessage(env, chatId, view.text, {
         reply_markup: view.reply_markup,
       });
@@ -1991,22 +2325,213 @@ async function handleIncomingMessage(
     }
 
     // /help or any unknown command
+    const helpChildren = await listFamilyChildren(env.DB, familyId);
     await sendMessage(
       env,
       chatId,
       `<b>دليل الاستخدام السريع في «حدائق»</b>\n\n` +
         `أرسل مباشرةً في المحادثة أياً مما يلي:\n` +
         `• <b>رمز من ٦ أرقام:</b> لربط جهاز طفلك فوراً.\n` +
-        `• <b>شارك مع أهل أو أصدقاء بكود (HDQ-XXXX):</b> لمعاينة وتثبيت مجموعات الأهل والأصدقاء.\n` +
-        `• <b>للمقاطع الكبيرة (حتى ٥٠٠ ميجابايت):</b> اربط جوجل درايف بضغطة واحدة من بوابة ولي الأمر (١٥ جيجا مجانية) أو أرسل رابط المجلد هنا ليعمل بسلاسة على جهاز طفلك بلا حدود.\n` +
+        `• <b>رمز مشاركة عائلية:</b> لمعاينة وتثبيت مجموعات الأهل والأصدقاء.\n` +
+        `• <b>جوجل درايف (١٥ جيجابايت مجانية):</b> اربط حسابك بضغطة واحدة للحفظ التلقائي للمقاطع الكبيرة، أو الصق رابط أي مجلد عام مباشرة.\n` +
         `• <b>مقطع فيديو:</b> لإضافته إلى القناة التي تختارها في المسرح.\n` +
-        `• <b>ملف PDF:</b> لإضافته كقصة أو كتاب مصور في قسم القراءة والحكايات.\n` +
-        `• <b>ملف لعبة خفيفة:</b> لإضافته إلى ركن الألعاب.\n` +
-        `• <b>صورة:</b> لجعلها شعار قناة، أو قصة مصورة، أو رسالة تشجيع.\n\n` +
-        `الأوامر المتاحة: /start · /kids · /garden · /quiet · /store · /share · /drive · /pair · /kidlink · /help`,
-      { reply_markup: buildWelcomeHomeMarkup(appOrigin, env.GITHUB_REPO) }
+        `• <b>كتاب أو قصة:</b> لإضافته إلى قسم القراءة والحكايات.\n` +
+        `• <b>لعبة تفاعلية:</b> لإضافتها إلى ركن الألعاب.\n` +
+        `• <b>صورة:</b> لجعلها شعار قناة، أو قصة مصورة، أو رسالة تشجيع.`,
+      {
+        reply_markup: buildWelcomeHomeMarkup(
+          appOrigin,
+          env.GITHUB_REPO,
+          helpChildren.length
+        ),
+      }
     );
     return;
+  }
+
+  // 1B. Check interactive awaiting state (Add child / Rename child / Pair device for specific child)
+  if (rawText && !msg.video && !msg.photo && !msg.document) {
+    const awaiting = await loadBotAwaitingState(env.DB, familyId, tgUser.id, chatId);
+    if (awaiting) {
+      if (awaiting.kind === "ADD_CHILD") {
+        if (!currentMember.isFamilyOwner) {
+          await clearBotAwaitingState(env.DB, familyId, tgUser.id, chatId);
+          await sendMessage(env, chatId, "إضافة الأطفال مخصصة لمدير العائلة فقط.");
+          return;
+        }
+        const cleanName = rawText.replace(/\s+/g, " ").trim();
+        if (cleanName.length < 1 || cleanName.length > 40) {
+          await sendMessage(
+            env,
+            chatId,
+            `يرجى كتابة اسم قصير للطفل (من حرف واحد إلى ٤٠ حرفاً):`,
+            {
+              reply_markup: {
+                inline_keyboard: [
+                  [{ text: "إلغاء ورجوع", callback_data: fitCallbackData("child:cancel") }],
+                ],
+              },
+            }
+          );
+          return;
+        }
+        await clearBotAwaitingState(env.DB, familyId, tgUser.id, chatId);
+        const existing = await listFamilyChildren(env.DB, familyId);
+        const created = await createChildWithPalette(
+          env.DB,
+          familyId,
+          existing.length,
+          cleanName
+        );
+        await sendMessage(
+          env,
+          chatId,
+          `<b>تم إنشاء ملف «${escapeHtml(created.name)}» بنجاح</b>\n\n` +
+            `يمكنك الآن ربط جهاز لطفلك أو ضبط أقسامه ووقته اليومي:`,
+          {
+            reply_markup: {
+              inline_keyboard: [
+                [
+                  {
+                    text: `ربط جهاز لـ «${truncateText(created.name, 16)}»`,
+                    callback_data: fitCallbackData(`child:pair:${created.id}`),
+                    style: "primary",
+                  },
+                ],
+                [
+                  {
+                    text: `إعدادات «${truncateText(created.name, 16)}»`,
+                    callback_data: fitCallbackData(`kidv:${created.id}`),
+                  },
+                  {
+                    text: "رجوع لقائمة الأطفال",
+                    callback_data: fitCallbackData("child:list"),
+                  },
+                ],
+              ],
+            },
+          }
+        );
+        return;
+      }
+
+      if (awaiting.kind === "RENAME_CHILD" && awaiting.childId) {
+        if (!memberHasPermission(currentMember, ["OWNER", "FULL"])) {
+          await clearBotAwaitingState(env.DB, familyId, tgUser.id, chatId);
+          await sendMessage(env, chatId, "صلاحيات حسابك لا تسمح بتعديل اسم الطفل.");
+          return;
+        }
+        const cleanName = rawText.replace(/\s+/g, " ").trim();
+        if (cleanName.length < 1 || cleanName.length > 40) {
+          await sendMessage(
+            env,
+            chatId,
+            `يرجى كتابة اسم جديد مناسب للطفل (من حرف واحد إلى ٤٠ حرفاً):`,
+            {
+              reply_markup: {
+                inline_keyboard: [
+                  [
+                    {
+                      text: "إلغاء ورجوع",
+                      callback_data: fitCallbackData(`kidv:${awaiting.childId}`),
+                    },
+                  ],
+                ],
+              },
+            }
+          );
+          return;
+        }
+        await clearBotAwaitingState(env.DB, familyId, tgUser.id, chatId);
+        try {
+          const updated = await updateChildProfile(env.DB, familyId, awaiting.childId, {
+            name: cleanName,
+          });
+          const allChildren = await listFamilyChildren(env.DB, familyId);
+          const view = buildKidsQuickControlView(
+            allChildren,
+            updated,
+            appOrigin,
+            currentMember
+          );
+          await sendMessage(
+            env,
+            chatId,
+            `تم تحديث الاسم إلى «<b>${escapeHtml(updated.name)}</b>».\n\n${view.text}`,
+            { reply_markup: view.reply_markup }
+          );
+        } catch (err) {
+          const msgErr =
+            err instanceof FamilyServiceError
+              ? err.message
+              : "تعذر تحديث اسم الطفل، يرجى المحاولة من جديد.";
+          await sendMessage(env, chatId, msgErr);
+        }
+        return;
+      }
+
+      if (
+        awaiting.kind === "PAIR_CHILD" &&
+        awaiting.childId &&
+        PAIRING_CODE_LINE_RE.test(rawText)
+      ) {
+        const code6 = normalizeDigits(rawText).replace(/\s+/g, "");
+        if (/^\d{6}$/.test(code6)) {
+          await clearBotAwaitingState(env.DB, familyId, tgUser.id, chatId);
+          if (!currentMember.isFamilyOwner) {
+            await sendMessage(
+              env,
+              chatId,
+              "هذه الصلاحية مخصصة لمدير العائلة فقط: ربط أجهزة الأطفال."
+            );
+            return;
+          }
+          const children = await listFamilyChildren(env.DB, familyId);
+          const targetChild = children.find((c) => c.id === awaiting.childId);
+          if (targetChild) {
+            try {
+              await linkKidDeviceByCode(
+                env.DB,
+                familyId,
+                targetChild.id,
+                code6,
+                `جهاز ${targetChild.name}`
+              );
+              const footer = buildActionFooterMarkup(
+                appOrigin,
+                `?tab=pair&child=${targetChild.id}`,
+                { text: "إعدادات الطفل", callbackData: `kidv:${targetChild.id}` }
+              );
+              await sendMessage(
+                env,
+                chatId,
+                `<b>تم ربط جهاز «${escapeHtml(targetChild.name)}» بنجاح</b>\n\n` +
+                  `ستنتقل شاشة الطفل الآن تلقائياً إلى حديقته الآمنة مع القصص والألعاب والمهام اليومية.`,
+                { ...(footer ? { reply_markup: footer } : {}) }
+              );
+            } catch (err) {
+              const msgErr =
+                err instanceof FamilyServiceError
+                  ? err.message
+                  : "رمز الربط غير صحيح أو منتهي الصلاحية. تحقق من الرمز وأرسله مجدداً.";
+              await sendMessage(env, chatId, msgErr, {
+                reply_markup: {
+                  inline_keyboard: [
+                    [
+                      {
+                        text: "رجوع",
+                        callback_data: fitCallbackData(`kidv:${targetChild.id}`),
+                      },
+                    ],
+                  ],
+                },
+              });
+            }
+            return;
+          }
+        }
+      }
+    }
   }
 
   // 2. Triage Case 1: 6-Digit Pairing Code (^\s*[0-9٠-٩۰-۹\s]{6,9}\s*$)
@@ -2251,7 +2776,7 @@ async function handleIncomingMessage(
       await sendMessage(
         env,
         chatId,
-        `وصل ملف PDF جاهز للإضافة («<b>${escapeHtml(title)}</b>» · ${escapeHtml(category)}) · هل نضيفه إلى قسم القراءة والحكايات؟\n\n<i>تلميح: اربط جوجل درايف للحفظ التلقائي للكتب والقصص في مساحتك السحابية.</i>`,
+        `وصل كتاب مصور جاهز للإضافة («<b>${escapeHtml(title)}</b>» · ${escapeHtml(category)}) · هل نضيفه إلى قسم القراءة والحكايات؟\n\n<i>تلميح: اربط جوجل درايف للحفظ التلقائي للكتب والقصص في مساحتك السحابية.</i>`,
         {
           reply_markup: {
             inline_keyboard: [
@@ -2268,7 +2793,7 @@ async function handleIncomingMessage(
                   callback_data: fitCallbackData(`upf:${uploadId}:cat`),
                 },
                 {
-                  text: "اربط جوجل درايف",
+                  text: "ربط جوجل درايف",
                   callback_data: fitCallbackData("drv:connect"),
                 },
               ],
@@ -2418,12 +2943,19 @@ async function handleIncomingMessage(
   }
 
   // Fallback friendly guidance for plain text messages
+  const fallbackChildren = await listFamilyChildren(env.DB, familyId);
   await sendMessage(
     env,
     chatId,
     `<b>أهلاً بك في «حدائق»</b>\n\n` +
-      `أرسل <b>رمز الربط المكوّن من ٦ أرقام</b> الظاهر على جهاز طفلك، أو رمز مشاركة عائلية (<code>HDQ-XXXX</code>)، أو أي <b>مقطع فيديو أو قصة PDF أو صورة أو رابط جوجل درايف</b>.`,
-    { reply_markup: buildWelcomeHomeMarkup(appOrigin, env.GITHUB_REPO) }
+      `أرسل <b>رمز الربط المكوّن من ٦ أرقام</b> الظاهر على جهاز طفلك، أو رمز مشاركة عائلية، أو أي <b>مقطع فيديو أو كتاب أو صورة أو رابط جوجل درايف</b>، أو اختر من الأزرار أدناه:`,
+    {
+      reply_markup: buildWelcomeHomeMarkup(
+        appOrigin,
+        env.GITHUB_REPO,
+        fallbackChildren.length
+      ),
+    }
   );
 }
 
@@ -2695,6 +3227,20 @@ async function handleCallbackQuery(
 
   try {
     // 1. Guided owner onboarding and invited-member relation selection.
+    if (data === "onb:step1") {
+      await answerCallbackQuery(env, cb.id);
+      const step1 = buildOnboardingStep1View(familyInfo.familyTitle);
+      await renderWidget(env, chatId, messageId, step1.text, step1.reply_markup);
+      return;
+    }
+
+    if (data === "onb:step2") {
+      await answerCallbackQuery(env, cb.id);
+      const step2 = buildOnboardingStep2View(currentMember.relationLabel || "ولي الأمر");
+      await renderWidget(env, chatId, messageId, step2.text, step2.reply_markup);
+      return;
+    }
+
     if (data.startsWith("onb:role:") || data.startsWith("role:")) {
       const relationKey = data.startsWith("onb:role:")
         ? data.slice("onb:role:".length)
@@ -2715,15 +3261,7 @@ async function handleCallbackQuery(
 
       if (data.startsWith("onb:role:")) {
         const step2 = buildOnboardingStep2View(updated.relationLabel);
-        if (messageId) {
-          await editMessageText(env, chatId, messageId, step2.text, {
-            reply_markup: step2.reply_markup,
-          });
-        } else {
-          await sendMessage(env, chatId, step2.text, {
-            reply_markup: step2.reply_markup,
-          });
-        }
+        await renderWidget(env, chatId, messageId, step2.text, step2.reply_markup);
         return;
       }
 
@@ -2736,44 +3274,28 @@ async function handleCallbackQuery(
       const text =
         `<b>تم اعتماد صفتك: ${escapeHtml(updated.relationLabel)}</b>\n\n` +
         `أصبحت عضواً في «${escapeHtml(familyInfo.familyTitle)}» بصلاحية <b>${escapeHtml(permissionLevelArabicLabel(updated.permissionLevel))}</b>.`;
-      const options = portalBtn
-        ? { reply_markup: { inline_keyboard: [[portalBtn]] } }
-        : undefined;
-      if (messageId) {
-        await editMessageText(env, chatId, messageId, text, options);
-      } else {
-        await sendMessage(env, chatId, text, options);
-      }
+      const replyRows: TelegramInlineKeyboardButton[][] = [];
+      if (portalBtn) replyRows.push([portalBtn]);
+      replyRows.push([
+        { text: "القائمة الرئيسية", callback_data: fitCallbackData("menu:home") },
+      ]);
+      await renderWidget(env, chatId, messageId, text, {
+        inline_keyboard: replyRows,
+      });
       return;
     }
 
     if (data === "onb:why_drive") {
       await answerCallbackQuery(env, cb.id);
       const view = buildOnboardingWhyDriveView();
-      if (messageId) {
-        await editMessageText(env, chatId, messageId, view.text, {
-          reply_markup: view.reply_markup,
-        });
-      } else {
-        await sendMessage(env, chatId, view.text, {
-          reply_markup: view.reply_markup,
-        });
-      }
+      await renderWidget(env, chatId, messageId, view.text, view.reply_markup);
       return;
     }
 
     if (data === "onb:finish") {
       await answerCallbackQuery(env, cb.id, "اكتمل الإعداد الأساسي");
       const view = buildOnboardingStep3View(appOrigin);
-      if (messageId) {
-        await editMessageText(env, chatId, messageId, view.text, {
-          reply_markup: view.reply_markup,
-        });
-      } else {
-        await sendMessage(env, chatId, view.text, {
-          reply_markup: view.reply_markup,
-        });
-      }
+      await renderWidget(env, chatId, messageId, view.text, view.reply_markup);
       return;
     }
 
@@ -2809,7 +3331,7 @@ async function handleCallbackQuery(
       const connectBtn = safeUrlButton(
         "متابعة الربط الآمن مع جوجل",
         authUrl,
-        "primary"
+        "success"
       );
       const rows: TelegramInlineKeyboardButton[][] = [];
       if (connectBtn) rows.push([connectBtn]);
@@ -2818,20 +3340,17 @@ async function handleCallbackQuery(
           text: "أكمل الإعداد لاحقاً",
           callback_data: fitCallbackData("onb:finish"),
         },
+        {
+          text: "رجوع",
+          callback_data: fitCallbackData("menu:home"),
+        },
       ]);
       const text =
         `<b>ربط جوجل درايف</b>\n\n` +
-        `اضغط الزر التالي وأكمل موافقة جوجل. تنتهي صلاحية رابط الربط بعد ١٠ دقائق ويُستخدم مرة واحدة.`;
+        `اضغط الزر التالي وأكمل موافقة جوجل. تنتهي صلاحية رابط الربط بعد ١٠ دقائق ويُستخدم مرة واحدة.\n` +
+        `كما يمكنك دائماً لصق رابط أي مجلد عام من جوجل درايف هنا مباشرة دون تسجيل دخول.`;
       await answerCallbackQuery(env, cb.id, "رابط الربط جاهز");
-      if (messageId) {
-        await editMessageText(env, chatId, messageId, text, {
-          reply_markup: { inline_keyboard: rows },
-        });
-      } else {
-        await sendMessage(env, chatId, text, {
-          reply_markup: { inline_keyboard: rows },
-        });
-      }
+      await renderWidget(env, chatId, messageId, text, { inline_keyboard: rows });
       return;
     }
 
@@ -2875,34 +3394,41 @@ async function handleCallbackQuery(
       return;
     }
 
-    // 3. Kid Install Link
+    // 3. Kid Install Link (in-place widget)
     if (data === "kidlink") {
-      await answerCallbackQuery(env, cb.id, "رابط تثبيت شاشة الطفل");
+      await answerCallbackQuery(env, cb.id);
       const guide = renderKidLinkScreen(appOrigin, env.GITHUB_REPO);
-      await sendMessage(env, chatId, guide.text, {
-        reply_markup: guide.reply_markup,
-      });
+      await renderWidget(env, chatId, messageId, guide.text, guide.reply_markup);
       return;
     }
 
-    // 4. Quick Menu Navigation (`menu:store`, `menu:share`, `menu:drive`, `menu:kids`, `menu:garden`, `menu:quiet`)
+    // 4. Quick Menu Navigation (`menu:home`, `menu:store`, `menu:share`, `menu:drive`, `menu:kids`, `menu:garden`, `menu:quiet`)
     if (data.startsWith("menu:")) {
       const sub = data.slice(5);
+      await clearBotAwaitingState(env.DB, familyId, cb.from.id, chatId);
       await answerCallbackQuery(env, cb.id);
+
+      if (sub === "home") {
+        const children = await listFamilyChildren(env.DB, familyId);
+        const home = buildHomeDashboardView(
+          familyInfo.familyTitle,
+          children,
+          appOrigin,
+          env.GITHUB_REPO
+        );
+        await renderWidget(env, chatId, messageId, home.text, home.reply_markup);
+        return;
+      }
 
       if (sub === "drive") {
         const guide = buildDriveGuideMessage(appOrigin);
-        await sendMessage(env, chatId, guide.text, {
-          reply_markup: guide.reply_markup,
-        });
+        await renderWidget(env, chatId, messageId, guide.text, guide.reply_markup);
         return;
       }
 
       if (sub === "share") {
         const view = await buildShareHomeView(env.DB, familyId, appOrigin);
-        await sendMessage(env, chatId, view.text, {
-          reply_markup: view.reply_markup,
-        });
+        await renderWidget(env, chatId, messageId, view.text, view.reply_markup);
         return;
       }
 
@@ -2912,7 +3438,17 @@ async function handleCallbackQuery(
         currentMember
       );
       if (!active) {
-        await sendMessage(env, chatId, "لا يوجد ملف طفل حالياً. اطلب من مدير العائلة إضافة طفل.");
+        await renderWidget(
+          env,
+          chatId,
+          messageId,
+          "لا يوجد ملف طفل حالياً. اطلب من مدير العائلة إضافة طفل.",
+          {
+            inline_keyboard: [
+              [{ text: "رجوع", callback_data: fitCallbackData("menu:home") }],
+            ],
+          }
+        );
         return;
       }
 
@@ -2924,37 +3460,38 @@ async function handleCallbackQuery(
           active,
           appOrigin
         );
-        await sendMessage(env, chatId, view.text, {
-          reply_markup: view.reply_markup,
-        });
+        await renderWidget(env, chatId, messageId, view.text, view.reply_markup);
         return;
       }
 
       if (sub === "garden") {
         const view = buildGardenView(children, active, appOrigin);
-        await sendMessage(env, chatId, view.text, {
-          reply_markup: view.reply_markup,
-        });
+        await renderWidget(env, chatId, messageId, view.text, view.reply_markup);
         return;
       }
 
       if (sub === "quiet") {
         const view = buildQuietControlView(children, appOrigin);
-        await sendMessage(env, chatId, view.text, {
-          reply_markup: view.reply_markup,
-        });
+        await renderWidget(env, chatId, messageId, view.text, view.reply_markup);
         return;
       }
 
-      const view = buildKidsQuickControlView(children, active, appOrigin);
-      await sendMessage(env, chatId, view.text, {
-        reply_markup: view.reply_markup,
-      });
+      const view = buildKidsQuickControlView(children, active, appOrigin, currentMember);
+      await renderWidget(env, chatId, messageId, view.text, view.reply_markup);
       return;
     }
 
-    // 3. Add New Child Quick Action
-    if (data === "addchild") {
+    // 4B. Full Child Management Widget (`child:list`, `child:add`, `child:cancel`, `child:ren:<id>`, `child:pair:<id>`, `child:del:<id>`, `child:delok:<id>`, legacy `addchild`)
+    if (data === "child:list" || data === "child:cancel") {
+      await clearBotAwaitingState(env.DB, familyId, cb.from.id, chatId);
+      await answerCallbackQuery(env, cb.id, data === "child:cancel" ? "تم الإلغاء" : undefined);
+      const children = await listFamilyChildren(env.DB, familyId);
+      const view = buildChildrenListView(children, currentMember, appOrigin);
+      await renderWidget(env, chatId, messageId, view.text, view.reply_markup);
+      return;
+    }
+
+    if (data === "child:add" || data === "addchild") {
       if (
         await rejectBotMutationWithoutPermission(
           env,
@@ -2966,28 +3503,211 @@ async function handleCallbackQuery(
       ) {
         return;
       }
-      const existing = await listFamilyChildren(env.DB, familyId);
-      const created = await createChildWithPalette(
-        env.DB,
+      await setBotAwaitingState(env.DB, {
         familyId,
-        existing.length
+        telegramUserId: cb.from.id,
+        chatId,
+        kind: "ADD_CHILD",
+        messageId,
+      });
+      await answerCallbackQuery(env, cb.id);
+      await renderWidget(
+        env,
+        chatId,
+        messageId,
+        `<b>إضافة طفل جديد</b>\n\nاكتب اسم الطفل الجديد الآن في المحادثة (مثال: سارة أو عمر):`,
+        {
+          inline_keyboard: [
+            [
+              {
+                text: "إلغاء ورجوع",
+                callback_data: fitCallbackData("child:cancel"),
+              },
+            ],
+          ],
+        }
       );
-      await answerCallbackQuery(env, cb.id, `تم إنشاء ملف «${created.name}»`);
-      const all = await listFamilyChildren(env.DB, familyId);
-      const view = buildKidsQuickControlView(all, created, appOrigin);
-      if (messageId) {
-        await editMessageText(env, chatId, messageId, view.text, {
-          reply_markup: view.reply_markup,
-        });
-      } else {
-        await sendMessage(env, chatId, view.text, {
-          reply_markup: view.reply_markup,
-        });
-      }
       return;
     }
 
-    // 4. Child Switcher (`kidv:<childId>`), Tab Toggle (`tab:<childId>:<placeKey>`), Quota (`qtp:` / `qtstep:`), Quiet (`quiet:`), Garden (`garden:`)
+    if (data.startsWith("child:ren:")) {
+      if (
+        await rejectBotMutationWithoutPermission(
+          env,
+          cb.id,
+          currentMember,
+          ["OWNER", "FULL"],
+          "صلاحيات حسابك لا تسمح بتعديل اسم الطفل."
+        )
+      ) {
+        return;
+      }
+      const childId = data.slice("child:ren:".length).trim();
+      const children = await listFamilyChildren(env.DB, familyId);
+      const target = children.find((c) => c.id === childId);
+      if (!target) {
+        await answerCallbackQuery(env, cb.id, "لم يتم العثور على ملف الطفل", true);
+        return;
+      }
+      await setBotAwaitingState(env.DB, {
+        familyId,
+        telegramUserId: cb.from.id,
+        chatId,
+        kind: "RENAME_CHILD",
+        childId: target.id,
+        messageId,
+      });
+      await answerCallbackQuery(env, cb.id);
+      await renderWidget(
+        env,
+        chatId,
+        messageId,
+        `<b>تغيير اسم «${escapeHtml(target.name)}»</b>\n\nاكتب الاسم الجديد الآن في المحادثة:`,
+        {
+          inline_keyboard: [
+            [
+              {
+                text: "إلغاء ورجوع",
+                callback_data: fitCallbackData(`kidv:${target.id}`),
+              },
+            ],
+          ],
+        }
+      );
+      return;
+    }
+
+    if (data.startsWith("child:pair:")) {
+      if (
+        await rejectBotMutationWithoutPermission(
+          env,
+          cb.id,
+          currentMember,
+          ["OWNER"],
+          "ربط أجهزة الأطفال مخصص لمدير العائلة فقط."
+        )
+      ) {
+        return;
+      }
+      const childId = data.slice("child:pair:".length).trim();
+      const children = await listFamilyChildren(env.DB, familyId);
+      const target = children.find((c) => c.id === childId);
+      if (!target) {
+        await answerCallbackQuery(env, cb.id, "لم يتم العثور على ملف الطفل", true);
+        return;
+      }
+      await setBotAwaitingState(env.DB, {
+        familyId,
+        telegramUserId: cb.from.id,
+        chatId,
+        kind: "PAIR_CHILD",
+        childId: target.id,
+        messageId,
+      });
+      await answerCallbackQuery(env, cb.id);
+      const origin = cleanOriginUrl(appOrigin);
+      const installUrl = origin ? `${origin}/install` : "";
+      const apkUrl = buildAndroidApkReleaseUrl(env.GITHUB_REPO);
+      const pairRows: TelegramInlineKeyboardButton[][] = [];
+      const openKidBtn = installUrl
+        ? safeUrlButton("فتح شاشة الطفل", installUrl, "primary")
+        : null;
+      if (openKidBtn) {
+        pairRows.push([openKidBtn]);
+      }
+      if (apkUrl) {
+        const apkBtn = safeUrlButton("تطبيق أندرويد", apkUrl);
+        if (apkBtn) pairRows.push([apkBtn]);
+      }
+      pairRows.push([
+        {
+          text: "رجوع",
+          callback_data: fitCallbackData(`kidv:${target.id}`),
+        },
+      ]);
+      await renderWidget(
+        env,
+        chatId,
+        messageId,
+        `<b>ربط جهاز لـ «${escapeHtml(target.name)}»</b>\n\n` +
+          `١. افتح شاشة الطفل على التابلت أو الهاتف عبر الزر أدناه.\n` +
+          `٢. اختر من قائمة المتصفح <b>«إضافة إلى الشاشة الرئيسية»</b> لتعمل بملء الجهاز.\n` +
+          `٣. أرسل <b>رمز الربط المكوّن من ٦ أرقام</b> هنا في المحادثة ليرتبط الجهاز فوراً بـ «${escapeHtml(target.name)}».`,
+        { inline_keyboard: pairRows }
+      );
+      return;
+    }
+
+    if (data.startsWith("child:del:")) {
+      if (
+        await rejectBotMutationWithoutPermission(
+          env,
+          cb.id,
+          currentMember,
+          ["OWNER"],
+          "حذف ملف الطفل مخصص لمدير العائلة فقط."
+        )
+      ) {
+        return;
+      }
+      const childId = data.slice("child:del:".length).trim();
+      const children = await listFamilyChildren(env.DB, familyId);
+      const target = children.find((c) => c.id === childId);
+      if (!target) {
+        await answerCallbackQuery(env, cb.id, "لم يتم العثور على ملف الطفل", true);
+        return;
+      }
+      await answerCallbackQuery(env, cb.id);
+      await renderWidget(
+        env,
+        chatId,
+        messageId,
+        `<b>تأكيد حذف «${escapeHtml(target.name)}»</b>\n\n` +
+          `سيتم حذف ملف الطفل وفك ربط أجهزته المرتبطة نهائياً. هل أنت متأكد؟`,
+        {
+          inline_keyboard: [
+            [
+              {
+                text: `نعم، احذف «${truncateText(target.name, 16)}»`,
+                callback_data: fitCallbackData(`child:delok:${target.id}`),
+                style: "danger",
+              },
+            ],
+            [
+              {
+                text: "رجوع",
+                callback_data: fitCallbackData(`kidv:${target.id}`),
+              },
+            ],
+          ],
+        }
+      );
+      return;
+    }
+
+    if (data.startsWith("child:delok:")) {
+      if (
+        await rejectBotMutationWithoutPermission(
+          env,
+          cb.id,
+          currentMember,
+          ["OWNER"],
+          "حذف ملف الطفل مخصص لمدير العائلة فقط."
+        )
+      ) {
+        return;
+      }
+      const childId = data.slice("child:delok:".length).trim();
+      await clearBotAwaitingState(env.DB, familyId, cb.from.id, chatId);
+      await deleteChildProfile(env.DB, familyId, childId);
+      await answerCallbackQuery(env, cb.id, "تم حذف ملف الطفل");
+      const remaining = await listFamilyChildren(env.DB, familyId);
+      const view = buildChildrenListView(remaining, currentMember, appOrigin);
+      await renderWidget(env, chatId, messageId, view.text, view.reply_markup);
+      return;
+    }
+
+    // 4C. Child Switcher (`kidv:<childId>`), Tab Toggle (`tab:<childId>:<placeKey>`), Quota (`qtp:` / `qtstep:`), Quiet (`quiet:`), Garden (`garden:`)
     if (
       data.startsWith("kidv:") ||
       data.startsWith("tab:") ||
@@ -2996,6 +3716,7 @@ async function handleCallbackQuery(
       data.startsWith("quiet:") ||
       data.startsWith("garden:")
     ) {
+      await clearBotAwaitingState(env.DB, familyId, cb.from.id, chatId);
       const parts = data.split(":");
       const childId = parts[1];
       let children = await listFamilyChildren(env.DB, familyId);
@@ -3093,44 +3814,20 @@ async function handleCallbackQuery(
         );
         const view = isQuietCard
           ? buildQuietControlView(children, appOrigin)
-          : buildKidsQuickControlView(children, target, appOrigin);
-        if (messageId) {
-          await editMessageText(env, chatId, messageId, view.text, {
-            reply_markup: view.reply_markup,
-          });
-        } else {
-          await sendMessage(env, chatId, view.text, {
-            reply_markup: view.reply_markup,
-          });
-        }
+          : buildKidsQuickControlView(children, target, appOrigin, currentMember);
+        await renderWidget(env, chatId, messageId, view.text, view.reply_markup);
         return;
       } else if (data.startsWith("garden:")) {
         await answerCallbackQuery(env, cb.id);
         const view = buildGardenView(children, target, appOrigin);
-        if (messageId) {
-          await editMessageText(env, chatId, messageId, view.text, {
-            reply_markup: view.reply_markup,
-          });
-        } else {
-          await sendMessage(env, chatId, view.text, {
-            reply_markup: view.reply_markup,
-          });
-        }
+        await renderWidget(env, chatId, messageId, view.text, view.reply_markup);
         return;
       } else {
         await answerCallbackQuery(env, cb.id);
       }
 
-      const view = buildKidsQuickControlView(children, target, appOrigin);
-      if (messageId) {
-        await editMessageText(env, chatId, messageId, view.text, {
-          reply_markup: view.reply_markup,
-        });
-      } else {
-        await sendMessage(env, chatId, view.text, {
-          reply_markup: view.reply_markup,
-        });
-      }
+      const view = buildKidsQuickControlView(children, target, appOrigin, currentMember);
+      await renderWidget(env, chatId, messageId, view.text, view.reply_markup);
       return;
     }
 
@@ -3161,11 +3858,7 @@ async function handleCallbackQuery(
           target,
           appOrigin
         );
-        if (messageId) {
-          await editMessageText(env, chatId, messageId, view.text, {
-            reply_markup: view.reply_markup,
-          });
-        }
+        await renderWidget(env, chatId, messageId, view.text, view.reply_markup);
         return;
       }
 
@@ -3325,11 +4018,7 @@ async function handleCallbackQuery(
         appOrigin,
         page
       );
-      if (messageId) {
-        await editMessageText(env, chatId, messageId, view.text, {
-          reply_markup: view.reply_markup,
-        });
-      }
+      await renderWidget(env, chatId, messageId, view.text, view.reply_markup);
       return;
     }
 
@@ -3354,22 +4043,21 @@ async function handleCallbackQuery(
 
     if (data === "shhelp:import") {
       await answerCallbackQuery(env, cb.id);
-      await sendMessage(
+      await renderWidget(
         env,
         chatId,
+        messageId,
         `<b>استيراد حزمة مشاركة عائلية</b>\n\n` +
-          `أرسل الآن رمز المشاركة الذي وصلك (مثل <code>HDQ-A7K9</code>) مباشرة في هذه المحادثة، وسأعرض لك معاينة الحزمة قبل تثبيتها.`,
+          `أرسل الآن رمز المشاركة الذي وصلك مباشرة في هذه المحادثة، وسأعرض لك معاينة الحزمة قبل تثبيتها.`,
         {
-          reply_markup: {
-            inline_keyboard: [
-              [
-                {
-                  text: "العودة للمشاركة العائلية",
-                  callback_data: fitCallbackData("menu:share"),
-                },
-              ],
+          inline_keyboard: [
+            [
+              {
+                text: "رجوع",
+                callback_data: fitCallbackData("menu:share"),
+              },
             ],
-          },
+          ],
         }
       );
       return;
@@ -3398,20 +4086,12 @@ async function handleCallbackQuery(
           category: "مهام يومية",
           payload: {
             tasks: ch.tasks,
-            description: `مجموعة مهام يومية من عائلة ${familyInfo.familyTitle}`,
+            description: `مجموعة مهام يومية من ${familyInfo.familyTitle}`,
           },
         });
         await answerCallbackQuery(env, cb.id, `تم إنشاء الرمز ${pack.shareCode}`);
         const detail = buildSharePackDetailView(pack, appOrigin);
-        if (messageId) {
-          await editMessageText(env, chatId, messageId, detail.text, {
-            reply_markup: detail.reply_markup,
-          });
-        } else {
-          await sendMessage(env, chatId, detail.text, {
-            reply_markup: detail.reply_markup,
-          });
-        }
+        await renderWidget(env, chatId, messageId, detail.text, detail.reply_markup);
         return;
       }
 
@@ -3426,19 +4106,17 @@ async function handleCallbackQuery(
         ]);
       rows.push([
         {
-          text: "العودة للمشاركة العائلية",
+          text: "رجوع",
           callback_data: fitCallbackData("menu:share"),
         },
       ]);
-        if (messageId) {
-        await editMessageText(
-          env,
-          chatId,
-          messageId,
-          `اختر الطفل الذي تريد مشاركة مجموعة مهامه اليومية:`,
-          { reply_markup: { inline_keyboard: rows } }
-        );
-      }
+      await renderWidget(
+        env,
+        chatId,
+        messageId,
+        `اختر الطفل الذي تريد مشاركة مجموعة مهامه اليومية:`,
+        { inline_keyboard: rows }
+      );
       return;
     }
 
@@ -3464,19 +4142,17 @@ async function handleCallbackQuery(
           ],
           [
             {
-              text: "العودة للمشاركة العائلية",
+              text: "رجوع",
               callback_data: fitCallbackData("menu:share"),
             },
           ],
         ];
         const emptyText =
           `<b>لا توجد قنوات أو مواد عائلية مخصصة بعد</b>\n\n` +
-          `أرسل أي مقطع فيديو أو كتاب PDF أو لعبة أو رابط جوجل درايف في المحادثة أولاً لتتمكن من مشاركتها بكود مع الأهل والأصدقاء، أو أنشئ كوداً لمجموعة المهام اليومية.`;
-        if (messageId) {
-          await editMessageText(env, chatId, messageId, emptyText, {
-            reply_markup: { inline_keyboard: emptyRows },
-          });
-        }
+          `أرسل أي مقطع فيديو أو كتاب أو لعبة أو رابط جوجل درايف في المحادثة أولاً لتتمكن من مشاركتها برمز مع الأهل والأصدقاء، أو أنشئ رمزاً لمجموعة المهام اليومية.`;
+        await renderWidget(env, chatId, messageId, emptyText, {
+          inline_keyboard: emptyRows,
+        });
         return;
       }
 
@@ -3499,19 +4175,17 @@ async function handleCallbackQuery(
       }
       rows.push([
         {
-          text: "العودة للمشاركة العائلية",
+          text: "رجوع",
           callback_data: fitCallbackData("menu:share"),
         },
       ]);
-      if (messageId) {
-        await editMessageText(
-          env,
-          chatId,
-          messageId,
-          `اختر القناة أو المادة العائلية التي تريد إنشاء رمز مشاركة (<code>HDQ-XXXX</code>) لها:`,
-          { reply_markup: { inline_keyboard: rows } }
-        );
-      }
+      await renderWidget(
+        env,
+        chatId,
+        messageId,
+        `اختر القناة أو المادة العائلية التي تريد إنشاء رمز مشاركة لها:`,
+        { inline_keyboard: rows }
+      );
       return;
     }
 
@@ -3537,7 +4211,7 @@ async function handleCallbackQuery(
           category: "مهام يومية",
           payload: {
             tasks: child.tasks,
-            description: `مجموعة مهام يومية من عائلة ${familyInfo.familyTitle}`,
+            description: `مجموعة مهام يومية من ${familyInfo.familyTitle}`,
           },
         });
       } else if (kindFlag === "c") {
@@ -3684,11 +4358,7 @@ async function handleCallbackQuery(
 
       await answerCallbackQuery(env, cb.id, `تم إنشاء الرمز ${pack.shareCode}`);
       const detail = buildSharePackDetailView(pack, appOrigin);
-      if (messageId) {
-        await editMessageText(env, chatId, messageId, detail.text, {
-          reply_markup: detail.reply_markup,
-        });
-      }
+      await renderWidget(env, chatId, messageId, detail.text, detail.reply_markup);
       return;
     }
 
@@ -3702,11 +4372,7 @@ async function handleCallbackQuery(
       }
       await answerCallbackQuery(env, cb.id);
       const detail = buildSharePackDetailView(pack, appOrigin);
-      if (messageId) {
-        await editMessageText(env, chatId, messageId, detail.text, {
-          reply_markup: detail.reply_markup,
-        });
-      }
+      await renderWidget(env, chatId, messageId, detail.text, detail.reply_markup);
       return;
     }
 
@@ -3756,11 +4422,7 @@ async function handleCallbackQuery(
       }
 
       const detail = buildSharePackDetailView(pack, appOrigin);
-      if (messageId) {
-        await editMessageText(env, chatId, messageId, detail.text, {
-          reply_markup: detail.reply_markup,
-        });
-      }
+      await renderWidget(env, chatId, messageId, detail.text, detail.reply_markup);
       return;
     }
 
@@ -3806,42 +4468,36 @@ async function handleCallbackQuery(
         text: "المكتبة والمتجر",
         callbackData: "menu:store",
       });
-      if (messageId) {
-        await editMessageText(
-          env,
-          chatId,
-          messageId,
-          `<b>تم تثبيت «${escapeHtml(res.title)}» (${targetLabel})</b>\n` +
-            `مشاركة عائلية من: ${escapeHtml(res.sharedBy)} — ليست من المتجر الرسمي${countLine}`,
-          { ...(footer ? { reply_markup: footer } : {}) }
-        );
-      }
+      await renderWidget(
+        env,
+        chatId,
+        messageId,
+        `<b>تم تثبيت «${escapeHtml(res.title)}» (${targetLabel})</b>\n` +
+          `مشاركة عائلية من: ${escapeHtml(res.sharedBy)} — ليست من المتجر الرسمي${countLine}`,
+        footer
+      );
       return;
     }
 
     if (data.startsWith("shign:")) {
       const shareCode = data.slice(6).trim();
       await answerCallbackQuery(env, cb.id, "تم التجاهل");
-      if (messageId) {
-        await editMessageText(
-          env,
-          chatId,
-          messageId,
-          `تم تجاهل رمز المشاركة <code>${escapeHtml(shareCode)}</code>.`,
-          {
-            reply_markup: {
-              inline_keyboard: [
-                [
-                  {
-                    text: "قائمة المشاركة العائلية",
-                    callback_data: fitCallbackData("menu:share"),
-                  },
-                ],
-              ],
-            },
-          }
-        );
-      }
+      await renderWidget(
+        env,
+        chatId,
+        messageId,
+        `تم تجاهل رمز المشاركة <code>${escapeHtml(shareCode)}</code>.`,
+        {
+          inline_keyboard: [
+            [
+              {
+                text: "رجوع",
+                callback_data: fitCallbackData("menu:share"),
+              },
+            ],
+          ],
+        }
+      );
       return;
     }
 
@@ -3917,15 +4573,7 @@ async function handleCallbackQuery(
         `?tab=pair&child=${targetChild.id}`,
         { text: "إعدادات الطفل", callbackData: `kidv:${targetChild.id}` }
       );
-      if (messageId) {
-        await editMessageText(env, chatId, messageId, doneText, {
-          ...(footer ? { reply_markup: footer } : {}),
-        });
-      } else {
-        await sendMessage(env, chatId, doneText, {
-          ...(footer ? { reply_markup: footer } : {}),
-        });
-      }
+      await renderWidget(env, chatId, messageId, doneText, footer);
       return;
     }
 
@@ -4043,7 +4691,7 @@ async function handleCallbackQuery(
         ],
       ];
       const customPortalBtn = safeWebAppButton(
-        "كتابة رسالة خاصة في بوابة ولي الأمر",
+        "كتابة رسالة خاصة في لوحة الأسرة",
         appOrigin,
         `/parent/?tab=today&child=${child.id}`,
         "primary"
@@ -4051,13 +4699,18 @@ async function handleCallbackQuery(
       if (customPortalBtn) {
         encRows.push([customPortalBtn]);
       }
-      await sendMessage(
+      encRows.push([
+        {
+          text: "رجوع",
+          callback_data: fitCallbackData(`kidv:${child.id}`),
+        },
+      ]);
+      await renderWidget(
         env,
         chatId,
+        messageId,
         `اختر رسالة التشجيع التي تود إظهارها الآن على شاشة «<b>${escapeHtml(child.name)}</b>»:`,
-        {
-          reply_markup: { inline_keyboard: encRows },
-        }
+        { inline_keyboard: encRows }
       );
       return;
     }
@@ -4248,15 +4901,13 @@ async function handleCallbackQuery(
           text: "إعادة الفحص",
           callbackData: `upd:${uploadId}:${role}`,
         });
-        if (messageId) {
-          await editMessageText(
-            env,
-            chatId,
-            messageId,
-            `تم ربط المجلد، لكنه فارغ حالياً أو لا يحتوي على ملفات مدعومة (MP4 / PDF / HTML / صور).`,
-            { ...(retryFooter ? { reply_markup: retryFooter } : {}) }
-          );
-        }
+        await renderWidget(
+          env,
+          chatId,
+          messageId,
+          `تم ربط المجلد، لكنه فارغ حالياً أو لا يحتوي على مقاطع فيديو أو كتب أو ألعاب أو صور مدعومة.`,
+          retryFooter
+        );
         return;
       }
 
@@ -4466,24 +5117,27 @@ async function handleCallbackQuery(
         }
 
         await answerCallbackQuery(env, cb.id);
-        if (messageId) {
-          await editMessageText(
-            env,
-            chatId,
-            messageId,
-            `اختر القناة التي تريد وضع هذا الشعار لها:`,
+        const logoRows: TelegramInlineKeyboardButton[][] = videoChannels
+          .slice(0, 6)
+          .map((ch) => [
             {
-              reply_markup: {
-                inline_keyboard: videoChannels.slice(0, 6).map((ch) => [
-                  {
-                    text: truncateText(ch.title, 28),
-                    callback_data: fitCallbackData(`upil:${uploadId}:${ch.id}`),
-                  },
-                ]),
-              },
-            }
-          );
-        }
+              text: truncateText(ch.title, 28),
+              callback_data: fitCallbackData(`upil:${uploadId}:${ch.id}`),
+            },
+          ]);
+        logoRows.push([
+          {
+            text: "رجوع",
+            callback_data: fitCallbackData("menu:home"),
+          },
+        ]);
+        await renderWidget(
+          env,
+          chatId,
+          messageId,
+          `اختر القناة التي تريد وضع هذا الشعار لها:`,
+          { inline_keyboard: logoRows }
+        );
         return;
       }
 
@@ -4591,40 +5245,42 @@ async function handleCallbackQuery(
 
       if (data.startsWith("upf:") && parts[2] === "cat") {
         await answerCallbackQuery(env, cb.id);
-        if (messageId) {
-          await editMessageText(
-            env,
-            chatId,
-            messageId,
-            `اختر التصنيف المناسب لـ «<b>${escapeHtml(pending.suggested_title)}</b>» لإضافته فوراً:`,
-            {
-              reply_markup: {
-                inline_keyboard: [
-                  [
-                    {
-                      text: "علوم",
-                      callback_data: fitCallbackData(`upfc:${uploadId}:sci`),
-                    },
-                    {
-                      text: "طبيعة",
-                      callback_data: fitCallbackData(`upfc:${uploadId}:nat`),
-                    },
-                  ],
-                  [
-                    {
-                      text: "آداب",
-                      callback_data: fitCallbackData(`upfc:${uploadId}:eth`),
-                    },
-                    {
-                      text: "قصص",
-                      callback_data: fitCallbackData(`upfc:${uploadId}:sto`),
-                    },
-                  ],
-                ],
-              },
-            }
-          );
-        }
+        await renderWidget(
+          env,
+          chatId,
+          messageId,
+          `اختر التصنيف المناسب لـ «<b>${escapeHtml(pending.suggested_title)}</b>» لإضافته فوراً:`,
+          {
+            inline_keyboard: [
+              [
+                {
+                  text: "علوم",
+                  callback_data: fitCallbackData(`upfc:${uploadId}:sci`),
+                },
+                {
+                  text: "طبيعة",
+                  callback_data: fitCallbackData(`upfc:${uploadId}:nat`),
+                },
+              ],
+              [
+                {
+                  text: "آداب",
+                  callback_data: fitCallbackData(`upfc:${uploadId}:eth`),
+                },
+                {
+                  text: "قصص",
+                  callback_data: fitCallbackData(`upfc:${uploadId}:sto`),
+                },
+              ],
+              [
+                {
+                  text: "رجوع",
+                  callback_data: fitCallbackData("menu:home"),
+                },
+              ],
+            ],
+          }
+        );
         return;
       }
 
