@@ -1596,6 +1596,20 @@ button:disabled {
   grid-template-columns: repeat(4, 1fr);
 }
 
+.bottom-tablist.has-owner-tab {
+  grid-template-columns: repeat(5, 1fr);
+}
+
+.bottom-tablist.has-owner-tab .tab-label {
+  font-size: 11px;
+  line-height: 15px;
+  text-align: center;
+}
+
+.bottom-tab[hidden] {
+  display: none;
+}
+
 .bottom-tab {
   position: relative;
   min-block-size: var(--nav-h);
@@ -1931,4 +1945,193 @@ dialog::backdrop {
 .toast-bubble.is-error {
   background: var(--danger);
   color: var(--danger-ink);
+}
+
+/* Google Drive 1-Click OAuth & Auto-Folders Card */
+.drive-connect-card {
+  gap: 12px;
+}
+
+.drive-head-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.drive-status-pill {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 28px;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  flex: none;
+}
+
+.drive-status-pill.is-connected {
+  background: #ECFDF5;
+  color: #047857;
+  border: 1px solid rgba(5, 150, 105, 0.28);
+}
+
+.drive-status-pill.is-idle {
+  background: var(--bg-elevated);
+  color: var(--text-meta);
+  border: 1px solid var(--line);
+}
+
+.drive-email-line {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-secondary);
+  direction: ltr;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.drive-folders-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.drive-folder-link {
+  min-block-size: 44px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+  border: 1px solid var(--line-strong);
+  color: var(--text-primary);
+  text-decoration: none;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  text-align: center;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.drive-folder-link:hover {
+  background: var(--bg-hover);
+  border-color: var(--accent);
+}
+
+.drive-actions-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.drive-actions-secondary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.drive-actions-secondary > button {
+  flex: 1 1 130px;
+}
+
+/* Large Video & Offline Guidance Box */
+.info-tip-box {
+  background: #F0FDFA;
+  border: 1px solid rgba(13, 148, 136, 0.24);
+  border-radius: var(--radius-group);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.info-tip-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.info-tip-icon {
+  inline-size: 32px;
+  block-size: 32px;
+  border-radius: 9px;
+  background: #CCFBF1;
+  color: #0F766E;
+}
+
+.info-tip-title {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: #0F766E;
+}
+
+.info-tip-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--text-secondary);
+}
+
+/* Owner Content Studio Tab */
+.studio-page-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.studio-form-card {
+  gap: 14px;
+}
+
+.studio-list-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.studio-item-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-inline-size: 0;
+}
+
+.studio-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  line-height: 17px;
+  font-weight: 600;
+}
+
+.studio-status-pill.is-published {
+  background: #ECFDF5;
+  color: #047857;
+  border: 1px solid rgba(5, 150, 105, 0.28);
+}
+
+.studio-status-pill.is-hidden {
+  background: #FFFBEB;
+  color: #B45309;
+  border: 1px solid rgba(217, 119, 6, 0.28);
+}
+
+.studio-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-block-start: 10px;
+  border-block-start: 1px solid var(--line);
+}
+
+.studio-item-actions > button {
+  flex: 1 1 130px;
+  min-block-size: 44px;
 }

@@ -12,7 +12,10 @@ import {
   type TaskIconKey,
   type WeekdayKey,
 } from "../types";
-import { buildDirectDriveMediaUrl } from "../drive/connector";
+import {
+  buildDirectDriveMediaUrl,
+  parseGoogleDriveIdFromInput,
+} from "../drive/connector";
 import {
   checkAndRecordRateLimit,
   generateChildId,
@@ -552,6 +555,21 @@ async function mintUniqueChildIds(
   throw new FamilyServiceError("id_collision", "تعذّر توليد معرّف فريد للطفل", 500);
 }
 
+export async function ensureOfficialStoreSeededOnce(
+  db: D1Database,
+  env: Pick<Env, "OFFICIAL_STORE_VIDEOS_FOLDER_ID">
+): Promise<void> {
+  await ensureStoreSchemaMigrated(db);
+  const existing = await db
+    .prepare(
+      "SELECT 1 AS ok FROM store_catalog WHERE id = 'pack_tasks_knowledge' LIMIT 1"
+    )
+    .first<{ ok: number }>();
+  if (!existing) {
+    await ensureOfficialStoreSeeded(db, env);
+  }
+}
+
 /**
  * Multi-tenant family bootstrap for a Telegram parent.
  * Seeds official store, finds or creates isolated family, and provisions 1 starter child
@@ -567,7 +585,7 @@ export async function ensureFamilyForParent(
   isNew: boolean;
   childCount: number;
 }> {
-  await ensureOfficialStoreSeeded(db, env);
+  await ensureOfficialStoreSeededOnce(db, env);
 
   const existingParent = await db
     .prepare(
@@ -1853,7 +1871,9 @@ export async function buildChildConfigPayload(
         }));
       const storePdfUrl = s.drive_file_id
         ? buildDirectDriveMediaUrl(s.drive_file_id, appOrigin)
-        : sanitizeSafeUrl(payload.pdfUrl);
+        : sanitizeSafeUrl(payload.pdfUrl) ??
+          sanitizeSafeUrl(payload.sourceUrl) ??
+          sanitizeSafeUrl(payload.mediaUrl);
 
       stories.push({
         id: s.id,
@@ -1873,6 +1893,17 @@ export async function buildChildConfigPayload(
       });
     } else if (s.item_kind === "GAME") {
       if (!places.games) continue;
+      const sanitizedGameCfg = sanitizeSharePayload("GAME", payload);
+      if (!sanitizedGameCfg.htmlUrl && !sanitizedGameCfg.gameUrl) {
+        const fallbackGameUrl = s.drive_file_id
+          ? buildDirectDriveMediaUrl(s.drive_file_id, appOrigin)
+          : sanitizeSafeUrl(sanitizedGameCfg.launchUrl) ??
+            sanitizeSafeUrl(sanitizedGameCfg.sourceUrl) ??
+            sanitizeSafeUrl(sanitizedGameCfg.mediaUrl);
+        if (fallbackGameUrl) {
+          sanitizedGameCfg.gameUrl = fallbackGameUrl;
+        }
+      }
       games.push({
         id: s.id,
         slug: s.builtin_slug || s.id,
@@ -1881,7 +1912,7 @@ export async function buildChildConfigPayload(
         category: s.category,
         ageRange: s.age_range,
         coverUrl: sanitizeSafeUrl(s.cover_url) ?? DEFAULT_COVER_BY_KIND.GAME,
-        config: sanitizeSharePayload("GAME", payload),
+        config: sanitizedGameCfg,
       });
       packs.push({
         id: s.id,
@@ -1894,7 +1925,10 @@ export async function buildChildConfigPayload(
       if (!places.watch) continue;
       const streamUrl = s.drive_file_id
         ? buildDirectDriveMediaUrl(s.drive_file_id, appOrigin)
-        : sanitizeSafeUrl(payload.streamUrl) ?? "";
+        : sanitizeSafeUrl(payload.streamUrl) ??
+          sanitizeSafeUrl(payload.mediaUrl) ??
+          sanitizeSafeUrl(payload.sourceUrl) ??
+          "";
       if (streamUrl) {
         videos.push({
           id: s.id,
@@ -1928,7 +1962,10 @@ export async function buildChildConfigPayload(
             typeof vObj.driveFileId === "string" ? vObj.driveFileId : null;
           const vStream = vDriveId
             ? buildDirectDriveMediaUrl(vDriveId, appOrigin)
-            : sanitizeSafeUrl(vObj.streamUrl) ?? "";
+            : sanitizeSafeUrl(vObj.streamUrl) ??
+              sanitizeSafeUrl(vObj.mediaUrl) ??
+              sanitizeSafeUrl(vObj.sourceUrl) ??
+              "";
           const vId =
             typeof vObj.id === "string" && vObj.id.trim()
               ? vObj.id.trim()
@@ -2708,7 +2745,37 @@ const DEFAULT_COVER_BY_KIND: Record<StoreItemKind, string> = {
 const SHARE_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const SAFE_FALLBACK_COVER = "/assets/art/nature.jpg";
 const SAFE_SHARE_DRIVE_ID_RE = /^[A-Za-z0-9_-]{10,100}$/;
-const SHARE_DROP_URL_KEYS = ["pdfUrl", "streamUrl", "htmlUrl", "gameUrl"] as const;
+const SHARE_DROP_URL_KEYS = [
+  "pdfUrl",
+  "streamUrl",
+  "htmlUrl",
+  "gameUrl",
+  "sourceUrl",
+  "mediaUrl",
+  "launchUrl",
+  "videoUrl",
+  "thumbUrl",
+  "thumbnailUrl",
+  "imageUrl",
+  "iconUrl",
+  "linkUrl",
+  "url",
+  "src",
+  "href",
+  "pdf_url",
+  "stream_url",
+  "html_url",
+  "game_url",
+  "source_url",
+  "media_url",
+  "launch_url",
+  "video_url",
+  "thumb_url",
+  "thumbnail_url",
+  "image_url",
+  "icon_url",
+  "link_url",
+] as const;
 
 /**
  * Accepts only safe relative app paths (`/assets/...`, `/drive/...`, `/api/media/...`)
@@ -2721,7 +2788,7 @@ export function sanitizeSafeUrl(raw: unknown): string | null {
   if (!s) return null;
 
   if (s.startsWith("/")) {
-    if (s.startsWith("//") || s.includes("\\")) return null;
+    if (s.startsWith("//") || s.includes("\\") || /["<>]/.test(s)) return null;
     try {
       const parsed = new URL(s, "https://hadaiq.local");
       if (parsed.origin !== "https://hadaiq.local" || !parsed.pathname.startsWith("/")) {
@@ -2761,18 +2828,22 @@ function sanitizeUrlKeysInRecord(
   obj: Record<string, unknown>,
   fallbackCover = SAFE_FALLBACK_COVER
 ): void {
-  if ("coverUrl" in obj) {
-    const rawCover = obj.coverUrl;
-    const isBlank = typeof rawCover === "string" && rawCover.trim() === "";
-    if (rawCover === undefined || rawCover === null || isBlank) {
-      delete obj.coverUrl;
-    } else {
-      obj.coverUrl = sanitizeSafeUrl(rawCover) ?? fallbackCover;
+  for (const coverKey of ["coverUrl", "cover_url"] as const) {
+    if (coverKey in obj) {
+      const rawCover = obj[coverKey];
+      const isBlank = typeof rawCover === "string" && rawCover.trim() === "";
+      if (rawCover === undefined || rawCover === null || isBlank) {
+        delete obj[coverKey];
+      } else {
+        obj[coverKey] = sanitizeSafeUrl(rawCover) ?? fallbackCover;
+      }
     }
   }
 
-  for (const key of SHARE_DROP_URL_KEYS) {
-    if (key in obj) {
+  const dropKeySet = new Set<string>(SHARE_DROP_URL_KEYS);
+  for (const key of Object.keys(obj)) {
+    if (key === "coverUrl" || key === "cover_url" || key === "img") continue;
+    if (dropKeySet.has(key) || /(?:Url|_url)$/i.test(key)) {
       const safe = sanitizeSafeUrl(obj[key]);
       if (safe) {
         obj[key] = safe;
@@ -2782,7 +2853,7 @@ function sanitizeUrlKeysInRecord(
     }
   }
 
-  for (const driveKey of ["driveFileId", "driveFolderId"] as const) {
+  for (const driveKey of ["driveFileId", "driveFolderId", "drive_file_id", "drive_folder_id"] as const) {
     if (driveKey in obj) {
       const rawId = obj[driveKey];
       const trimmed = typeof rawId === "string" ? rawId.trim() : "";
@@ -2795,9 +2866,37 @@ function sanitizeUrlKeysInRecord(
   }
 }
 
+function sanitizeNestedPayloadUrls(value: unknown, depth = 0): unknown {
+  if (depth > 5 || value === null || typeof value !== "object") {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((entry) => sanitizeNestedPayloadUrls(entry, depth + 1));
+  }
+  const obj: Record<string, unknown> = { ...(value as Record<string, unknown>) };
+  if ("img" in obj) {
+    const rawImg = obj.img;
+    const isBlank = typeof rawImg === "string" && rawImg.trim() === "";
+    if (rawImg === undefined || rawImg === null || isBlank) {
+      delete obj.img;
+    } else {
+      obj.img = sanitizeSafeUrl(rawImg) ?? SAFE_FALLBACK_COVER;
+    }
+  }
+  sanitizeUrlKeysInRecord(obj, SAFE_FALLBACK_COVER);
+  for (const key of Object.keys(obj)) {
+    const child = obj[key];
+    if (child && typeof child === "object") {
+      obj[key] = sanitizeNestedPayloadUrls(child, depth + 1);
+    }
+  }
+  return obj;
+}
+
 /**
- * Strips or replaces unsafe URL fields across share payloads (`coverUrl`, `pdfUrl`,
- * `streamUrl`, `htmlUrl`, `gameUrl`, `pages[].img`, `videos[].coverUrl`, `videos[].streamUrl`).
+ * Strips or replaces unsafe URL fields across share & store payloads (`coverUrl`, `pdfUrl`,
+ * `streamUrl`, `htmlUrl`, `gameUrl`, `sourceUrl`, `mediaUrl`, `launchUrl`, `pages[].img`,
+ * `videos[].coverUrl`, `videos[].streamUrl`, and any nested `*Url`/`url` field).
  */
 export function sanitizeSharePayload(
   _packKind: StoreItemKind,
@@ -2808,52 +2907,7 @@ export function sanitizeSharePayload(
       ? { ...(rawPayload as Record<string, unknown>) }
       : {};
 
-  sanitizeUrlKeysInRecord(src, SAFE_FALLBACK_COVER);
-
-  if (Array.isArray(src.pages)) {
-    src.pages = src.pages
-      .filter(
-        (p): p is Record<string, unknown> =>
-          Boolean(p) && typeof p === "object" && !Array.isArray(p)
-      )
-      .map((p) => {
-        const pageCopy: Record<string, unknown> = { ...p };
-        if ("img" in pageCopy) {
-          const rawImg = pageCopy.img;
-          const isBlank = typeof rawImg === "string" && rawImg.trim() === "";
-          if (rawImg === undefined || rawImg === null || isBlank) {
-            delete pageCopy.img;
-          } else {
-            pageCopy.img = sanitizeSafeUrl(rawImg) ?? SAFE_FALLBACK_COVER;
-          }
-        }
-        sanitizeUrlKeysInRecord(pageCopy, SAFE_FALLBACK_COVER);
-        return pageCopy;
-      });
-  }
-
-  if (Array.isArray(src.videos)) {
-    src.videos = src.videos
-      .filter(
-        (v): v is Record<string, unknown> =>
-          Boolean(v) && typeof v === "object" && !Array.isArray(v)
-      )
-      .map((v) => {
-        const videoCopy: Record<string, unknown> = { ...v };
-        sanitizeUrlKeysInRecord(videoCopy, SAFE_FALLBACK_COVER);
-        return videoCopy;
-      });
-  }
-
-  if (src.config && typeof src.config === "object" && !Array.isArray(src.config)) {
-    const cfgCopy: Record<string, unknown> = {
-      ...(src.config as Record<string, unknown>),
-    };
-    sanitizeUrlKeysInRecord(cfgCopy, SAFE_FALLBACK_COVER);
-    src.config = cfgCopy;
-  }
-
-  return src;
+  return sanitizeNestedPayloadUrls(src, 0) as Record<string, unknown>;
 }
 
 interface FamilySharePackRow {
@@ -2991,13 +3045,20 @@ async function resolveTargetChildren(
   return { isAll: false, targetChildren: [matched], allFamilyChildren };
 }
 
+export function isPlatformOwner(
+  telegramUserId: number | string,
+  env: Pick<Env, "PLATFORM_OWNER_TELEGRAM_ID">
+): boolean {
+  const ownerId = String(env.PLATFORM_OWNER_TELEGRAM_ID ?? "").trim();
+  const actorId = String(telegramUserId ?? "").trim();
+  return Boolean(ownerId && actorId && actorId === ownerId);
+}
+
 function assertPlatformOwner(
   telegramUserId: number | string,
   env: Pick<Env, "PLATFORM_OWNER_TELEGRAM_ID">
 ): void {
-  const ownerId = String(env.PLATFORM_OWNER_TELEGRAM_ID ?? "").trim();
-  const actorId = String(telegramUserId ?? "").trim();
-  if (!ownerId || !actorId || actorId !== ownerId) {
+  if (!isPlatformOwner(telegramUserId, env)) {
     throw new FamilyServiceError(
       "OWNER_ONLY",
       "هذا الإجراء مخصص لمالك المنصة فقط.",
@@ -3815,5 +3876,498 @@ export async function reviewOfficialStoreSubmission(
     reviewStatus: "APPROVED",
     approved: true,
     storeItemId,
+  };
+}
+
+/* -------------------- Owner Content Studio (Strict PLATFORM_OWNER_TELEGRAM_ID Only) -------------------- */
+
+interface StoreCatalogFullRow extends StoreCatalogRow {
+  is_published: number;
+  created_at: string;
+}
+
+export interface OfficialStoreItemRecord {
+  id: string;
+  itemKind: StoreItemKind;
+  item_kind: StoreItemKind;
+  title: string;
+  subtitle: string;
+  description: string;
+  category: string;
+  ageRange: string;
+  age_range: string;
+  coverUrl: string;
+  cover_url: string;
+  driveFolderId: string | null;
+  drive_folder_id: string | null;
+  driveFileId: string | null;
+  drive_file_id: string | null;
+  builtinSlug: string | null;
+  builtin_slug: string | null;
+  payload: Record<string, unknown>;
+  payload_json: string;
+  sizeKb: number;
+  size_kb: number;
+  isOfficial: boolean;
+  is_official: number;
+  isPublished: boolean;
+  is_published: number;
+  createdAt: string;
+  created_at: string;
+}
+
+export interface OwnerStoreUpsertInput {
+  id?: string;
+  itemKind?: StoreItemKind | string;
+  item_kind?: StoreItemKind | string;
+  title?: string;
+  subtitle?: string;
+  description?: string;
+  category?: string;
+  ageRange?: string;
+  age_range?: string;
+  coverUrl?: string;
+  cover_url?: string;
+  driveFolderId?: string | null;
+  drive_folder_id?: string | null;
+  driveFileId?: string | null;
+  drive_file_id?: string | null;
+  builtinSlug?: string | null;
+  builtin_slug?: string | null;
+  sizeKb?: number;
+  size_kb?: number;
+  isPublished?: boolean | number;
+  is_published?: boolean | number;
+  payload?: Record<string, unknown>;
+  pdfUrl?: string;
+  pdf_url?: string;
+  streamUrl?: string;
+  stream_url?: string;
+  htmlUrl?: string;
+  html_url?: string;
+  gameUrl?: string;
+  game_url?: string;
+  sourceUrl?: string;
+  source_url?: string;
+  mediaUrl?: string;
+  media_url?: string;
+  launchUrl?: string;
+  launch_url?: string;
+  videoUrl?: string;
+  thumbUrl?: string;
+  thumbnailUrl?: string;
+  imageUrl?: string;
+  iconUrl?: string;
+  url?: string;
+  pages?: unknown;
+  videos?: unknown;
+  tasks?: unknown;
+  durationSec?: number;
+  mode?: string;
+  theme?: string;
+  slug?: string;
+  topic?: string;
+  curated?: boolean;
+}
+
+function formatOfficialStoreItemRow(
+  row: StoreCatalogFullRow
+): OfficialStoreItemRecord {
+  const safeCover =
+    sanitizeSafeUrl(row.cover_url) ?? DEFAULT_COVER_BY_KIND[row.item_kind];
+  const sanitizedPayload = sanitizeSharePayload(
+    row.item_kind,
+    safeJsonParse<Record<string, unknown>>(row.payload_json, {})
+  );
+  const isOfficialInt = Number(row.is_official ?? 1) === 1 ? 1 : 0;
+  const isPublishedInt = Number(row.is_published ?? 1) === 1 ? 1 : 0;
+
+  return {
+    id: row.id,
+    itemKind: row.item_kind,
+    item_kind: row.item_kind,
+    title: row.title,
+    subtitle: row.subtitle,
+    description: row.description,
+    category: row.category,
+    ageRange: row.age_range,
+    age_range: row.age_range,
+    coverUrl: safeCover,
+    cover_url: safeCover,
+    driveFolderId: row.drive_folder_id,
+    drive_folder_id: row.drive_folder_id,
+    driveFileId: row.drive_file_id,
+    drive_file_id: row.drive_file_id,
+    builtinSlug: row.builtin_slug,
+    builtin_slug: row.builtin_slug,
+    payload: sanitizedPayload,
+    payload_json: JSON.stringify(sanitizedPayload),
+    sizeKb: row.size_kb,
+    size_kb: row.size_kb,
+    isOfficial: isOfficialInt === 1,
+    is_official: isOfficialInt,
+    isPublished: isPublishedInt === 1,
+    is_published: isPublishedInt,
+    createdAt: row.created_at,
+    created_at: row.created_at,
+  };
+}
+
+function normalizeOptionalDriveId(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (SAFE_SHARE_DRIVE_ID_RE.test(trimmed)) return trimmed;
+  const parsed = parseGoogleDriveIdFromInput(trimmed);
+  return parsed?.id ?? null;
+}
+
+export async function listAllOfficialStoreItemsForOwner(
+  telegramUserId: number | string,
+  env: Pick<Env, "DB" | "PLATFORM_OWNER_TELEGRAM_ID">
+): Promise<OfficialStoreItemRecord[]> {
+  assertPlatformOwner(telegramUserId, env);
+  await ensureStoreSchemaMigrated(env.DB);
+
+  const res = await env.DB
+    .prepare(
+      `SELECT id, item_kind, title, subtitle, description, category, age_range,
+              cover_url, drive_folder_id, drive_file_id, builtin_slug,
+              payload_json, size_kb, is_official, is_published, created_at
+       FROM store_catalog
+       ORDER BY rowid ASC`
+    )
+    .all<StoreCatalogFullRow>();
+
+  return (res.results || []).map(formatOfficialStoreItemRow);
+}
+
+export async function upsertOfficialStoreItemForOwner(
+  telegramUserId: number | string,
+  env: Pick<Env, "DB" | "PLATFORM_OWNER_TELEGRAM_ID">,
+  input: OwnerStoreUpsertInput
+): Promise<{
+  ok: true;
+  created: boolean;
+  item: OfficialStoreItemRecord;
+}> {
+  assertPlatformOwner(telegramUserId, env);
+  await ensureStoreSchemaMigrated(env.DB);
+
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new FamilyServiceError("bad_request", "بيانات العنصر غير صالحة");
+  }
+
+  const itemKind = String(input.itemKind ?? input.item_kind ?? "")
+    .trim()
+    .toUpperCase() as StoreItemKind;
+  if (!VALID_STORE_ITEM_KINDS.has(itemKind)) {
+    throw new FamilyServiceError("bad_item_kind", "نوع عنصر المتجر غير صالح");
+  }
+
+  const cleanTitle = String(input.title ?? "").trim();
+  if (!cleanTitle || cleanTitle.length > 120) {
+    throw new FamilyServiceError(
+      "bad_title",
+      "عنوان العنصر مطلوب (بحد أقصى ١٢٠ حرفاً)"
+    );
+  }
+
+  const rawId = typeof input.id === "string" ? input.id.trim() : "";
+  if (rawId && !/^[A-Za-z0-9_-]{3,80}$/.test(rawId)) {
+    throw new FamilyServiceError("bad_item_id", "معرّف العنصر غير صالح");
+  }
+
+  const prefixByKind: Record<StoreItemKind, string> = {
+    STORY: "story",
+    VIDEO: "video",
+    VIDEO_CHANNEL: "chan",
+    GAME: "game",
+    TASK_PACK: "pack",
+  };
+  const itemId = rawId || randomId(prefixByKind[itemKind]);
+
+  const existing = await env.DB
+    .prepare(
+      `SELECT id, item_kind, title, subtitle, description, category, age_range,
+              cover_url, drive_folder_id, drive_file_id, builtin_slug,
+              payload_json, size_kb, is_official, is_published, created_at
+       FROM store_catalog
+       WHERE id = ?1
+       LIMIT 1`
+    )
+    .bind(itemId)
+    .first<StoreCatalogFullRow>();
+
+  const subtitle = (
+    input.subtitle !== undefined ? String(input.subtitle ?? "") : existing?.subtitle ?? ""
+  )
+    .trim()
+    .slice(0, 200);
+  const description = (
+    input.description !== undefined
+      ? String(input.description ?? "")
+      : existing?.description ?? ""
+  )
+    .trim()
+    .slice(0, 1000);
+  const category =
+    input.category !== undefined
+      ? String(input.category ?? "عام").trim() || "عام"
+      : existing?.category || "عام";
+  const rawAge = input.ageRange !== undefined ? input.ageRange : input.age_range;
+  const ageRange =
+    rawAge !== undefined
+      ? String(rawAge ?? "٤–١٢ سنة").trim() || "٤–١٢ سنة"
+      : existing?.age_range || "٤–١٢ سنة";
+
+  const existingPayload =
+    existing && existing.item_kind === itemKind
+      ? safeJsonParse<Record<string, unknown>>(existing.payload_json, {})
+      : {};
+  const basePayload: Record<string, unknown> =
+    input.payload && typeof input.payload === "object" && !Array.isArray(input.payload)
+      ? { ...input.payload }
+      : { ...existingPayload };
+
+  const assignUrlField = (
+    camelKey: string,
+    camelVal: unknown,
+    snakeVal?: unknown
+  ) => {
+    const val = camelVal !== undefined ? camelVal : snakeVal;
+    if (val !== undefined) {
+      basePayload[camelKey] = val;
+    }
+  };
+
+  assignUrlField("pdfUrl", input.pdfUrl, input.pdf_url);
+  assignUrlField("streamUrl", input.streamUrl, input.stream_url);
+  assignUrlField("htmlUrl", input.htmlUrl, input.html_url);
+  assignUrlField("gameUrl", input.gameUrl, input.game_url);
+  assignUrlField("sourceUrl", input.sourceUrl, input.source_url);
+  assignUrlField("mediaUrl", input.mediaUrl, input.media_url);
+  assignUrlField("launchUrl", input.launchUrl, input.launch_url);
+  if (input.videoUrl !== undefined) basePayload.videoUrl = input.videoUrl;
+  if (input.thumbUrl !== undefined) basePayload.thumbUrl = input.thumbUrl;
+  if (input.thumbnailUrl !== undefined) basePayload.thumbnailUrl = input.thumbnailUrl;
+  if (input.imageUrl !== undefined) basePayload.imageUrl = input.imageUrl;
+  if (input.iconUrl !== undefined) basePayload.iconUrl = input.iconUrl;
+  if (input.url !== undefined) basePayload.url = input.url;
+
+  if (input.pages !== undefined) basePayload.pages = input.pages;
+  if (input.videos !== undefined) basePayload.videos = input.videos;
+  if (input.tasks !== undefined) basePayload.tasks = input.tasks;
+  if (input.durationSec !== undefined) basePayload.durationSec = input.durationSec;
+  if (input.mode !== undefined) basePayload.mode = input.mode;
+  if (input.theme !== undefined) basePayload.theme = input.theme;
+  if (input.slug !== undefined) basePayload.slug = input.slug;
+  if (input.topic !== undefined) basePayload.topic = input.topic;
+  if (input.curated !== undefined) basePayload.curated = input.curated;
+
+  const hasTopCover =
+    input.coverUrl !== undefined || input.cover_url !== undefined;
+  const rawTopCover = hasTopCover
+    ? input.coverUrl !== undefined
+      ? input.coverUrl
+      : input.cover_url
+    : basePayload.coverUrl !== undefined
+    ? basePayload.coverUrl
+    : existing?.cover_url;
+  const coverUrl =
+    sanitizeSafeUrl(rawTopCover) ?? DEFAULT_COVER_BY_KIND[itemKind];
+
+  if ("coverUrl" in basePayload) {
+    basePayload.coverUrl = coverUrl;
+  }
+
+  const sanitizedPayload = sanitizeSharePayload(itemKind, basePayload);
+  if (itemKind === "TASK_PACK") {
+    sanitizedPayload.tasks = normalizePackTasks(sanitizedPayload.tasks);
+  }
+
+  const hasDriveFolderInput =
+    input.driveFolderId !== undefined || input.drive_folder_id !== undefined;
+  const driveFolderId = hasDriveFolderInput
+    ? normalizeOptionalDriveId(input.driveFolderId ?? input.drive_folder_id)
+    : normalizeOptionalDriveId(
+        sanitizedPayload.driveFolderId ?? existing?.drive_folder_id
+      );
+
+  const hasDriveFileInput =
+    input.driveFileId !== undefined || input.drive_file_id !== undefined;
+  const driveFileId = hasDriveFileInput
+    ? normalizeOptionalDriveId(input.driveFileId ?? input.drive_file_id)
+    : normalizeOptionalDriveId(
+        sanitizedPayload.driveFileId ?? existing?.drive_file_id
+      );
+
+  const hasSlugInput =
+    input.builtinSlug !== undefined || input.builtin_slug !== undefined;
+  const rawSlugValue = hasSlugInput
+    ? input.builtinSlug ?? input.builtin_slug
+    : existing?.builtin_slug;
+  const rawSlug = typeof rawSlugValue === "string" ? rawSlugValue.trim() : "";
+  const builtinSlug =
+    rawSlug && /^[A-Za-z0-9_-]{2,64}$/.test(rawSlug) ? rawSlug : null;
+
+  const rawSize =
+    input.sizeKb !== undefined
+      ? input.sizeKb
+      : input.size_kb !== undefined
+      ? input.size_kb
+      : sanitizedPayload.sizeKb !== undefined
+      ? sanitizedPayload.sizeKb
+      : existing?.size_kb;
+  const sizeKb = Math.max(1, Math.round(Number(rawSize) || 50));
+
+  const rawPublished =
+    input.isPublished !== undefined ? input.isPublished : input.is_published;
+  const isPublishedInt =
+    rawPublished !== undefined
+      ? rawPublished === true ||
+        rawPublished === 1 ||
+        String(rawPublished).toLowerCase() === "true" ||
+        String(rawPublished) === "1"
+        ? 1
+        : 0
+      : existing
+      ? Number(existing.is_published)
+      : 1;
+
+  const createdAt = existing?.created_at || nowIso();
+  const payloadJson = JSON.stringify(sanitizedPayload);
+
+  await env.DB
+    .prepare(
+      `INSERT INTO store_catalog (
+        id, item_kind, title, subtitle, description, category, age_range,
+        cover_url, drive_folder_id, drive_file_id, builtin_slug,
+        payload_json, size_kb, is_official, is_published, created_at
+      ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1, ?14, ?15)
+      ON CONFLICT(id) DO UPDATE SET
+        item_kind = excluded.item_kind,
+        title = excluded.title,
+        subtitle = excluded.subtitle,
+        description = excluded.description,
+        category = excluded.category,
+        age_range = excluded.age_range,
+        cover_url = excluded.cover_url,
+        drive_folder_id = excluded.drive_folder_id,
+        drive_file_id = excluded.drive_file_id,
+        builtin_slug = excluded.builtin_slug,
+        payload_json = excluded.payload_json,
+        size_kb = excluded.size_kb,
+        is_official = 1,
+        is_published = excluded.is_published`
+    )
+    .bind(
+      itemId,
+      itemKind,
+      cleanTitle,
+      subtitle,
+      description,
+      category,
+      ageRange,
+      coverUrl,
+      driveFolderId,
+      driveFileId,
+      builtinSlug,
+      payloadJson,
+      sizeKb,
+      isPublishedInt,
+      createdAt
+    )
+    .run();
+
+  const savedRow = await env.DB
+    .prepare(
+      `SELECT id, item_kind, title, subtitle, description, category, age_range,
+              cover_url, drive_folder_id, drive_file_id, builtin_slug,
+              payload_json, size_kb, is_official, is_published, created_at
+       FROM store_catalog
+       WHERE id = ?1
+       LIMIT 1`
+    )
+    .bind(itemId)
+    .first<StoreCatalogFullRow>();
+
+  const item = formatOfficialStoreItemRow(
+    savedRow ?? {
+      id: itemId,
+      item_kind: itemKind,
+      title: cleanTitle,
+      subtitle,
+      description,
+      category,
+      age_range: ageRange,
+      cover_url: coverUrl,
+      drive_folder_id: driveFolderId,
+      drive_file_id: driveFileId,
+      builtin_slug: builtinSlug,
+      payload_json: payloadJson,
+      size_kb: sizeKb,
+      is_official: 1,
+      is_published: isPublishedInt,
+      created_at: createdAt,
+    }
+  );
+
+  return {
+    ok: true,
+    created: !existing,
+    item,
+  };
+}
+
+export async function toggleOfficialStorePublishForOwner(
+  telegramUserId: number | string,
+  env: Pick<Env, "DB" | "PLATFORM_OWNER_TELEGRAM_ID">,
+  itemId: string,
+  isPublished: boolean
+): Promise<{
+  ok: true;
+  itemId: string;
+  isPublished: boolean;
+  item: OfficialStoreItemRecord;
+}> {
+  assertPlatformOwner(telegramUserId, env);
+  await ensureStoreSchemaMigrated(env.DB);
+
+  const cleanId = String(itemId ?? "").trim();
+  if (!cleanId) {
+    throw new FamilyServiceError("bad_item", "معرّف عنصر المتجر مطلوب");
+  }
+
+  const existing = await env.DB
+    .prepare(
+      `SELECT id, item_kind, title, subtitle, description, category, age_range,
+              cover_url, drive_folder_id, drive_file_id, builtin_slug,
+              payload_json, size_kb, is_official, is_published, created_at
+       FROM store_catalog
+       WHERE id = ?1
+       LIMIT 1`
+    )
+    .bind(cleanId)
+    .first<StoreCatalogFullRow>();
+
+  if (!existing) {
+    throw new FamilyServiceError("not_found", "عنصر المتجر غير موجود", 404);
+  }
+
+  const nextPublishedInt = isPublished ? 1 : 0;
+  await env.DB
+    .prepare("UPDATE store_catalog SET is_published = ?1 WHERE id = ?2")
+    .bind(nextPublishedInt, cleanId)
+    .run();
+
+  return {
+    ok: true,
+    itemId: cleanId,
+    isPublished: nextPublishedInt === 1,
+    item: formatOfficialStoreItemRow({
+      ...existing,
+      is_published: nextPublishedInt,
+    }),
   };
 }

@@ -33,18 +33,30 @@
     STORY: "حكاية",
     VIDEO_CHANNEL: "قناة",
     VIDEO: "مقطع",
-    TASK_PACK: "باقة مهام",
+    TASK_PACK: "مجموعة مهام",
     CHANNEL_LOGO: "شعار قناة",
   };
 
   const DEVICE_SVG = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>`;
+  const FOLDER_SVG = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>`;
 
   const state = {
     initData: "",
     family: null,
+    isPlatformOwner: false,
+    driveOAuth: {
+      configured: false,
+      connected: false,
+      googleEmail: null,
+      folders: { root: null, videos: null, stories: null, games: null },
+    },
+    studioItems: [],
+    studioLoading: false,
+    studioEditingId: null,
     children: [],
     activeChildId: null,
     requestedChildId: null,
+    requestedTab: null,
     activeChildDetails: null,
     storeCatalog: [],
     familyChannels: [],
@@ -620,6 +632,40 @@
 
   /* -------------------- Data Loading -------------------- */
 
+  function normalizeDriveOAuth(raw) {
+    const src = raw && typeof raw === "object" ? raw : {};
+    const foldersRaw = src.folders && typeof src.folders === "object" ? src.folders : {};
+    return {
+      configured: Boolean(src.configured),
+      connected: Boolean(src.connected),
+      googleEmail: src.googleEmail ? String(src.googleEmail).trim() : null,
+      folders: {
+        root: foldersRaw.root ? String(foldersRaw.root).trim() : null,
+        videos: foldersRaw.videos ? String(foldersRaw.videos).trim() : null,
+        stories: foldersRaw.stories ? String(foldersRaw.stories).trim() : null,
+        games: foldersRaw.games ? String(foldersRaw.games).trim() : null,
+      },
+    };
+  }
+
+  function syncOwnerTabVisibility() {
+    const tabBtn = document.getElementById("tab-btn-studio");
+    const tablist = document.getElementById("mainTablist");
+    const isOwner = state.isPlatformOwner === true;
+    if (tabBtn) {
+      tabBtn.hidden = !isOwner;
+    }
+    if (tablist) {
+      tablist.classList.toggle("has-owner-tab", isOwner);
+    }
+    if (isOwner && state.requestedTab === "studio") {
+      state.requestedTab = null;
+      activateMainTab("studio", false, false);
+    } else if (!isOwner && state.activeTab === "studio") {
+      activateMainTab("today", false, false);
+    }
+  }
+
   async function loadBootstrap(preserveChildId = true, opts = {}) {
     state.bootstrapError = false;
     if (!opts.silent) {
@@ -630,6 +676,8 @@
       state.lastSyncAt = Date.now();
       state.bootstrapError = false;
       state.family = data.family || null;
+      state.isPlatformOwner = data.isPlatformOwner === true;
+      state.driveOAuth = normalizeDriveOAuth(data.driveOAuth);
       state.children = Array.isArray(data.children)
         ? data.children.map(normalizeChildRecord).filter(Boolean)
         : [];
@@ -641,8 +689,12 @@
       }
 
       setStatusBanner("", false, false);
+      syncOwnerTabVisibility();
       renderKidInstallInfo();
       loadFamilyShares();
+      if (state.isPlatformOwner && state.activeTab === "studio" && !state.studioLoading) {
+        loadOwnerStoreItems();
+      }
 
       if (state.children.length > 0) {
         let nextChildId = state.children[0].id;
@@ -1184,7 +1236,7 @@
     }
 
     const creatorName = String(pack.creatorName || pack.sharedBy || "عائلة مشاركة").trim();
-    const kindLabel = KIND_LABELS_AR[pack.packKind] || "باقة";
+    const kindLabel = KIND_LABELS_AR[pack.packKind] || "مجموعة";
     const category = String(pack.category || "عام");
     const payload = parseJsonSafe(pack.payload, {});
     const tasksList = Array.isArray(payload?.tasks) ? payload.tasks : [];
@@ -1215,7 +1267,7 @@
     box.innerHTML = `
       <div class="attribution-badge is-block">مشاركة عائلية من: ${escapeHtml(creatorName)} — ليست من المتجر الرسمي</div>
       <div>
-        <div class="share-preview-title">${escapeHtml(pack.title || "باقة عائلية")}</div>
+        <div class="share-preview-title">${escapeHtml(pack.title || "مجموعة عائلية")}</div>
         <div class="meta-line">${escapeHtml(kindLabel)} · ${escapeHtml(category)} · <span dir="ltr">${escapeHtml(pack.shareCode || "")}</span></div>
       </div>
       ${itemsHtml}
@@ -1249,7 +1301,7 @@
     if (!select) return;
 
     const prevValue = select.value || "CUSTOM_TASK_PACK";
-    const options = [`<option value="CUSTOM_TASK_PACK">باقة مهام يومية مخصصة</option>`];
+    const options = [`<option value="CUSTOM_TASK_PACK">مجموعة مهام يومية مخصصة</option>`];
 
     if (state.familyChannels.length > 0) {
       options.push(
@@ -1348,14 +1400,14 @@
     }
 
     section.hidden = false;
-    if (badgeEl) badgeEl.textContent = `${toArabicDigits(state.myShares.length)} باقات`;
+    if (badgeEl) badgeEl.textContent = `${toArabicDigits(state.myShares.length)} مجموعات`;
 
     listEl.innerHTML = state.myShares
       .map((pack) => {
         const shareId = String(pack.id || "");
         const shareCode = String(pack.shareCode || pack.share_code || "");
         const packKind = String(pack.packKind || pack.pack_kind || "");
-        const kindLabel = KIND_LABELS_AR[packKind] || "باقة";
+        const kindLabel = KIND_LABELS_AR[packKind] || "مجموعة";
         const category = String(pack.category || "عام");
         const status = String(pack.reviewStatus || pack.review_status || "PRIVATE").toUpperCase();
 
@@ -1372,7 +1424,7 @@
 
         return `<div class="my-share-row">
           <div>
-            <div class="row-title">${escapeHtml(pack.title || "باقة مشاركة")}</div>
+            <div class="row-title">${escapeHtml(pack.title || "مجموعة مشاركة")}</div>
             <div class="meta-line">${escapeHtml(kindLabel)} · ${escapeHtml(category)}</div>
           </div>
           <div class="my-share-code-row">
@@ -1385,19 +1437,125 @@
       .join("");
   }
 
-  function renderFamilyLibrary(child) {
-    const statusEl = document.getElementById("driveLinkedStatusText");
-    if (statusEl) {
-      const fam = state.family || {};
-      const connected = [];
-      if (fam.drive_root_folder_id) connected.push("المجلد الرئيسي");
-      if (fam.drive_videos_folder_id) connected.push("المقاطع");
-      if (fam.drive_stories_folder_id) connected.push("القصص");
-      if (fam.drive_games_folder_id) connected.push("الألعاب");
-      statusEl.textContent = connected.length
-        ? `مرتبط: ${connected.join("، ")}`
-        : "لم يُربط مجلد درايف بعد";
+  function renderDriveConnectCard() {
+    const card = document.getElementById("driveConnectCard");
+    if (!card) return;
+
+    const oauth = state.driveOAuth || {
+      configured: false,
+      connected: false,
+      googleEmail: null,
+      folders: { root: null, videos: null, stories: null, games: null },
+    };
+    const fam = state.family || {};
+
+    if (oauth.connected) {
+      const folderLinks = [
+        { label: "مقاطع الفيديو", id: oauth.folders?.videos || fam.drive_videos_folder_id },
+        { label: "الكتب والقصص", id: oauth.folders?.stories || fam.drive_stories_folder_id },
+        { label: "الألعاب", id: oauth.folders?.games || fam.drive_games_folder_id },
+      ].filter((f) => Boolean(f.id));
+
+      const foldersHtml = folderLinks.length
+        ? `<div class="drive-folders-grid">${folderLinks
+            .map(
+              (f) => `<a
+                class="drive-folder-link"
+                href="${escapeHtml(`https://drive.google.com/drive/folders/${encodeURIComponent(String(f.id))}`)}"
+                target="_blank"
+                rel="noopener"
+              >${escapeHtml(f.label)}</a>`,
+            )
+            .join("")}</div>`
+        : "";
+
+      card.innerHTML = `
+        <div class="drive-head-row">
+          <span class="row-leading-icon" aria-hidden="true">${FOLDER_SVG}</span>
+          <div class="row-copy">
+            <span class="row-title">جوجل درايف</span>
+            ${oauth.googleEmail ? `<p class="drive-email-line">${escapeHtml(oauth.googleEmail)}</p>` : `<span class="row-meta">حسابك مرتبط وجاهز للمزامنة</span>`}
+          </div>
+          <span class="drive-status-pill is-connected">متصل</span>
+        </div>
+        <p class="meta-line">ارفع ملفاتك داخل أي مجلد من المجلدات الجاهزة بالأسفل ثم اضغط «مزامنة المكتبة الآن» لتظهر لأطفالك.</p>
+        ${foldersHtml}
+        <div class="drive-actions-row">
+          <button type="button" class="btn-primary-full" data-action="drive-sync-auto" id="btnDriveSyncAuto">
+            مزامنة المكتبة الآن
+          </button>
+          <div class="drive-actions-secondary">
+            <button type="button" class="btn-secondary-sm" data-action="open-drive-manual">
+              إضافة رابط يدوي
+            </button>
+            <button type="button" class="btn-danger-ghost-sm" data-action="drive-oauth-disconnect">
+              فصل حساب جوجل درايف
+            </button>
+          </div>
+        </div>
+      `;
+      return;
     }
+
+    if (oauth.configured) {
+      card.innerHTML = `
+        <div class="drive-head-row">
+          <span class="row-leading-icon" aria-hidden="true">${FOLDER_SVG}</span>
+          <div class="row-copy">
+            <span class="row-title">جوجل درايف</span>
+            <span class="row-meta">ربط تلقائي بضغطة واحدة</span>
+          </div>
+          <span class="drive-status-pill is-idle">غير متصل</span>
+        </div>
+        <p class="meta-line">بعد تسجيل الدخول، سننشئ لك مجلدات (مقاطع الفيديو، الكتب والقصص، الألعاب) تلقائياً — فقط ارفع ملفاتك فيها وستظهر لأطفالك.</p>
+        <div class="drive-actions-row">
+          <button type="button" class="btn-primary-full" data-action="drive-oauth-start" id="btnDriveOAuthStart">
+            ربط جوجل درايف بضغطة واحدة
+          </button>
+          <div class="drive-actions-secondary">
+            <button type="button" class="btn-secondary-sm" data-action="drive-oauth-refresh" id="btnDriveOAuthRefresh">
+              تحديث حالة الربط
+            </button>
+            <button type="button" class="btn-secondary-sm" data-action="open-drive-manual">
+              إضافة رابط يدوي
+            </button>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    const manualLinked = [];
+    if (fam.drive_root_folder_id) manualLinked.push("المجلد الرئيسي");
+    if (fam.drive_videos_folder_id) manualLinked.push("مقاطع الفيديو");
+    if (fam.drive_stories_folder_id) manualLinked.push("الكتب والقصص");
+    if (fam.drive_games_folder_id) manualLinked.push("الألعاب");
+    const hasManualFolder = manualLinked.length > 0;
+
+    card.innerHTML = `
+      <div class="drive-head-row">
+        <span class="row-leading-icon" aria-hidden="true">${FOLDER_SVG}</span>
+        <div class="row-copy">
+          <span class="row-title">جوجل درايف</span>
+          <span class="row-meta">${hasManualFolder ? `مرتبط يدوياً: ${escapeHtml(manualLinked.join("، "))}` : "ربط يدوي مؤقت"}</span>
+        </div>
+      </div>
+      <p class="meta-line">الربط التلقائي بحساب جوجل درايف غير مفعّل على الخادم بعد. يمكنك حالياً لصق رابط مجلد عام يدوياً بالأسفل أو إرسال الملفات مباشرة للبوت.</p>
+      <div class="drive-actions-secondary">
+        ${
+          fam.drive_root_folder_id
+            ? `<button type="button" class="btn-primary-full" data-action="drive-sync-auto" id="btnDriveSyncAuto">مزامنة المجلد المرتبط</button>`
+            : ""
+        }
+        <button type="button" class="btn-secondary-sm" data-action="open-drive-manual" id="btnOpenDriveModal">
+          ربط مجلد أو ملف يدوياً
+        </button>
+      </div>
+    `;
+  }
+
+  function renderFamilyLibrary(child) {
+    renderDriveConnectCard();
 
     const chFilterRow = document.getElementById("familyChannelFilterRow");
     if (chFilterRow) {
@@ -1565,13 +1723,17 @@
     if (key === "library" || key === "store") return { tab: "library", libView: "store" };
     if (key === "drive") return { tab: "library", libView: "family" };
     if (key === "pair" || key === "kids") return { tab: "pair" };
+    if (key === "studio" || key === "admin") return { tab: "studio" };
     return { tab: "today" };
   }
 
   function activateMainTab(tabKey, focusTab = false, userInitiated = false) {
     const tabs = Array.from(document.querySelectorAll('#mainTablist [role="tab"]'));
-    const valid = tabs.some((btn) => btn.getAttribute("data-tab") === tabKey);
-    const targetKey = valid ? tabKey : "today";
+    const allowed =
+      tabKey === "studio"
+        ? state.isPlatformOwner === true
+        : tabs.some((btn) => btn.getAttribute("data-tab") === tabKey);
+    const targetKey = allowed ? tabKey : "today";
     if (userInitiated && state.activeTab !== targetKey) {
       triggerHaptic("light");
     }
@@ -1584,7 +1746,7 @@
       if (isSelected && focusTab) btn.focus();
     }
 
-    const panelKeys = ["today", "controls", "library", "pair"];
+    const panelKeys = ["today", "controls", "library", "pair", "studio"];
     for (const key of panelKeys) {
       const panel = document.getElementById(`panel-${key}`);
       if (!panel) continue;
@@ -1596,6 +1758,179 @@
         panel.removeAttribute("tabindex");
       }
     }
+
+    if (targetKey === "studio" && state.isPlatformOwner) {
+      loadOwnerStoreItems();
+    }
+  }
+
+  /* -------------------- Owner Content Studio Helpers -------------------- */
+
+  function extractDriveFileIdFromInput(raw) {
+    const val = String(raw || "").trim();
+    if (!val) return null;
+    if (/^[A-Za-z0-9_-]{15,80}$/.test(val)) return val;
+    const mFile = val.match(/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]{10,80})/i);
+    if (mFile) return mFile[1];
+    const mOpen = val.match(/drive\.google\.com\/(?:open|uc)\?[^#]*\bid=([A-Za-z0-9_-]{10,80})/i);
+    if (mOpen) return mOpen[1];
+    return null;
+  }
+
+  function syncStudioKindFields() {
+    const kind = String(document.getElementById("studioItemKind")?.value || "VIDEO").toUpperCase();
+    const videoField = document.getElementById("studioFieldVideo");
+    const storyField = document.getElementById("studioFieldStory");
+    const gameField = document.getElementById("studioFieldGame");
+    const tasksField = document.getElementById("studioFieldTasks");
+    if (videoField) videoField.hidden = kind !== "VIDEO";
+    if (storyField) storyField.hidden = kind !== "STORY";
+    if (gameField) gameField.hidden = kind !== "GAME";
+    if (tasksField) tasksField.hidden = kind !== "TASK_PACK";
+  }
+
+  function resetStudioForm() {
+    state.studioEditingId = null;
+    const form = document.getElementById("studioItemForm");
+    if (form) form.reset();
+    const formTitle = document.getElementById("studioFormTitle");
+    if (formTitle) formTitle.textContent = "إضافة عنصر جديد للمتجر";
+    const cancelBtn = document.getElementById("btnStudioCancelEdit");
+    if (cancelBtn) cancelBtn.hidden = true;
+    const saveBtn = document.getElementById("btnStudioSave");
+    if (saveBtn) saveBtn.textContent = "حفظ في المتجر الرسمي";
+    syncStudioKindFields();
+  }
+
+  function populateStudioFormForEdit(item) {
+    if (!item) return;
+    state.studioEditingId = String(item.id || "");
+    const rawKind = String(item.itemKind || item.item_kind || "VIDEO").toUpperCase();
+    const mappedKind = ["VIDEO", "STORY", "GAME", "TASK_PACK"].includes(rawKind) ? rawKind : "VIDEO";
+
+    const kindEl = document.getElementById("studioItemKind");
+    const titleEl = document.getElementById("studioItemTitle");
+    const subtitleEl = document.getElementById("studioItemSubtitle");
+    const descEl = document.getElementById("studioItemDescription");
+    const catEl = document.getElementById("studioItemCategory");
+    const ageEl = document.getElementById("studioItemAgeRange");
+    const coverEl = document.getElementById("studioItemCoverUrl");
+    const streamEl = document.getElementById("studioStreamUrl");
+    const pdfEl = document.getElementById("studioPdfUrl");
+    const gameEl = document.getElementById("studioGameUrl");
+    const tasksEl = document.getElementById("studioTasksText");
+
+    if (kindEl) kindEl.value = mappedKind;
+    if (titleEl) titleEl.value = String(item.title || "");
+    if (subtitleEl) subtitleEl.value = String(item.subtitle || "");
+    if (descEl) descEl.value = String(item.description || "");
+    if (catEl) catEl.value = String(item.category || "");
+    if (ageEl) ageEl.value = String(item.ageRange || item.age_range || "");
+    if (coverEl) coverEl.value = String(item.coverUrl || item.cover_url || "");
+
+    const payload = parseJsonSafe(item.payload ?? item.payload_json, {});
+    const driveFileId = String(item.driveFileId || item.drive_file_id || payload?.driveFileId || "").trim();
+    if (streamEl) streamEl.value = String(payload?.streamUrl || payload?.videoUrl || driveFileId || "");
+    if (pdfEl) pdfEl.value = String(payload?.pdfUrl || driveFileId || "");
+    if (gameEl) gameEl.value = String(payload?.gameUrl || payload?.launchUrl || payload?.htmlUrl || "");
+    if (tasksEl) {
+      const tasksArr = Array.isArray(payload?.tasks) ? payload.tasks : [];
+      tasksEl.value = tasksArr.map((t) => String(t?.title || "").trim()).filter(Boolean).join("\n");
+    }
+
+    const formTitle = document.getElementById("studioFormTitle");
+    if (formTitle) formTitle.textContent = `تعديل: ${String(item.title || "")}`;
+    const cancelBtn = document.getElementById("btnStudioCancelEdit");
+    if (cancelBtn) cancelBtn.hidden = false;
+    const saveBtn = document.getElementById("btnStudioSave");
+    if (saveBtn) saveBtn.textContent = "حفظ التعديلات";
+
+    syncStudioKindFields();
+    document.getElementById("studioItemForm")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  async function loadOwnerStoreItems() {
+    if (!state.isPlatformOwner) return;
+    state.studioLoading = true;
+    renderStudioItems();
+    try {
+      const res = await apiRequest("/api/admin/store/items");
+      state.studioItems = Array.isArray(res.items) ? res.items : [];
+    } catch (err) {
+      showToast(err.message || "تعذر تحميل عناصر المتجر الرسمي.", true);
+    } finally {
+      state.studioLoading = false;
+      renderStudioItems();
+    }
+  }
+
+  function renderStudioItems() {
+    const listEl = document.getElementById("studioItemsList");
+    const countEl = document.getElementById("studioItemsCountBadge");
+    if (!listEl) return;
+
+    if (countEl) {
+      countEl.textContent = `${toArabicDigits(state.studioItems.length)} عناصر`;
+    }
+
+    if (state.studioLoading && !state.studioItems.length) {
+      listEl.innerHTML = `<div class="exec-card"><div class="empty-row">جاري تحميل عناصر المتجر الرسمي...</div></div>`;
+      return;
+    }
+
+    if (!state.studioItems.length) {
+      listEl.innerHTML = `<div class="exec-card"><div class="empty-row">لا توجد عناصر في المتجر الرسمي بعد.</div></div>`;
+      return;
+    }
+
+    listEl.innerHTML = state.studioItems
+      .map((item) => {
+        const itemId = String(item.id || "");
+        const kind = String(item.itemKind || item.item_kind || "").toUpperCase();
+        const kindLabel = KIND_LABELS_AR[kind] || "مادة";
+        const category = String(item.category || "عام");
+        const ageRange = String(item.ageRange || item.age_range || "").trim();
+        const subtitle = String(item.subtitle || "").trim();
+        const cover = safeUrl(item.coverUrl || item.cover_url, "/assets/art/garden.jpg");
+        const isPublished = item.isPublished === true || item.is_published === 1;
+
+        return `<article class="store-card studio-item-card">
+          <div class="studio-item-top">
+            <span class="media-thumb-wrap">
+              <img src="${escapeHtml(cover)}" alt="" class="media-thumb-img" width="72" height="72" loading="lazy" />
+            </span>
+            <div class="store-card-copy">
+              <span class="row-title-clamp">${escapeHtml(item.title || "")}</span>
+              ${subtitle ? `<span class="store-card-subtitle">${escapeHtml(subtitle)}</span>` : ""}
+              <span class="store-badges-row">
+                <span class="studio-status-pill ${isPublished ? "is-published" : "is-hidden"}">${isPublished ? "منشور" : "مخفي"}</span>
+                <span class="store-meta-pill">${escapeHtml(category)} · ${escapeHtml(kindLabel)}</span>
+                ${ageRange ? `<span class="store-meta-pill">${escapeHtml(ageRange)}</span>` : ""}
+              </span>
+            </div>
+          </div>
+          <div class="studio-item-actions">
+            <button
+              type="button"
+              class="btn-secondary-sm"
+              data-action="studio-edit"
+              data-item-id="${escapeHtml(itemId)}"
+            >
+              تعديل
+            </button>
+            <button
+              type="button"
+              class="${isPublished ? "btn-danger-ghost-sm" : "btn-outline-teal-sm"}"
+              data-action="studio-toggle"
+              data-item-id="${escapeHtml(itemId)}"
+              data-next-published="${isPublished ? "false" : "true"}"
+            >
+              ${isPublished ? "إخفاء من المتجر" : "نشر في المتجر"}
+            </button>
+          </div>
+        </article>`;
+      })
+      .join("");
   }
 
   function setDriveSheetMode(mode) {
@@ -1886,7 +2221,7 @@
     });
 
     tablist?.addEventListener("keydown", (e) => {
-      const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
+      const tabs = Array.from(tablist.querySelectorAll('[role="tab"]')).filter((btn) => !btn.hidden);
       const idx = tabs.indexOf(document.activeElement);
       if (idx < 0) return;
       let nextIdx = -1;
@@ -1901,8 +2236,9 @@
       }
     });
 
-    for (const key of ["today", "controls", "library", "pair"]) {
+    for (const key of ["today", "controls", "library", "pair", "studio"]) {
       document.getElementById(`panel-${key}`)?.addEventListener("beforematch", () => {
+        if (key === "studio" && !state.isPlatformOwner) return;
         activateMainTab(key, false, false);
       });
     }
@@ -2398,7 +2734,7 @@
         const res = await apiRequest(`/api/parent/shares?code=${encodeURIComponent(rawCode)}`);
         const pack = res.pack || res.share || null;
         if (!pack) {
-          throw new Error("لم يتم العثور على باقة بهذا الرمز.");
+          throw new Error("لم يتم العثور على مجموعة بهذا الرمز.");
         }
         state.sharePreviewPack = pack;
         renderSharePreview(getActiveChild());
@@ -2406,7 +2742,7 @@
       } catch (err) {
         state.sharePreviewPack = null;
         renderSharePreview(getActiveChild());
-        showToast(err.message || "تعذر معاينة الباقة، تأكد من صحة الرمز.", true);
+        showToast(err.message || "تعذر معاينة المجموعة، تأكد من صحة الرمز.", true);
       } finally {
         if (btn) btn.disabled = false;
       }
@@ -2438,15 +2774,15 @@
         const creator = res.sharedBy || state.sharePreviewPack.creatorName || "";
         const targetText = isAll ? "لجميع الأبناء" : `لـ ${child?.name || "الطفل"}`;
         if (addedTasks > 0) {
-          showToast(`تم تثبيت باقة «${res.title || state.sharePreviewPack.title}» ${targetText} (${toArabicDigits(addedTasks)} مهام).`);
+          showToast(`تم تثبيت مجموعة «${res.title || state.sharePreviewPack.title}» ${targetText} (${toArabicDigits(addedTasks)} مهام).`);
         } else if (createdCount > 0) {
           showToast(`تمت إضافة «${res.title || state.sharePreviewPack.title}» من ${creator} إلى مكتبة العائلة ${targetText}.`);
         } else {
-          showToast(`تم تثبيت الباقة ${targetText} بنجاح.`);
+          showToast(`تم تثبيت المجموعة ${targetText} بنجاح.`);
         }
         await loadBootstrap(true, { silent: true });
       } catch (err) {
-        showToast(err.message || "تعذر تثبيت الباقة.", true);
+        showToast(err.message || "تعذر تثبيت المجموعة.", true);
       } finally {
         btn.disabled = false;
       }
@@ -2464,7 +2800,7 @@
       textarea.value = child.tasks.map((t) => String(t.title || "").trim()).filter(Boolean).join("\n");
       const titleInput = document.getElementById("shareTitleInput");
       if (titleInput && (!titleInput.value.trim() || titleInput.value.trim() === state.shareTitleAutofilled)) {
-        const autoTitle = `باقة مهام ${child.name}`;
+        const autoTitle = `مجموعة مهام ${child.name}`;
         titleInput.value = autoTitle;
         state.shareTitleAutofilled = autoTitle;
       }
@@ -2483,7 +2819,7 @@
       const category = String(categorySelect?.value || "عام").trim() || "عام";
 
       if (!title || title.length > 80) {
-        showToast("عنوان الباقة مطلوب (بحد أقصى ٨٠ حرفاً).", true);
+        showToast("عنوان المجموعة مطلوب (بحد أقصى ٨٠ حرفاً).", true);
         titleInput?.focus();
         return;
       }
@@ -2647,7 +2983,7 @@
             await loadFamilyShares();
           }
           renderMySharesList();
-          showToast("تم إرسال الباقة لاقتراحها في المتجر الرسمي.");
+          showToast("تم إرسال المجموعة لاقتراحها في المتجر الرسمي.");
         } catch (err) {
           showToast(err.message || "تعذر إرسال طلب المراجعة.", true);
           reviewBtn.disabled = false;
@@ -2721,12 +3057,112 @@
 
     document.getElementById("familyLibraryList")?.addEventListener("change", handlePermSwitch);
 
-    // DriveSheet: Open / Close / Mode Switch / Folder Sync / Single File
-    document.getElementById("btnOpenDriveModal")?.addEventListener("click", () => {
-      setDriveSheetMode("folder");
-      openDialog(document.getElementById("driveModal"));
-      document.getElementById("driveFolderUrlInput")?.focus();
+    // Google Drive 1-Click OAuth Connect Card actions
+    document.getElementById("driveConnectCard")?.addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-action]");
+      if (!btn) return;
+      const action = btn.getAttribute("data-action");
+
+      if (action === "open-drive-manual") {
+        setDriveSheetMode("folder");
+        openDialog(document.getElementById("driveModal"));
+        document.getElementById("driveFolderUrlInput")?.focus();
+        return;
+      }
+
+      if (action === "drive-oauth-start") {
+        triggerHaptic("light");
+        btn.disabled = true;
+        try {
+          const res = await apiRequest("/api/parent/drive/oauth/start");
+          if (res && res.ok && res.authUrl) {
+            if (window.Telegram?.WebApp?.openLink) {
+              window.Telegram.WebApp.openLink(res.authUrl);
+            } else {
+              window.open(res.authUrl, "_blank", "noopener");
+            }
+            showToast("أكمل تسجيل الدخول في المتصفح ثم اضغط «تحديث حالة الربط».");
+          } else {
+            showToast(res?.message || "الربط التلقائي غير مفعّل حالياً.", true);
+          }
+        } catch (err) {
+          showToast(err.message || "تعذر بدء ربط جوجل درايف.", true);
+        } finally {
+          btn.disabled = false;
+        }
+        return;
+      }
+
+      if (action === "drive-oauth-refresh") {
+        triggerHaptic("light");
+        btn.disabled = true;
+        try {
+          const status = await apiRequest("/api/parent/drive/oauth/status");
+          state.driveOAuth = normalizeDriveOAuth(status);
+          renderDriveConnectCard();
+          if (state.driveOAuth.connected) {
+            showToast("تم ربط حساب جوجل درايف بنجاح.");
+            await loadBootstrap(true, { silent: true });
+          } else {
+            showToast("الحساب غير متصل بعد. أكمل تسجيل الدخول ثم أعد التحديث.");
+          }
+        } catch (err) {
+          showToast(err.message || "تعذر تحديث حالة الربط.", true);
+        } finally {
+          btn.disabled = false;
+        }
+        return;
+      }
+
+      if (action === "drive-sync-auto") {
+        triggerHaptic("light");
+        btn.disabled = true;
+        try {
+          const res = await apiRequest("/api/parent/drive-sync", {
+            method: "POST",
+            body: { role: "ROOT" },
+          });
+          const importedCount = Number(res.importedCount ?? res.syncedCount ?? 0);
+          showToast(
+            importedCount > 0
+              ? `تمت مزامنة ${toArabicDigits(importedCount)} مادة من جوجل درايف.`
+              : "تمت مزامنة المكتبة بنجاح.",
+          );
+          await loadBootstrap(true, { silent: true });
+        } catch (err) {
+          showToast(err.message || "تعذر مزامنة مجلدات جوجل درايف حالياً.", true);
+        } finally {
+          btn.disabled = false;
+        }
+        return;
+      }
+
+      if (action === "drive-oauth-disconnect") {
+        openConfirmDialog(
+          "فصل حساب جوجل درايف",
+          "سيتم فصل الربط التلقائي بحساب جوجل درايف، ويمكنك إعادة الربط في أي وقت.",
+          async () => {
+            try {
+              await apiRequest("/api/parent/drive/oauth/disconnect", {
+                method: "POST",
+              });
+              state.driveOAuth = {
+                ...state.driveOAuth,
+                connected: false,
+                googleEmail: null,
+              };
+              renderDriveConnectCard();
+              showToast("تم فصل حساب جوجل درايف.");
+              await loadBootstrap(true, { silent: true });
+            } catch (err) {
+              showToast(err.message || "تعذر فصل حساب جوجل درايف.", true);
+            }
+          },
+        );
+      }
     });
+
+    // DriveSheet: Close / Mode Switch / Folder Sync / Single File
     document.getElementById("btnCloseDriveModal")?.addEventListener("click", () => {
       closeDialog(document.getElementById("driveModal"));
     });
@@ -2850,6 +3286,147 @@
       }
     });
 
+    // Tab 5 (Owner Content Studio): Form & Items Management
+    document.getElementById("studioItemKind")?.addEventListener("change", () => {
+      syncStudioKindFields();
+    });
+
+    document.getElementById("btnStudioCancelEdit")?.addEventListener("click", () => {
+      resetStudioForm();
+    });
+
+    document.getElementById("btnStudioRefresh")?.addEventListener("click", () => {
+      loadOwnerStoreItems();
+    });
+
+    document.getElementById("studioItemForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!state.isPlatformOwner) return;
+
+      const itemKind = String(document.getElementById("studioItemKind")?.value || "VIDEO").toUpperCase();
+      const title = String(document.getElementById("studioItemTitle")?.value || "").trim();
+      const subtitle = String(document.getElementById("studioItemSubtitle")?.value || "").trim();
+      const description = String(document.getElementById("studioItemDescription")?.value || "").trim();
+      const category = String(document.getElementById("studioItemCategory")?.value || "").trim() || "عام";
+      const ageRange = String(document.getElementById("studioItemAgeRange")?.value || "").trim() || "٤–١٢ سنة";
+      const coverUrl = String(document.getElementById("studioItemCoverUrl")?.value || "").trim();
+
+      if (!title) {
+        showToast("عنوان العنصر مطلوب.", true);
+        document.getElementById("studioItemTitle")?.focus();
+        return;
+      }
+
+      const body = {
+        ...(state.studioEditingId ? { id: state.studioEditingId } : {}),
+        itemKind,
+        title,
+        subtitle,
+        description,
+        category,
+        ageRange,
+        ...(coverUrl ? { coverUrl } : {}),
+      };
+
+      if (itemKind === "VIDEO") {
+        const rawVideo = String(document.getElementById("studioStreamUrl")?.value || "").trim();
+        const driveId = extractDriveFileIdFromInput(rawVideo);
+        if (driveId) {
+          body.driveFileId = driveId;
+          body.streamUrl = "";
+        } else if (rawVideo) {
+          body.streamUrl = rawVideo;
+          body.driveFileId = null;
+        }
+      } else if (itemKind === "STORY") {
+        const rawPdf = String(document.getElementById("studioPdfUrl")?.value || "").trim();
+        const driveId = extractDriveFileIdFromInput(rawPdf);
+        if (driveId) {
+          body.driveFileId = driveId;
+          body.pdfUrl = "";
+        } else if (rawPdf) {
+          body.pdfUrl = rawPdf;
+          body.driveFileId = null;
+        }
+      } else if (itemKind === "GAME") {
+        const rawGame = String(document.getElementById("studioGameUrl")?.value || "").trim();
+        if (rawGame) {
+          body.gameUrl = rawGame;
+        }
+      } else if (itemKind === "TASK_PACK") {
+        const rawLines = String(document.getElementById("studioTasksText")?.value || "")
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean);
+        if (!rawLines.length) {
+          showToast("أدخل مهمة واحدة على الأقل (مهمة في كل سطر).", true);
+          document.getElementById("studioTasksText")?.focus();
+          return;
+        }
+        body.tasks = rawLines.slice(0, 48).map((line) => ({
+          id: randomLocalTaskId(),
+          title: line,
+          icon: "book",
+          days: ALL_WEEKDAYS,
+        }));
+      }
+
+      const saveBtn = document.getElementById("btnStudioSave");
+      if (saveBtn) saveBtn.disabled = true;
+      try {
+        const res = await apiRequest("/api/admin/store/upsert", {
+          method: "POST",
+          body,
+        });
+        showToast(res?.created ? "تمت إضافة العنصر للمتجر الرسمي." : "تم حفظ تعديلات العنصر.");
+        resetStudioForm();
+        await loadOwnerStoreItems();
+        await loadBootstrap(true, { silent: true });
+      } catch (err) {
+        showToast(err.message || "تعذر حفظ العنصر في المتجر الرسمي.", true);
+      } finally {
+        if (saveBtn) saveBtn.disabled = false;
+      }
+    });
+
+    document.getElementById("studioItemsList")?.addEventListener("click", async (e) => {
+      const editBtn = e.target.closest('[data-action="studio-edit"]');
+      if (editBtn) {
+        const itemId = editBtn.getAttribute("data-item-id") || "";
+        const item = state.studioItems.find((it) => String(it.id) === itemId);
+        if (item) populateStudioFormForEdit(item);
+        return;
+      }
+
+      const toggleBtn = e.target.closest('[data-action="studio-toggle"]');
+      if (toggleBtn) {
+        const itemId = toggleBtn.getAttribute("data-item-id") || "";
+        const nextPublished = toggleBtn.getAttribute("data-next-published") === "true";
+        if (!itemId) return;
+        triggerHaptic("light");
+        toggleBtn.disabled = true;
+        try {
+          const res = await apiRequest("/api/admin/store/toggle", {
+            method: "POST",
+            body: { itemId, isPublished: nextPublished },
+          });
+          if (res?.item) {
+            state.studioItems = state.studioItems.map((it) =>
+              String(it.id) === itemId ? res.item : it,
+            );
+          } else {
+            await loadOwnerStoreItems();
+          }
+          renderStudioItems();
+          showToast(nextPublished ? "تم نشر العنصر في المتجر الرسمي." : "تم إخفاء العنصر من المتجر الرسمي.");
+          await loadBootstrap(true, { silent: true });
+        } catch (err) {
+          showToast(err.message || "تعذر تحديث حالة النشر.", true);
+          toggleBtn.disabled = false;
+        }
+      }
+    });
+
     // Tab 4 (Pair): Unlink Device
     document.getElementById("linkedDevicesList")?.addEventListener("click", (e) => {
       const btn = e.target.closest('[data-action="unlink-device"]');
@@ -2894,9 +3471,14 @@
     if (mapped.libView) {
       state.libraryView = mapped.libView;
     }
+    if (mapped.tab === "studio") {
+      state.requestedTab = "studio";
+    }
     activateMainTab(mapped.tab, false, false);
 
     bindEvents();
+    syncOwnerTabVisibility();
+    syncStudioKindFields();
     renderKidInstallInfo();
     loadBootstrap(false);
   }

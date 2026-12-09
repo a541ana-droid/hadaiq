@@ -560,7 +560,7 @@ describe("Hadaiq Full-Stack E2E: Smart Telegram Bot Triage + Parent API + Kid Ap
       expect(storeJson).toContain("القنوات والمقاطع");
       expect(storeJson).toContain("الكتب والقصص");
       expect(storeJson).toContain("الألعاب");
-      expect(storeJson).toContain("باقات المهام");
+      expect(storeJson).toContain("مجموعات المهام");
 
       // Open TASK_PACK gate
       outboundCalls.length = 0;

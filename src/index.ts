@@ -1,5 +1,7 @@
 import {
   checkAndRecordRateLimit,
+  escapeHtml,
+  generateDeviceToken43,
   riyadhNow,
   sha256Hex,
   timingSafeEqualHex,
@@ -14,13 +16,16 @@ import {
   createFamilySharePack,
   deleteChildProfile,
   ensureFamilyForParent,
+  ensureOfficialStoreSeededOnce,
   FamilyServiceError,
   getFamilyChild,
   getFamilySharePackByCode,
   handleKidRpcAction,
   importFamilySharePack,
   installStoreItem,
+  isPlatformOwner,
   linkKidDeviceByCode,
+  listAllOfficialStoreItemsForOwner,
   listFamilyChannels,
   listFamilyChildren,
   listFamilySharePacks,
@@ -33,16 +38,31 @@ import {
   sanitizeSharePayload,
   setChildItemPermission,
   submitSharePackForOfficialReview,
+  toggleOfficialStorePublishForOwner,
   uninstallStoreItem,
   unlinkKidDevice,
   updateChildProfile,
+  upsertOfficialStoreItemForOwner,
 } from "./core/family-service";
-import { ensureOfficialStoreSeeded } from "./core/store-seed";
 import {
   buildGoogleDrivePublicDownloadUrl,
   parseGoogleDriveIdFromInput,
   syncFamilyDriveFolder,
 } from "./drive/connector";
+import {
+  buildGoogleOAuthStartUrl,
+  consumeOAuthState,
+  createOAuthState,
+  disconnectFamilyDriveAuth,
+  exchangeGoogleOAuthCode,
+  fetchGoogleDriveUserEmail,
+  getFamilyDriveOAuthStatus,
+  getValidFamilyDriveAccessToken,
+  HADAIQ_DRIVE_FOLDER_NAMES,
+  isGoogleOAuthConfigured,
+  provisionHadaiqDriveFolders,
+  saveFamilyDriveAuth,
+} from "./drive/oauth";
 import {
   configureHadaiqBotProfile,
   downloadTelegramFile,
@@ -78,13 +98,136 @@ function errJson(status: number, code: string, message: string): Response {
   return json({ ok: false, error: code, message }, status);
 }
 
+function htmlPage(
+  title: string,
+  bodyHtml: string,
+  status = 200,
+  options?: { enablePopupClose?: boolean },
+): Response {
+  const nonce = generateDeviceToken43();
+  const popupScript = options?.enablePopupClose
+    ? `\n  <script nonce="${nonce}">
+    (function () {
+      var btn = document.getElementById("hadaiq-return-btn");
+      if (!btn) return;
+      btn.addEventListener("click", function (ev) {
+        if (window.opener) {
+          ev.preventDefault();
+          window.close();
+        }
+      });
+    })();
+  </script>`
+    : "";
+  const html = `<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${escapeHtml(title)}</title>
+  <style>
+    :root { color-scheme: light; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      background: #F6F4EF;
+      color: #17120F;
+      font-family: system-ui, -apple-system, "Segoe UI", Tahoma, Arial, sans-serif;
+    }
+    .card {
+      width: min(520px, 100%);
+      background: #FFFFFF;
+      border: 1px solid #E7E1D6;
+      border-radius: 20px;
+      padding: 28px 24px;
+      box-shadow: 0 12px 32px rgba(23, 18, 15, 0.06);
+      text-align: center;
+    }
+    .badge {
+      display: inline-block;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 14px;
+      background: #E8F5EE;
+      color: #1B5E3A;
+    }
+    .badge.is-err {
+      background: #FCEAEA;
+      color: #9B1C1C;
+    }
+    h1 {
+      margin: 0 0 10px;
+      font-size: 20px;
+      line-height: 1.5;
+    }
+    p {
+      margin: 0 0 14px;
+      color: #5C534A;
+      font-size: 14px;
+      line-height: 1.65;
+    }
+    ul {
+      margin: 12px auto 18px;
+      padding: 12px 18px;
+      background: #FAF8F4;
+      border: 1px solid #EAE4D9;
+      border-radius: 12px;
+      list-style: none;
+      text-align: right;
+      font-size: 14px;
+      line-height: 1.8;
+    }
+    .btn {
+      display: inline-block;
+      padding: 10px 20px;
+      border-radius: 12px;
+      background: #2D6A4F;
+      color: #FFFFFF;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 14px;
+      border: 0;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    ${bodyHtml}
+  </main>${popupScript}
+</body>
+</html>`;
+  return new Response(html, {
+    status,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "Referrer-Policy": "no-referrer",
+      "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'`,
+    },
+  });
+}
+
+const SAFE_DRIVE_ID_RE = /^[A-Za-z0-9_-]{10,100}$/;
+
 async function isAllowedDriveFileId(db: D1Database, fileId: string): Promise<boolean> {
+  if (!SAFE_DRIVE_ID_RE.test(fileId)) {
+    return false;
+  }
   const row = await db
     .prepare(
       `SELECT 1 AS ok FROM family_items WHERE drive_file_id = ?1
        UNION
        SELECT 1 AS ok FROM store_catalog
-       WHERE drive_file_id = ?1 OR drive_folder_id = ?1 OR instr(payload_json, ?1) > 0
+       WHERE (drive_file_id = ?1 OR drive_folder_id = ?1 OR instr(payload_json, ?1) > 0)
+         AND is_published = 1
        LIMIT 1`,
     )
     .bind(fileId)
@@ -92,48 +235,105 @@ async function isAllowedDriveFileId(db: D1Database, fileId: string): Promise<boo
   return Boolean(row);
 }
 
-async function proxyGoogleDriveBytes(fileId: string, req: Request, env: Env): Promise<Response> {
+interface DriveOAuthTokenSource {
+  accessToken: string | null;
+  refresh?: () => Promise<string | null>;
+}
+
+function buildDriveStreamResponse(
+  upstreamRes: Response,
+  isHead: boolean,
+  cacheControl: string,
+): Response {
+  const headers = new Headers(CORS_HEADERS);
+  const ct = upstreamRes.headers.get("content-type");
+  const cr = upstreamRes.headers.get("content-range");
+  const cl = upstreamRes.headers.get("content-length");
+  if (ct) headers.set("Content-Type", ct);
+  if (cr) headers.set("Content-Range", cr);
+  if (cl) headers.set("Content-Length", cl);
+  headers.set("Accept-Ranges", "bytes");
+  headers.set("Cache-Control", cacheControl);
+  if (isHead) {
+    void upstreamRes.body?.cancel().catch(() => {});
+    return new Response(null, { status: upstreamRes.status, headers });
+  }
+  return new Response(upstreamRes.body, { status: upstreamRes.status, headers });
+}
+
+async function proxyGoogleDriveBytes(
+  fileId: string,
+  req: Request,
+  env: Env,
+  oauthSourcesOrToken?: string | null | DriveOAuthTokenSource[],
+): Promise<Response> {
+  const isHead = req.method === "HEAD";
+  const upstreamMethod = isHead ? "HEAD" : "GET";
   const range = req.headers.get("range");
   const reqHeaders = range ? { Range: range } : undefined;
 
+  const oauthSources: DriveOAuthTokenSource[] = Array.isArray(oauthSourcesOrToken)
+    ? oauthSourcesOrToken
+    : oauthSourcesOrToken
+    ? [{ accessToken: oauthSourcesOrToken }]
+    : [];
+
+  for (const src of oauthSources) {
+    let token = src.accessToken?.trim() || null;
+    for (let attempt = 0; attempt < 2 && token; attempt++) {
+      try {
+        const oauthRes = await fetch(
+          `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
+          {
+            method: upstreamMethod,
+            headers: {
+              Authorization: `Bearer ${token}`,
+              ...(reqHeaders ?? {}),
+            },
+          },
+        );
+        if (oauthRes.ok || oauthRes.status === 206 || oauthRes.status === 416) {
+          return buildDriveStreamResponse(oauthRes, isHead, "private, max-age=3600");
+        }
+        await oauthRes.body?.cancel().catch(() => {});
+        if (oauthRes.status === 401 && attempt === 0 && src.refresh) {
+          token = (await src.refresh())?.trim() || null;
+          continue;
+        }
+        break;
+      } catch {
+        break;
+      }
+    }
+  }
+
   if (env.GOOGLE_DRIVE_API_KEY) {
-    const gRes = await fetch(
-      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&key=${encodeURIComponent(env.GOOGLE_DRIVE_API_KEY)}`,
-      { headers: reqHeaders },
-    );
-    if (gRes.ok || gRes.status === 206) {
-      const headers = new Headers(CORS_HEADERS);
-      const ct = gRes.headers.get("content-type");
-      const cr = gRes.headers.get("content-range");
-      const cl = gRes.headers.get("content-length");
-      if (ct) headers.set("Content-Type", ct);
-      if (cr) headers.set("Content-Range", cr);
-      if (cl) headers.set("Content-Length", cl);
-      headers.set("Accept-Ranges", "bytes");
-      headers.set("Cache-Control", "public, max-age=86400");
-      return new Response(gRes.body, { status: gRes.status, headers });
+    try {
+      const gRes = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&key=${encodeURIComponent(env.GOOGLE_DRIVE_API_KEY)}`,
+        { method: upstreamMethod, headers: reqHeaders },
+      );
+      if (gRes.ok || gRes.status === 206 || gRes.status === 416) {
+        return buildDriveStreamResponse(gRes, isHead, "public, max-age=86400");
+      }
+      await gRes.body?.cancel().catch(() => {});
+    } catch {
+      // Fall through to public Drive download
     }
   }
 
   const publicUrl = buildGoogleDrivePublicDownloadUrl(fileId);
   try {
     const pubRes = await fetch(publicUrl, {
-      method: "GET",
+      method: upstreamMethod,
       headers: reqHeaders,
       redirect: "follow",
     });
     const ct = pubRes.headers.get("content-type") || "";
-    if ((pubRes.ok || pubRes.status === 206) && !ct.toLowerCase().includes("text/html")) {
-      const headers = new Headers(CORS_HEADERS);
-      if (ct) headers.set("Content-Type", ct);
-      const cr = pubRes.headers.get("content-range");
-      const cl = pubRes.headers.get("content-length");
-      if (cr) headers.set("Content-Range", cr);
-      if (cl) headers.set("Content-Length", cl);
-      headers.set("Accept-Ranges", "bytes");
-      headers.set("Cache-Control", "public, max-age=86400");
-      return new Response(pubRes.body, { status: pubRes.status, headers });
+    if ((pubRes.ok || pubRes.status === 206 || pubRes.status === 416) && !ct.toLowerCase().includes("text/html")) {
+      return buildDriveStreamResponse(pubRes, isHead, "public, max-age=86400");
     }
+    await pubRes.body?.cancel().catch(() => {});
   } catch {
     // Fall back to direct redirect below if upstream fetch fails
   }
@@ -248,7 +448,7 @@ export default {
           return errJson(400, "BAD_UPDATE", "Invalid Telegram update");
         }
 
-        await ensureOfficialStoreSeeded(env.DB, env);
+        await ensureOfficialStoreSeededOnce(env.DB, env);
         ctx.waitUntil(
           handleTelegramUpdate(env, update, appOrigin).catch((err) => {
             console.error("hadaiq_tg_error", err instanceof Error ? err.message : String(err));
@@ -259,7 +459,7 @@ export default {
 
       // 3. Kid Device & Android Backward-Compatible RPC (`POST /rpc`)
       if (path === "/rpc" && req.method === "POST") {
-        await ensureOfficialStoreSeeded(env.DB, env);
+        await ensureOfficialStoreSeededOnce(env.DB, env);
         const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
         const clientIp = req.headers.get("cf-connecting-ip") ?? "local";
         const rpcRes = (await handleKidRpcAction(env.DB, body, { appOrigin, clientIp })) as any;
@@ -283,7 +483,7 @@ export default {
 
       // 4. Android `Drive.java` & Direct Google Drive Media Route (`/drive/v3/files/:fileId`)
       const driveMatch = path.match(/^\/drive\/v3\/files\/([^/]+)$/);
-      if (driveMatch && req.method === "GET") {
+      if (driveMatch && (req.method === "GET" || req.method === "HEAD")) {
         const fileId = decodeURIComponent(driveMatch[1]);
         const isAltMedia = url.searchParams.get("alt") === "media";
 
@@ -312,7 +512,31 @@ export default {
 
         // 4B. Google Drive Media File (`?alt=media`)
         if (isAltMedia) {
-          return proxyGoogleDriveBytes(fileId, req, env);
+          const oauthFamRes = await env.DB
+            .prepare(
+              `SELECT DISTINCT fi.family_id
+               FROM family_items fi
+               INNER JOIN family_drive_auth fda ON fda.family_id = fi.family_id
+               WHERE fi.drive_file_id = ?1
+               LIMIT 3`,
+            )
+            .bind(fileId)
+            .all<{ family_id: string }>();
+
+          const oauthSources: DriveOAuthTokenSource[] = [];
+          for (const row of oauthFamRes.results ?? []) {
+            const token = await getValidFamilyDriveAccessToken(env.DB, env, row.family_id);
+            if (token) {
+              oauthSources.push({
+                accessToken: token,
+                refresh: () =>
+                  getValidFamilyDriveAccessToken(env.DB, env, row.family_id, {
+                    forceRefresh: true,
+                  }),
+              });
+            }
+          }
+          return proxyGoogleDriveBytes(fileId, req, env, oauthSources);
         }
 
         return json({ id: fileId, modifiedTime: new Date().toISOString(), trashed: false });
@@ -320,7 +544,7 @@ export default {
 
       // 5. Signed Family & Telegram Media Stream (`/api/media/telegram/:itemId` & `/api/media/family/:itemId`)
       const tgMediaMatch = path.match(/^\/api\/media\/(?:telegram|family)\/([^/]+)$/);
-      if (tgMediaMatch && req.method === "GET") {
+      if (tgMediaMatch && (req.method === "GET" || req.method === "HEAD")) {
         const itemId = decodeURIComponent(tgMediaMatch[1]);
         const item = await env.DB.prepare(
           `SELECT family_id, source_mode, drive_file_id, telegram_file_id, mime_type
@@ -345,7 +569,23 @@ export default {
         }
 
         if (item.drive_file_id) {
-          return proxyGoogleDriveBytes(item.drive_file_id, req, env);
+          const oauthToken = await getValidFamilyDriveAccessToken(env.DB, env, item.family_id);
+          return proxyGoogleDriveBytes(
+            item.drive_file_id,
+            req,
+            env,
+            oauthToken
+              ? [
+                  {
+                    accessToken: oauthToken,
+                    refresh: () =>
+                      getValidFamilyDriveAccessToken(env.DB, env, item.family_id, {
+                        forceRefresh: true,
+                      }),
+                  },
+                ]
+              : [],
+          );
         }
         if (item.telegram_file_id) {
           const dl = await downloadTelegramFile(env.TELEGRAM_BOT_TOKEN, item.telegram_file_id, {
@@ -383,6 +623,112 @@ export default {
         return errJson(404, "EMPTY_MEDIA", "لا يوجد مصدر وسائط لهذا العنصر.");
       }
 
+      // 5B. Google Drive OAuth 2.0 Callback (`GET /api/drive/oauth/callback`)
+      if (path === "/api/drive/oauth/callback" && req.method === "GET") {
+        const oauthErr = url.searchParams.get("error")?.trim();
+        const stateParam = url.searchParams.get("state")?.trim() ?? "";
+        if (oauthErr) {
+          if (stateParam) {
+            await consumeOAuthState(env.DB, stateParam).catch(() => {});
+          }
+          return htmlPage(
+            "تعذر ربط جوجل درايف",
+            `<span class="badge is-err">تم إلغاء الربط</span>
+             <h1>لم يكتمل ربط حساب جوجل درايف</h1>
+             <p>أعاد مزوّد الخدمة الرمز: ${escapeHtml(oauthErr)}</p>
+             <a class="btn" href="/parent/">العودة إلى بوابة ولي الأمر</a>`,
+            400,
+          );
+        }
+
+        const codeParam = url.searchParams.get("code")?.trim() ?? "";
+        if (!stateParam || !codeParam) {
+          return htmlPage(
+            "طلب تفويض غير مكتمل",
+            `<span class="badge is-err">بيانات ناقصة</span>
+             <h1>رابط التفويض غير مكتمل</h1>
+             <p>يرجى إعادة بدء خطوة ربط جوجل درايف من بوابة ولي الأمر.</p>
+             <a class="btn" href="/parent/">العودة إلى بوابة ولي الأمر</a>`,
+            400,
+          );
+        }
+
+        const stateCheck = await consumeOAuthState(env.DB, stateParam);
+        if (!stateCheck.ok) {
+          const reasonMsg =
+            stateCheck.reason === "expired"
+              ? "انتهت صلاحية جلسة الربط (١٠ دقائق). يرجى إعادة المحاولة."
+              : "رمز التحقق غير صالح أو تم استخدامه مسبقاً.";
+          return htmlPage(
+            "انتهت صلاحية التفويض",
+            `<span class="badge is-err">رابط غير صالح</span>
+             <h1>تعذر التحقق من طلب الربط</h1>
+             <p>${escapeHtml(reasonMsg)}</p>
+             <a class="btn" href="/parent/">العودة إلى بوابة ولي الأمر</a>`,
+            400,
+          );
+        }
+
+        if (!isGoogleOAuthConfigured(env)) {
+          return htmlPage(
+            "الخدمة غير مهيأة",
+            `<span class="badge is-err">إعدادات غير مكتملة</span>
+             <h1>ربط جوجل درايف غير مفعّل على الخادم</h1>
+             <p>يرجى استخدام مزامنة رابط المجلد العام أو التواصل مع مشرف المنصة.</p>
+             <a class="btn" href="/parent/">العودة إلى بوابة ولي الأمر</a>`,
+            503,
+          );
+        }
+
+        try {
+          const redirectUri = `${appOrigin}/api/drive/oauth/callback`;
+          const tokens = await exchangeGoogleOAuthCode(env, codeParam, redirectUri);
+          await provisionHadaiqDriveFolders(tokens.accessToken, {
+            db: env.DB,
+            familyId: stateCheck.familyId,
+          });
+          const googleEmail = await fetchGoogleDriveUserEmail(tokens.accessToken);
+          await saveFamilyDriveAuth(env.DB, stateCheck.familyId, {
+            googleEmail,
+            accessToken: tokens.accessToken,
+            refreshToken: tokens.refreshToken,
+            expiresAt: tokens.expiresAt,
+          });
+
+          const emailLine = googleEmail
+            ? `<p>الحساب المربوط: <strong>${escapeHtml(googleEmail)}</strong></p>`
+            : "";
+
+          return htmlPage(
+            "تم ربط جوجل درايف بنجاح",
+            `<span class="badge">اكتمل الربط بنجاح</span>
+             <h1>تم ربط حساب جوجل درايف وإنشاء مجلدات حدائق تلقائياً!</h1>
+             ${emailLine}
+             <ul>
+               <li>المجلد الرئيسي: <strong>${escapeHtml(HADAIQ_DRIVE_FOLDER_NAMES.root)}</strong></li>
+               <li>مجلد المرئيات: ${escapeHtml(HADAIQ_DRIVE_FOLDER_NAMES.videos)}</li>
+               <li>مجلد القصص والكتب: ${escapeHtml(HADAIQ_DRIVE_FOLDER_NAMES.stories)}</li>
+               <li>مجلد الألعاب: ${escapeHtml(HADAIQ_DRIVE_FOLDER_NAMES.games)}</li>
+             </ul>
+             <p>يمكنك إغلاق هذه النافذة الآن والعودة إلى بوابة ولي الأمر.</p>
+             <a id="hadaiq-return-btn" class="btn" href="/parent/">العودة إلى حدائق</a>`,
+            200,
+            { enablePopupClose: true },
+          );
+        } catch (oauthFlowErr) {
+          const msg =
+            oauthFlowErr instanceof Error ? oauthFlowErr.message : String(oauthFlowErr);
+          return htmlPage(
+            "خطأ أثناء ربط جوجل درايف",
+            `<span class="badge is-err">تعذر الإكمال</span>
+             <h1>حدث خطأ أثناء إتمام ربط جوجل درايف</h1>
+             <p>${escapeHtml(msg)}</p>
+             <a class="btn" href="/parent/">العودة إلى بوابة ولي الأمر</a>`,
+            502,
+          );
+        }
+      }
+
       // 6. Parent Control Mini App REST API (`/api/parent/*`)
       if (path.startsWith("/api/parent/")) {
         const parentOrErr = await authenticateParent(req, env);
@@ -391,7 +737,7 @@ export default {
 
         // GET /api/parent/bootstrap
         if (path === "/api/parent/bootstrap" && req.method === "GET") {
-          const [famRow, children, channels, storeRes, itemsRes] = await Promise.all([
+          const [famRow, children, channels, storeRes, itemsRes, driveOAuthStatus] = await Promise.all([
             env.DB.prepare("SELECT * FROM families WHERE id = ? LIMIT 1")
               .bind(parent.familyId)
               .first<any>(),
@@ -407,10 +753,18 @@ export default {
             )
               .bind(parent.familyId)
               .all<any>(),
+            getFamilyDriveOAuthStatus(env.DB, env, parent.familyId),
           ]);
 
           return json({
             ok: true,
+            isPlatformOwner: isPlatformOwner(parent.telegramUserId, env),
+            driveOAuth: {
+              configured: driveOAuthStatus.configured,
+              connected: driveOAuthStatus.connected,
+              googleEmail: driveOAuthStatus.googleEmail,
+              folders: driveOAuthStatus.folders,
+            },
             family: {
               id: parent.familyId,
               title: famRow?.title ?? parent.familyTitle,
@@ -713,22 +1067,85 @@ export default {
           return json(imported);
         }
 
+        // GET /api/parent/drive/oauth/status
+        if (path === "/api/parent/drive/oauth/status" && req.method === "GET") {
+          const status = await getFamilyDriveOAuthStatus(env.DB, env, parent.familyId);
+          return json(status);
+        }
+
+        // GET /api/parent/drive/oauth/start
+        if (path === "/api/parent/drive/oauth/start" && req.method === "GET") {
+          if (!isGoogleOAuthConfigured(env)) {
+            return json({
+              ok: false,
+              configured: false,
+              message:
+                "لم يتم تفعيل ربط جوجل درايف على الخادم بعد؛ يمكنك لصق رابط المجلد العام يدوياً.",
+            });
+          }
+          const { stateToken } = await createOAuthState(env.DB, parent.familyId, 600);
+          const redirectUri = `${appOrigin}/api/drive/oauth/callback`;
+          const authUrl = buildGoogleOAuthStartUrl(env, redirectUri, stateToken);
+          return json({
+            ok: true,
+            configured: true,
+            authUrl,
+          });
+        }
+
+        // POST /api/parent/drive/oauth/disconnect
+        if (path === "/api/parent/drive/oauth/disconnect" && req.method === "POST") {
+          await disconnectFamilyDriveAuth(env.DB, parent.familyId);
+          return json({ ok: true, connected: false });
+        }
+
         // POST /api/parent/drive-sync
         if (path === "/api/parent/drive-sync" && req.method === "POST") {
           const body = (await req.json().catch(() => ({}))) as any;
-          const parsed = parseGoogleDriveIdFromInput(String(body.driveUrlOrId ?? ""));
-          if (!parsed) {
-            return errJson(400, "INVALID_DRIVE_LINK", "يرجى لصق رابط مجلد جوجل درايف صحيح.");
-          }
           const roleRaw = String(body.role ?? "ROOT").toUpperCase();
           const role =
             roleRaw === "VIDEOS" || roleRaw === "STORIES" || roleRaw === "GAMES" ? roleRaw : "ROOT";
+          const rawInput = typeof body.driveUrlOrId === "string" ? body.driveUrlOrId.trim() : "";
+          let targetFolderId: string | null = null;
+          if (rawInput) {
+            const parsed = parseGoogleDriveIdFromInput(rawInput);
+            if (!parsed) {
+              return errJson(400, "INVALID_DRIVE_LINK", "يرجى لصق رابط مجلد جوجل درايف صحيح.");
+            }
+            targetFolderId = parsed.id;
+          } else {
+            const famFolders = await env.DB
+              .prepare(
+                `SELECT drive_root_folder_id, drive_videos_folder_id,
+                        drive_stories_folder_id, drive_games_folder_id
+                 FROM families WHERE id = ?1 LIMIT 1`,
+              )
+              .bind(parent.familyId)
+              .first<{
+                drive_root_folder_id: string | null;
+                drive_videos_folder_id: string | null;
+                drive_stories_folder_id: string | null;
+                drive_games_folder_id: string | null;
+              }>();
+            const savedFolderMap = {
+              ROOT: famFolders?.drive_root_folder_id,
+              VIDEOS: famFolders?.drive_videos_folder_id,
+              STORIES: famFolders?.drive_stories_folder_id,
+              GAMES: famFolders?.drive_games_folder_id,
+            } as const;
+            targetFolderId = savedFolderMap[role] ?? null;
+          }
+          if (!targetFolderId) {
+            return errJson(400, "INVALID_DRIVE_LINK", "يرجى لصق رابط مجلد جوجل درايف صحيح.");
+          }
+          const oauthAccessToken = await getValidFamilyDriveAccessToken(env.DB, env, parent.familyId);
           const syncRes = await syncFamilyDriveFolder(
             env.DB,
             parent.familyId,
-            parsed.id,
+            targetFolderId,
             role,
             env.GOOGLE_DRIVE_API_KEY,
+            oauthAccessToken,
           );
           return json({
             ok: true,
@@ -787,7 +1204,7 @@ export default {
       if (path === "/api/admin/setup-bot" && req.method === "POST") {
         const parentOrErr = await authenticateParent(req, env);
         if (parentOrErr instanceof Response) return parentOrErr;
-        if (String(parentOrErr.telegramUserId) !== String(env.PLATFORM_OWNER_TELEGRAM_ID)) {
+        if (!isPlatformOwner(parentOrErr.telegramUserId, env)) {
           return errJson(403, "OWNER_ONLY", "هذا الإجراء مخصص لمالك المنصة فقط.");
         }
         const wh = await tgCall(env.TELEGRAM_BOT_TOKEN, "setWebhook", {
@@ -817,6 +1234,53 @@ export default {
           env,
           String(body.shareId ?? ""),
           Boolean(body.approve),
+        );
+        return json(res);
+      }
+
+      // 7C. Owner Content Studio (`GET /api/admin/store/items`, `POST /api/admin/store/upsert`, `POST /api/admin/store/toggle`)
+      if (path === "/api/admin/store/items" && req.method === "GET") {
+        const parentOrErr = await authenticateParent(req, env);
+        if (parentOrErr instanceof Response) return parentOrErr;
+        if (!isPlatformOwner(parentOrErr.telegramUserId, env)) {
+          return errJson(403, "OWNER_ONLY", "هذا الإجراء مخصص لمالك المنصة فقط.");
+        }
+        const items = await listAllOfficialStoreItemsForOwner(parentOrErr.telegramUserId, env);
+        return json({ ok: true, items });
+      }
+
+      if (path === "/api/admin/store/upsert" && req.method === "POST") {
+        const parentOrErr = await authenticateParent(req, env);
+        if (parentOrErr instanceof Response) return parentOrErr;
+        if (!isPlatformOwner(parentOrErr.telegramUserId, env)) {
+          return errJson(403, "OWNER_ONLY", "هذا الإجراء مخصص لمالك المنصة فقط.");
+        }
+        const body = (await req.json().catch(() => ({}))) as any;
+        const res = await upsertOfficialStoreItemForOwner(parentOrErr.telegramUserId, env, body);
+        return json(res);
+      }
+
+      if (path === "/api/admin/store/toggle" && req.method === "POST") {
+        const parentOrErr = await authenticateParent(req, env);
+        if (parentOrErr instanceof Response) return parentOrErr;
+        if (!isPlatformOwner(parentOrErr.telegramUserId, env)) {
+          return errJson(403, "OWNER_ONLY", "هذا الإجراء مخصص لمالك المنصة فقط.");
+        }
+        const body = (await req.json().catch(() => ({}))) as any;
+        const rawPub = body.isPublished !== undefined ? body.isPublished : body.is_published;
+        if (rawPub === undefined || rawPub === null) {
+          return errJson(400, "BAD_REQUEST", "حالة النشر مطلوبة.");
+        }
+        const isPublished =
+          rawPub === true ||
+          rawPub === 1 ||
+          String(rawPub).toLowerCase() === "true" ||
+          String(rawPub) === "1";
+        const res = await toggleOfficialStorePublishForOwner(
+          parentOrErr.telegramUserId,
+          env,
+          String(body.itemId ?? body.id ?? ""),
+          isPublished,
         );
         return json(res);
       }

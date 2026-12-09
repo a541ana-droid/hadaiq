@@ -207,3 +207,23 @@ CREATE TABLE IF NOT EXISTS family_share_packs (
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_family_share_packs_creator ON family_share_packs(creator_family_id, created_at DESC);
+
+-- 15. FAMILY_DRIVE_AUTH (Per-family Google OAuth 2.0 tokens with drive.file scope)
+CREATE TABLE IF NOT EXISTS family_drive_auth (
+  family_id TEXT PRIMARY KEY REFERENCES families(id) ON DELETE CASCADE,
+  google_email TEXT,
+  access_token TEXT,
+  refresh_token TEXT,
+  expires_at TEXT,
+  updated_at TEXT NOT NULL
+) STRICT;
+
+-- 16. OAUTH_STATES (Ephemeral 10-minute single-use CSRF state tokens for Google OAuth callbacks)
+CREATE TABLE IF NOT EXISTS oauth_states (
+  state_token TEXT PRIMARY KEY,
+  family_id TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_oauth_states_expires ON oauth_states(expires_at);

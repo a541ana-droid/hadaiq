@@ -99,7 +99,7 @@ const STORE_GATES: ReadonlyArray<{
   { key: "vid", label: "القنوات والمقاطع", kinds: ["VIDEO_CHANNEL", "VIDEO"] },
   { key: "sto", label: "الكتب والقصص", kinds: ["STORY"] },
   { key: "gam", label: "الألعاب", kinds: ["GAME"] },
-  { key: "tsk", label: "باقات المهام", kinds: ["TASK_PACK"] },
+  { key: "tsk", label: "مجموعات المهام", kinds: ["TASK_PACK"] },
 ];
 
 function isStoreGateKey(raw: string): raw is StoreGateKey {
@@ -123,7 +123,7 @@ function packKindArabicLabel(kind: StoreItemKind | "CHANNEL_LOGO"): string {
   if (kind === "STORY") return "كتاب وقصة";
   if (kind === "GAME") return "لعبة تفاعلية";
   if (kind === "CHANNEL_LOGO") return "شعار قناة";
-  return "باقة مهام";
+  return "مجموعة مهام";
 }
 
 function shareStatusArabicLabel(status: FamilySharePack["reviewStatus"]): string {
@@ -525,7 +525,7 @@ function buildWelcomeHomeMarkup(
       callback_data: fitCallbackData("menu:store"),
     },
     {
-      text: "مشاركة عائلية",
+      text: "شارك مع أهل أو أصدقاء بكود",
       callback_data: fitCallbackData("menu:share"),
     },
   ]);
@@ -851,7 +851,7 @@ async function buildStoreGatesHomeView(
 
   rows.push([
     {
-      text: "مشاركة عائلية (HDQ)",
+      text: "شارك مع أهل أو أصدقاء بكود (HDQ)",
       callback_data: fitCallbackData("menu:share"),
     },
   ]);
@@ -977,7 +977,7 @@ async function buildStoreGateItemsView(
       callback_data: fitCallbackData(`stv:${selectedChild.id}`),
     },
     {
-      text: "مشاركة عائلية",
+      text: "شارك مع أهل أو أصدقاء بكود",
       callback_data: fitCallbackData("menu:share"),
     },
   ]);
@@ -1015,19 +1015,19 @@ async function buildShareHomeView(
       : "";
 
   const text =
-    `<b>مشاركة عائلية (مجموعات الأهل)</b>\n\n` +
-    `يمكنك إنشاء رمز مشاركة عائلي (<code>HDQ-XXXX</code>) لقنواتك أو قصصك أو ألعابك أو باقة مهام أطفالك وإرساله عبر واتساب أو تليجرام.\n` +
-    `وللاستيراد من عائلة أخرى، <b>أرسل رمز المشاركة هنا مباشرة في المحادثة</b> (مثال: <code>HDQ-A7K9</code>).${packLines}`;
+    `<b>مشاركة عائلية — شارك مع أهل أو أصدقاء بكود</b>\n\n` +
+    `يمكنك إنشاء كود مشاركة (<code>HDQ-XXXX</code>) لقنواتك أو قصصك أو ألعابك أو مجموعة مهام أطفالك وإرساله عبر واتساب أو تليجرام.\n` +
+    `وللاستيراد من عائلة أخرى، <b>أرسل كود المشاركة هنا مباشرة في المحادثة</b> (مثال: <code>HDQ-A7K9</code>).${packLines}`;
 
   const rows: TelegramInlineKeyboardButton[][] = [
     [
       {
-        text: "إنشاء رمز لقناة أو محتوى",
+        text: "إنشاء كود لقناة أو محتوى",
         callback_data: fitCallbackData("shnew:media"),
         style: "primary",
       },
       {
-        text: "إنشاء رمز لباقة مهام",
+        text: "إنشاء كود لمجموعة مهام",
         callback_data: fitCallbackData("shnew:tasks"),
       },
     ],
@@ -1226,10 +1226,10 @@ function buildDriveGuideMessage(appOrigin: string): {
   reply_markup: TelegramInlineKeyboardMarkup;
 } {
   const text =
-    `<b>ربط مجلد جوجل درايف المجاني (١٥ جيجابايت)</b>\n\n` +
-    `١. أنشئ مجلداً في جوجل درايف واجعل مشاركته: <b>«أي شخص لديه الرابط · مشاهد»</b>.\n` +
-    `٢. ضع داخله مقاطع الفيديو أو قصص PDF أو مجلدات القنوات.\n` +
-    `٣. <b>انسخ رابط المجلد وأرسله هنا مباشرة</b> ليُربط بمكتبة العائلة.`;
+    `<b>مساحة كبيرة مجانية للمقاطع والكتب (١٥ جيجابايت)</b>\n\n` +
+    `• <b>أسهل طريقة (بضغطة واحدة):</b> افتح «بوابة ولي الأمر» بالأسفل واربط حساب جوجل درايف بضغطة واحدة؛ سيُجهّز مجلد العائلة تلقائياً دون أي خطوات معقّدة.\n` +
+    `• <b>للمقاطع الكبيرة (حتى ٥٠٠ ميجابايت):</b> ارفع الفيديو في مجلد جوجل درايف العائلي ليعمل بسلاسة على جهاز طفلك بلا حدود.\n` +
+    `• وإذا كان لديك رابط مجلد أو ملف جاهز، يمكنك إرساله هنا مباشرة في المحادثة.`;
 
   const rows: TelegramInlineKeyboardButton[][] = [];
   const driveBtn = safeWebAppButton(
@@ -1289,7 +1289,7 @@ async function handleIncomingMessage(
       const welcomeText =
         `<b>أهلاً بك في «حدائق»</b>\n\n` +
         `${familyInfo.isNew ? "أصبحت مساحة" : "مرحباً بعودتك إلى مساحة"} <b>${escapeHtml(familyInfo.familyTitle)}</b> جاهزة لـ <b>«${escapeHtml(firstChildName)}»</b>.\n` +
-        `أرسل هنا مقطعاً أو قصة PDF أو صورة أو رابط جوجل درايف أو رمز الربط أو رمز مشاركة عائلية (<code>HDQ-XXXX</code>)، أو افتح بوابة ولي الأمر للتحكم الكامل.` +
+        `أرسل هنا مقطعاً أو كتاب PDF أو صورة أو رمز الربط أو كود مشاركة مع الأهل والأصدقاء (<code>HDQ-XXXX</code>)، أو افتح بوابة ولي الأمر للتحكم الكامل وربط جوجل درايف بضغطة واحدة للمقاطع الكبيرة (حتى ٥٠٠ ميجابايت — ١٥ جيجا مجانية).` +
         kidInstallLine;
 
       await sendMessage(env, chatId, welcomeText, {
@@ -1431,8 +1431,8 @@ async function handleIncomingMessage(
       `<b>دليل الاستخدام السريع في «حدائق»</b>\n\n` +
         `أرسل مباشرةً في المحادثة أياً مما يلي:\n` +
         `• <b>رمز من ٦ أرقام:</b> لربط جهاز طفلك فوراً.\n` +
-        `• <b>رمز مشاركة عائلية (HDQ-XXXX):</b> لمعاينة وتثبيت حزم الأهل والأصدقاء.\n` +
-        `• <b>رابط جوجل درايف:</b> لربط مجلد مقاطع أو قصص أو ألعاب (١٥ جيجا مجانية).\n` +
+        `• <b>شارك مع أهل أو أصدقاء بكود (HDQ-XXXX):</b> لمعاينة وتثبيت مجموعات الأهل والأصدقاء.\n` +
+        `• <b>للمقاطع الكبيرة (حتى ٥٠٠ ميجابايت):</b> اربط جوجل درايف بضغطة واحدة من بوابة ولي الأمر (١٥ جيجا مجانية) أو أرسل رابط المجلد هنا ليعمل بسلاسة على جهاز طفلك بلا حدود.\n` +
         `• <b>مقطع فيديو:</b> لإضافته إلى القناة التي تختارها في المسرح.\n` +
         `• <b>ملف PDF:</b> لإضافته كقصة أو كتاب مصور في قسم القراءة والحكايات.\n` +
         `• <b>ملف لعبة خفيفة:</b> لإضافته إلى ركن الألعاب.\n` +
@@ -1556,7 +1556,7 @@ async function handleIncomingMessage(
 
     const sizeNotice =
       byteSize > 20 * 1024 * 1024
-        ? `\n\n<i>ملاحظة: حجم المقطع يتجاوز ٢٠ ميجابايت، لذا يُنصح برفع المقاطع الطويلة في مجلد جوجل درايف المجاني (١٥ جيجا) لضمان التشغيل السلس.</i>`
+        ? `\n\n<i>ملاحظة: للمقاطع الكبيرة (حتى ٥٠٠ ميجابايت)، ارفعها إلى مجلد جوجل درايف العائلي المرتبط بضغطة واحدة من بوابة ولي الأمر (١٥ جيجا مجانية) لتعمل بسلاسة على جهاز طفلك بلا حدود.</i>`
         : "";
 
     await sendMessage(
@@ -2456,11 +2456,11 @@ async function handleCallbackQuery(
         }
         const pack = await createFamilySharePack(env.DB, familyId, actorName, {
           packKind: "TASK_PACK",
-          title: `باقة مهام ${ch.name}`,
+          title: `مجموعة مهام ${ch.name}`,
           category: "مهام يومية",
           payload: {
             tasks: ch.tasks,
-            description: `باقة مهام يومية من عائلة ${familyInfo.familyTitle}`,
+            description: `مجموعة مهام يومية من عائلة ${familyInfo.familyTitle}`,
           },
         });
         await answerCallbackQuery(env, cb.id, `تم إنشاء الرمز ${pack.shareCode}`);
@@ -2492,12 +2492,12 @@ async function handleCallbackQuery(
           callback_data: fitCallbackData("menu:share"),
         },
       ]);
-      if (messageId) {
+        if (messageId) {
         await editMessageText(
           env,
           chatId,
           messageId,
-          `اختر الطفل الذي تريد مشاركة باقة مهامه اليومية:`,
+          `اختر الطفل الذي تريد مشاركة مجموعة مهامه اليومية:`,
           { reply_markup: { inline_keyboard: rows } }
         );
       }
@@ -2520,7 +2520,7 @@ async function handleCallbackQuery(
         const emptyRows: TelegramInlineKeyboardButton[][] = [
           [
             {
-              text: "إنشاء رمز لباقة مهام",
+              text: "إنشاء كود لمجموعة مهام",
               callback_data: fitCallbackData("shnew:tasks"),
             },
           ],
@@ -2533,7 +2533,7 @@ async function handleCallbackQuery(
         ];
         const emptyText =
           `<b>لا توجد قنوات أو مواد عائلية مخصصة بعد</b>\n\n` +
-          `أرسل أي مقطع فيديو أو قصة PDF أو لعبة أو رابط جوجل درايف في المحادثة أولاً لتتمكن من مشاركتها برمز عائلي، أو أنشئ رمزاً لباقة المهام اليومية.`;
+          `أرسل أي مقطع فيديو أو كتاب PDF أو لعبة أو رابط جوجل درايف في المحادثة أولاً لتتمكن من مشاركتها بكود مع الأهل والأصدقاء، أو أنشئ كوداً لمجموعة المهام اليومية.`;
         if (messageId) {
           await editMessageText(env, chatId, messageId, emptyText, {
             reply_markup: { inline_keyboard: emptyRows },
@@ -2595,11 +2595,11 @@ async function handleCallbackQuery(
         }
         pack = await createFamilySharePack(env.DB, familyId, actorName, {
           packKind: "TASK_PACK",
-          title: `باقة مهام ${child.name}`,
+          title: `مجموعة مهام ${child.name}`,
           category: "مهام يومية",
           payload: {
             tasks: child.tasks,
-            description: `باقة مهام يومية من عائلة ${familyInfo.familyTitle}`,
+            description: `مجموعة مهام يومية من عائلة ${familyInfo.familyTitle}`,
           },
         });
       } else if (kindFlag === "c") {
@@ -3260,7 +3260,7 @@ async function handleCallbackQuery(
             env,
             chatId,
             messageId,
-            `حُفظ معرّف المجلد، لكن تعذّر قراءة الملفات بداخله حالياً. تأكد من ضبط مشاركة المجلد في جوجل درايف على «أي شخص لديه الرابط · مشاهد» ثم أعد المحاولة.`,
+            `حُفظ المجلد، لكن تعذّرت قراءة ملفاته حالياً. إن كنت نسخت الرابط يدوياً فتأكد من إتاحة العرض بالرابط، أو اربط جوجل درايف بضغطة واحدة من بوابة ولي الأمر ثم أعد المحاولة.`,
             { ...(retryFooter ? { reply_markup: retryFooter } : {}) }
           );
         }

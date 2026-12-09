@@ -31,6 +31,7 @@ import {
   importFamilySharePack,
   installStoreItem,
   linkKidDeviceByCode,
+  listAllOfficialStoreItemsForOwner,
   listFamilyChildren,
   listFamilySharePacks,
   listPendingShareSubmissions,
@@ -40,9 +41,11 @@ import {
   sanitizeSharePayload,
   setChildItemPermission,
   submitSharePackForOfficialReview,
+  toggleOfficialStorePublishForOwner,
   uninstallStoreItem,
   unlinkKidDevice,
   updateChildProfile,
+  upsertOfficialStoreItemForOwner,
 } from "../src/core/family-service";
 import { ensureOfficialStoreSeeded } from "../src/core/store-seed";
 import {
@@ -50,6 +53,15 @@ import {
   parseGoogleDriveIdFromInput,
   syncFamilyDriveFolder,
 } from "../src/drive/connector";
+import {
+  HADAIQ_DRIVE_FOLDER_NAMES,
+  buildGoogleOAuthStartUrl,
+  exchangeGoogleOAuthCode,
+  getValidFamilyDriveAccessToken,
+  isGoogleOAuthConfigured,
+  provisionHadaiqDriveFolders,
+  refreshGoogleAccessToken,
+} from "../src/drive/oauth";
 
 const SCHEMA_SQL = readFileSync(
   join(import.meta.dir, "..", "db", "schema.sql"),
@@ -57,6 +69,10 @@ const SCHEMA_SQL = readFileSync(
 );
 const MIGRATION_0002_SQL = readFileSync(
   join(import.meta.dir, "..", "db", "0002_store_packs_and_sharing.sql"),
+  "utf8"
+);
+const MIGRATION_0003_SQL = readFileSync(
+  join(import.meta.dir, "..", "db", "0003_oauth_and_owner_studio.sql"),
   "utf8"
 );
 
@@ -298,7 +314,7 @@ describe("Hadaiq Backend Core, Multi-Family ACL & Android-Compatible Kid RPC", (
     expect(rows.every((r) => r.is_official === 1)).toBe(true);
 
     const azkarPack = rows.find((r) => r.id === "pack_tasks_azkar")!;
-    expect(azkarPack.title).toBe("باقة الأذكار والعبادات اليومية");
+    expect(azkarPack.title).toBe("مجموعة الأذكار والعبادات اليومية");
     expect(azkarPack.category).toBe("قيم وعبادات");
     expect(azkarPack.age_range).toBe("٤–١٦ سنة");
     const azkarTasks = JSON.parse(azkarPack.payload_json).tasks;
@@ -310,12 +326,12 @@ describe("Hadaiq Backend Core, Multi-Family ACL & Android-Compatible Kid RPC", (
     expect(azkarTasks[0]).toHaveProperty("days");
 
     const routinePack = rows.find((r) => r.id === "pack_tasks_routine")!;
-    expect(routinePack.title).toBe("باقة التنظيم والاعتماد على النفس");
+    expect(routinePack.title).toBe("مجموعة التنظيم والاعتماد على النفس");
     expect(routinePack.category).toBe("مهارات حياتية");
     expect(routinePack.age_range).toBe("٦–١٤ سنة");
 
     const knowledgePack = rows.find((r) => r.id === "pack_tasks_knowledge")!;
-    expect(knowledgePack.title).toBe("باقة القراءة والتعلم الذاتي");
+    expect(knowledgePack.title).toBe("مجموعة القراءة والتعلم الذاتي");
     expect(knowledgePack.category).toBe("علم ومعرفة");
     expect(knowledgePack.age_range).toBe("٨–١٦ سنة");
 
@@ -1469,5 +1485,1125 @@ describe("Hadaiq Backend Core, Multi-Family ACL & Android-Compatible Kid RPC", (
     expect(otherPreview.status).toBe(200);
     expect(otherPreview.data.pack.creatorFamilyId).toBeUndefined();
     expect("creatorFamilyId" in otherPreview.data.pack).toBe(false);
+  });
+
+  test("13. Google Drive OAuth 2.0 status, unconfigured fallback, single-use oauth_states, auto-folder provisioning, refresh & disconnect", async () => {
+    // Verify idempotent migration 0003 on legacy schema without OAuth tables
+    const LEGACY_PRE_0003 = SCHEMA_SQL.replace(/-- 15\. FAMILY_DRIVE_AUTH[\s\S]*$/m, "");
+    const migDb = createInMemoryD1(LEGACY_PRE_0003);
+    migDb.raw.exec(MIGRATION_0003_SQL);
+    migDb.raw.exec(MIGRATION_0003_SQL);
+    const oauthTables = migDb.raw
+      .query(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('family_drive_auth', 'oauth_states') ORDER BY name ASC"
+      )
+      .all() as Array<{ name: string }>;
+    expect(oauthTables.map((t) => t.name)).toEqual(["family_drive_auth", "oauth_states"]);
+
+    expect(isGoogleOAuthConfigured({})).toBe(false);
+    expect(isGoogleOAuthConfigured({ GOOGLE_OAUTH_CLIENT_ID: "id-only" })).toBe(false);
+    expect(
+      isGoogleOAuthConfigured({
+        GOOGLE_OAUTH_CLIENT_ID: "  ",
+        GOOGLE_OAUTH_CLIENT_SECRET: "sec",
+      })
+    ).toBe(false);
+    expect(
+      isGoogleOAuthConfigured({
+        GOOGLE_OAUTH_CLIENT_ID: "cid_123",
+        GOOGLE_OAUTH_CLIENT_SECRET: "csec_456",
+      })
+    ).toBe(true);
+
+    const startUrlDirect = new URL(
+      buildGoogleOAuthStartUrl(
+        { GOOGLE_OAUTH_CLIENT_ID: "cid_123", GOOGLE_OAUTH_CLIENT_SECRET: "csec_456" },
+        "https://hadaiq.example/api/drive/oauth/callback",
+        "state_abc"
+      )
+    );
+    expect(startUrlDirect.origin + startUrlDirect.pathname).toBe(
+      "https://accounts.google.com/o/oauth2/v2/auth"
+    );
+    expect(startUrlDirect.searchParams.get("scope")).toBe(
+      "https://www.googleapis.com/auth/drive.file"
+    );
+    expect(startUrlDirect.searchParams.get("access_type")).toBe("offline");
+    expect(startUrlDirect.searchParams.get("prompt")).toBe("consent");
+    expect(startUrlDirect.searchParams.get("state")).toBe("state_abc");
+
+    const { db, raw } = createInMemoryD1();
+    const botToken = "999111222:SYNTHETIC_HADAIQ_OAUTH_TEST";
+    const signInit = (userId: number, firstName: string) => {
+      const authDate = Math.floor(Date.now() / 1000);
+      const user = JSON.stringify({ id: userId, first_name: firstName });
+      const secret = createHmac("sha256", "WebAppData").update(botToken).digest();
+      const hash = createHmac("sha256", secret)
+        .update(`auth_date=${authDate}\nuser=${user}`)
+        .digest("hex");
+      return `auth_date=${authDate}&user=${encodeURIComponent(user)}&hash=${hash}`;
+    };
+
+    const makeEnv = (configured: boolean): Env => ({
+      DB: db,
+      AI: { async run() { return { response: "{}" }; } } as any,
+      ASSETS: { async fetch() { return new Response("Not Found", { status: 404 }); } } as any,
+      BOT_USERNAME: "hadaiq_home_bot",
+      PLATFORM_OWNER_TELEGRAM_ID: "5538711083",
+      OFFICIAL_STORE_VIDEOS_FOLDER_ID: TEST_ENV.OFFICIAL_STORE_VIDEOS_FOLDER_ID,
+      OFFICIAL_STORE_INDEX_FOLDER_ID: "1IdxFolder0001",
+      TELEGRAM_BOT_TOKEN: botToken,
+      TELEGRAM_WEBHOOK_SECRET: "wh_secret_123",
+      ...(configured
+        ? {
+            GOOGLE_OAUTH_CLIENT_ID: "google_client_id_test",
+            GOOGLE_OAUTH_CLIENT_SECRET: "google_client_secret_test",
+          }
+        : {}),
+    });
+
+    const parentInit = signInit(31001, "أبو معاذ");
+
+    const callHttp = async (
+      path: string,
+      method = "GET",
+      configured = true,
+      initData?: string
+    ): Promise<{ status: number; contentType: string; body: any }> => {
+      const res = await worker.fetch(
+        new Request(`https://hadaiq.example${path}`, {
+          method,
+          headers: {
+            ...(initData ? { "X-Telegram-Init-Data": initData } : {}),
+          },
+        }),
+        makeEnv(configured),
+        { waitUntil() {}, passThroughOnException() {} } as any
+      );
+      const contentType = res.headers.get("content-type") || "";
+      const body: any = contentType.includes("application/json")
+        ? await res.json()
+        : await res.text();
+      return { status: res.status, contentType, body };
+    };
+
+    // 1. Unconfigured OAuth graceful handling & bootstrap driveOAuth exposure
+    const bootUnconf = await callHttp("/api/parent/bootstrap", "GET", false, parentInit);
+    expect(bootUnconf.status).toBe(200);
+    expect(bootUnconf.body.driveOAuth).toEqual({
+      configured: false,
+      connected: false,
+      googleEmail: null,
+      folders: { root: null, videos: null, stories: null, games: null },
+    });
+
+    const statusUnconf = await callHttp("/api/parent/drive/oauth/status", "GET", false, parentInit);
+    expect(statusUnconf.status).toBe(200);
+    expect(statusUnconf.body).toEqual({
+      ok: true,
+      configured: false,
+      connected: false,
+      googleEmail: null,
+      folders: { root: null, videos: null, stories: null, games: null },
+    });
+
+    const startUnconf = await callHttp("/api/parent/drive/oauth/start", "GET", false, parentInit);
+    expect(startUnconf.status).toBe(200);
+    expect(startUnconf.body.ok).toBe(false);
+    expect(startUnconf.body.configured).toBe(false);
+    expect(typeof startUnconf.body.message).toBe("string");
+
+    // 2. Configured OAuth start mints 10-min single-use state in oauth_states
+    const startConf = await callHttp("/api/parent/drive/oauth/start", "GET", true, parentInit);
+    expect(startConf.status).toBe(200);
+    expect(startConf.body.ok).toBe(true);
+    const authUrl = new URL(startConf.body.authUrl);
+    const stateToken = authUrl.searchParams.get("state")!;
+    expect(stateToken.length).toBeGreaterThan(20);
+    expect(authUrl.searchParams.get("scope")).toBe(
+      "https://www.googleapis.com/auth/drive.file"
+    );
+
+    const stateRow = raw
+      .query("SELECT state_token, family_id, expires_at, created_at FROM oauth_states WHERE state_token = ?1")
+      .get(stateToken) as {
+      state_token: string;
+      family_id: string;
+      expires_at: string;
+      created_at: string;
+    };
+    expect(stateRow).toBeTruthy();
+    const ttlMs = Date.parse(stateRow.expires_at) - Date.parse(stateRow.created_at);
+    expect(ttlMs).toBeGreaterThanOrEqual(590_000);
+    expect(ttlMs).toBeLessThanOrEqual(610_000);
+
+    // 3. Mock Google token & Drive APIs for callback + auto-folder provisioning + refresh
+    const createdFolders: Array<{ name: string; mimeType?: string; parents?: string[] }> = [];
+    const folderIdByName: Record<string, string> = {
+      [HADAIQ_DRIVE_FOLDER_NAMES.root]: "drv_root_hadaiq_01",
+      [HADAIQ_DRIVE_FOLDER_NAMES.videos]: "drv_vid_hadaiq_02",
+      [HADAIQ_DRIVE_FOLDER_NAMES.stories]: "drv_sto_hadaiq_03",
+      [HADAIQ_DRIVE_FOLDER_NAMES.games]: "drv_gam_hadaiq_04",
+    };
+    let folderAlreadyProvisioned = false;
+    let tokenExchangeCount = 0;
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+
+      if (urlStr === "https://oauth2.googleapis.com/token") {
+        const form = new URLSearchParams(String(init?.body || ""));
+        const grantType = form.get("grant_type");
+        if (grantType === "authorization_code") {
+          tokenExchangeCount++;
+          return new Response(
+            JSON.stringify({
+              access_token: "ya29.hadaiq_initial_access",
+              refresh_token: "1//hadaiq_refresh_token",
+              expires_in: 3600,
+              token_type: "Bearer",
+              scope: "https://www.googleapis.com/auth/drive.file",
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        if (grantType === "refresh_token") {
+          return new Response(
+            JSON.stringify({
+              access_token: "ya29.hadaiq_refreshed_access",
+              expires_in: 3600,
+              token_type: "Bearer",
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+      }
+
+      if (urlStr.startsWith("https://www.googleapis.com/drive/v3/about")) {
+        return new Response(
+          JSON.stringify({ user: { emailAddress: "family.drive@example.com" } }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      if (urlStr.startsWith("https://www.googleapis.com/drive/v3/files")) {
+        const method = (init?.method || "GET").toUpperCase();
+        if (method === "GET") {
+          const parsedUrl = new URL(urlStr);
+          const q = parsedUrl.searchParams.get("q") || "";
+          if (folderAlreadyProvisioned) {
+            for (const [name, id] of Object.entries(folderIdByName)) {
+              if (q.includes(`'${name}'`)) {
+                return new Response(JSON.stringify({ files: [{ id, name }] }), {
+                  status: 200,
+                  headers: { "Content-Type": "application/json" },
+                });
+              }
+            }
+          }
+          return new Response(JSON.stringify({ files: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+
+        if (method === "POST") {
+          const reqBody = JSON.parse(String(init?.body || "{}")) as {
+            name: string;
+            mimeType?: string;
+            parents?: string[];
+          };
+          createdFolders.push(reqBody);
+          const id = folderIdByName[reqBody.name] || "drv_unknown";
+          return new Response(JSON.stringify({ id, name: reqBody.name }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+      }
+
+      throw new Error(`Unexpected outbound fetch in OAuth test: ${urlStr}`);
+    }) as typeof fetch;
+
+    try {
+      const cbRes = await callHttp(
+        `/api/drive/oauth/callback?code=google_auth_code_1&state=${encodeURIComponent(stateToken)}`,
+        "GET",
+        true
+      );
+      expect(cbRes.status).toBe(200);
+      expect(cbRes.contentType).toContain("text/html");
+      expect(cbRes.body).toContain('dir="rtl"');
+      expect(cbRes.body).toContain(
+        "تم ربط حساب جوجل درايف وإنشاء مجلدات حدائق تلقائياً!"
+      );
+      expect(cbRes.body).toContain("family.drive@example.com");
+      expect(tokenExchangeCount).toBe(1);
+
+      expect(createdFolders).toEqual([
+        { name: HADAIQ_DRIVE_FOLDER_NAMES.root, mimeType: "application/vnd.google-apps.folder" },
+        { name: HADAIQ_DRIVE_FOLDER_NAMES.videos, mimeType: "application/vnd.google-apps.folder", parents: ["drv_root_hadaiq_01"] },
+        { name: HADAIQ_DRIVE_FOLDER_NAMES.stories, mimeType: "application/vnd.google-apps.folder", parents: ["drv_root_hadaiq_01"] },
+        { name: HADAIQ_DRIVE_FOLDER_NAMES.games, mimeType: "application/vnd.google-apps.folder", parents: ["drv_root_hadaiq_01"] },
+      ]);
+
+      // Verify oauth_states consumed & family_drive_auth + families updated
+      const remainingState = raw
+        .query("SELECT state_token FROM oauth_states WHERE state_token = ?1")
+        .get(stateToken);
+      expect(remainingState).toBeNull();
+
+      const authRow = raw
+        .query("SELECT google_email, access_token, refresh_token FROM family_drive_auth WHERE family_id = ?1")
+        .get(stateRow.family_id) as {
+        google_email: string;
+        access_token: string;
+        refresh_token: string;
+      };
+      expect(authRow).toEqual({
+        google_email: "family.drive@example.com",
+        access_token: "ya29.hadaiq_initial_access",
+        refresh_token: "1//hadaiq_refresh_token",
+      });
+
+      const famRow = raw
+        .query(
+          "SELECT drive_root_folder_id, drive_videos_folder_id, drive_stories_folder_id, drive_games_folder_id FROM families WHERE id = ?1"
+        )
+        .get(stateRow.family_id) as Record<string, string>;
+      expect(famRow).toEqual({
+        drive_root_folder_id: "drv_root_hadaiq_01",
+        drive_videos_folder_id: "drv_vid_hadaiq_02",
+        drive_stories_folder_id: "drv_sto_hadaiq_03",
+        drive_games_folder_id: "drv_gam_hadaiq_04",
+      });
+
+      // Single-use state replay MUST fail with 400 without re-exchanging token
+      const replayRes = await callHttp(
+        `/api/drive/oauth/callback?code=google_auth_code_1&state=${encodeURIComponent(stateToken)}`,
+        "GET",
+        true
+      );
+      expect(replayRes.status).toBe(400);
+      expect(tokenExchangeCount).toBe(1);
+
+      // Expired oauth_state MUST fail with 400 and be purged
+      raw
+        .query(
+          "INSERT INTO oauth_states (state_token, family_id, expires_at, created_at) VALUES (?1, ?2, ?3, ?4)"
+        )
+        .run(
+          "expired_state_tok_1",
+          stateRow.family_id,
+          "2020-01-01T00:00:00.000Z",
+          "2020-01-01T00:00:00.000Z"
+        );
+      const expiredRes = await callHttp(
+        "/api/drive/oauth/callback?code=google_auth_code_1&state=expired_state_tok_1",
+        "GET",
+        true
+      );
+      expect(expiredRes.status).toBe(400);
+      expect(
+        raw.query("SELECT state_token FROM oauth_states WHERE state_token = 'expired_state_tok_1'").get()
+      ).toBeNull();
+
+      // Bootstrap also reports connected driveOAuth state
+      const bootConnected = await callHttp("/api/parent/bootstrap", "GET", true, parentInit);
+      expect(bootConnected.status).toBe(200);
+      expect(bootConnected.body.driveOAuth).toEqual({
+        configured: true,
+        connected: true,
+        googleEmail: "family.drive@example.com",
+        folders: {
+          root: "drv_root_hadaiq_01",
+          videos: "drv_vid_hadaiq_02",
+          stories: "drv_sto_hadaiq_03",
+          games: "drv_gam_hadaiq_04",
+        },
+      });
+
+      // Status reflects connected state and folder IDs
+      const connectedStatus = await callHttp("/api/parent/drive/oauth/status", "GET", true, parentInit);
+      expect(connectedStatus.status).toBe(200);
+      expect(connectedStatus.body).toEqual({
+        ok: true,
+        configured: true,
+        connected: true,
+        googleEmail: "family.drive@example.com",
+        folders: {
+          root: "drv_root_hadaiq_01",
+          videos: "drv_vid_hadaiq_02",
+          stories: "drv_sto_hadaiq_03",
+          games: "drv_gam_hadaiq_04",
+        },
+      });
+
+      // Re-running provisionHadaiqDriveFolders finds existing folders without recreating
+      folderAlreadyProvisioned = true;
+      const beforeCount = createdFolders.length;
+      const existingFolders = await provisionHadaiqDriveFolders("ya29.hadaiq_initial_access");
+      expect(createdFolders.length).toBe(beforeCount);
+      expect(existingFolders.rootFolderId).toBe("drv_root_hadaiq_01");
+      expect(existingFolders.gamesFolderId).toBe("drv_gam_hadaiq_04");
+
+      // Token exchange & refresh helpers + expired DB token auto-refresh
+      const directTokens = await exchangeGoogleOAuthCode(
+        makeEnv(true),
+        "code_xyz",
+        "https://hadaiq.example/api/drive/oauth/callback"
+      );
+      expect(directTokens.accessToken).toBe("ya29.hadaiq_initial_access");
+
+      const refreshedTokens = await refreshGoogleAccessToken(
+        makeEnv(true),
+        "1//hadaiq_refresh_token"
+      );
+      expect(refreshedTokens.accessToken).toBe("ya29.hadaiq_refreshed_access");
+
+      raw
+        .query("UPDATE family_drive_auth SET expires_at = '2020-01-01T00:00:00.000Z' WHERE family_id = ?1")
+        .run(stateRow.family_id);
+      const validAccess = await getValidFamilyDriveAccessToken(
+        db,
+        makeEnv(true),
+        stateRow.family_id
+      );
+      expect(validAccess).toBe("ya29.hadaiq_refreshed_access");
+
+      // Disconnect clears family_drive_auth
+      const disconnectRes = await callHttp(
+        "/api/parent/drive/oauth/disconnect",
+        "POST",
+        true,
+        parentInit
+      );
+      expect(disconnectRes.status).toBe(200);
+      expect(disconnectRes.body).toEqual({ ok: true, connected: false });
+
+      const afterDisconnectStatus = await callHttp(
+        "/api/parent/drive/oauth/status",
+        "GET",
+        true,
+        parentInit
+      );
+      expect(afterDisconnectStatus.body.connected).toBe(false);
+      expect(afterDisconnectStatus.body.googleEmail).toBeNull();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  test("14. Owner Content Studio: bootstrap isPlatformOwner, strict 403 for non-owner, PDF STORY / TASK_PACK / VIDEO upsert, URL XSS stripping & publish toggle", async () => {
+    const { db, raw } = createInMemoryD1();
+    const botToken = "999111222:SYNTHETIC_HADAIQ_OWNER_STUDIO_TEST";
+    const signInit = (userId: number, firstName: string) => {
+      const authDate = Math.floor(Date.now() / 1000);
+      const user = JSON.stringify({ id: userId, first_name: firstName });
+      const secret = createHmac("sha256", "WebAppData").update(botToken).digest();
+      const hash = createHmac("sha256", secret)
+        .update(`auth_date=${authDate}\nuser=${user}`)
+        .digest("hex");
+      return `auth_date=${authDate}&user=${encodeURIComponent(user)}&hash=${hash}`;
+    };
+
+    const makeEnv = (ownerId = "5538711083"): Env => ({
+      DB: db,
+      AI: { async run() { return { response: "{}" }; } } as any,
+      ASSETS: { async fetch() { return new Response("Not Found", { status: 404 }); } } as any,
+      BOT_USERNAME: "hadaiq_home_bot",
+      PLATFORM_OWNER_TELEGRAM_ID: ownerId,
+      OFFICIAL_STORE_VIDEOS_FOLDER_ID: TEST_ENV.OFFICIAL_STORE_VIDEOS_FOLDER_ID,
+      OFFICIAL_STORE_INDEX_FOLDER_ID: "1IdxFolder0001",
+      TELEGRAM_BOT_TOKEN: botToken,
+      TELEGRAM_WEBHOOK_SECRET: "wh_secret_123",
+    });
+
+    const callHttp = async (
+      path: string,
+      method = "GET",
+      body?: unknown,
+      initData?: string,
+      ownerId = "5538711083"
+    ) => {
+      const res = await worker.fetch(
+        new Request(`https://hadaiq.example${path}`, {
+          method,
+          headers: {
+            ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+            ...(initData ? { "X-Telegram-Init-Data": initData } : {}),
+          },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        }),
+        makeEnv(ownerId),
+        { waitUntil() {}, passThroughOnException() {} } as any
+      );
+      return { status: res.status, data: (await res.json()) as any };
+    };
+
+    const ownerInit = signInit(5538711083, "عبدالرحمن");
+    const nonOwnerInit = signInit(990044, "زائر");
+
+    // 1. Bootstrap reports isPlatformOwner strictly
+    const bootOwner = await callHttp("/api/parent/bootstrap", "GET", undefined, ownerInit);
+    expect(bootOwner.status).toBe(200);
+    expect(bootOwner.data.isPlatformOwner).toBe(true);
+
+    const bootNonOwner = await callHttp("/api/parent/bootstrap", "GET", undefined, nonOwnerInit);
+    expect(bootNonOwner.status).toBe(200);
+    expect(bootNonOwner.data.isPlatformOwner).toBe(false);
+    const nonOwnerChildId = bootNonOwner.data.children[0].id as string;
+
+    const bootNoConfiguredOwner = await callHttp(
+      "/api/parent/bootstrap",
+      "GET",
+      undefined,
+      ownerInit,
+      ""
+    );
+    expect(bootNoConfiguredOwner.status).toBe(200);
+    expect(bootNoConfiguredOwner.data.isPlatformOwner).toBe(false);
+
+    // 2. Non-owner strictly receives 403 OWNER_ONLY across all admin store endpoints & service functions
+    const nonOwnerList = await callHttp("/api/admin/store/items", "GET", undefined, nonOwnerInit);
+    expect(nonOwnerList.status).toBe(403);
+    expect(nonOwnerList.data.error).toBe("OWNER_ONLY");
+
+    const nonOwnerUpsert = await callHttp(
+      "/api/admin/store/upsert",
+      "POST",
+      { itemKind: "STORY", title: "محاولة اختراق" },
+      nonOwnerInit
+    );
+    expect(nonOwnerUpsert.status).toBe(403);
+    expect(nonOwnerUpsert.data.error).toBe("OWNER_ONLY");
+
+    const nonOwnerToggle = await callHttp(
+      "/api/admin/store/toggle",
+      "POST",
+      { itemId: "story_seed_journey", isPublished: false },
+      nonOwnerInit
+    );
+    expect(nonOwnerToggle.status).toBe(403);
+    expect(nonOwnerToggle.data.error).toBe("OWNER_ONLY");
+
+    await expect(
+      listAllOfficialStoreItemsForOwner(990044, {
+        DB: db,
+        PLATFORM_OWNER_TELEGRAM_ID: "5538711083",
+      })
+    ).rejects.toMatchObject({ code: "OWNER_ONLY", status: 403 });
+
+    await expect(
+      upsertOfficialStoreItemForOwner(
+        5538711083,
+        { DB: db, PLATFORM_OWNER_TELEGRAM_ID: "" },
+        { itemKind: "VIDEO", title: "بدون مالك" }
+      )
+    ).rejects.toMatchObject({ code: "OWNER_ONLY", status: 403 });
+
+    await expect(
+      toggleOfficialStorePublishForOwner(
+        990044,
+        { DB: db, PLATFORM_OWNER_TELEGRAM_ID: "5538711083" },
+        "story_seed_journey",
+        false
+      )
+    ).rejects.toMatchObject({ code: "OWNER_ONLY", status: 403 });
+
+    // 3. Owner creates and updates a PDF STORY (pdfUrl + coverUrl)
+    const createdPdfStory = await callHttp(
+      "/api/admin/store/upsert",
+      "POST",
+      {
+        id: "story_pdf_prophets",
+        itemKind: "STORY",
+        title: "قصص الأنبياء المصوّرة",
+        subtitle: "كتاب PDF عربي ميسّر",
+        category: "سير وقيم",
+        ageRange: "٧–١٣ سنة",
+        coverUrl: "/assets/art/stories.jpg",
+        pdfUrl: "https://cdn.hadaiq.example/books/prophets-v1.pdf",
+      },
+      ownerInit
+    );
+    expect(createdPdfStory.status).toBe(200);
+    expect(createdPdfStory.data.ok).toBe(true);
+    expect(createdPdfStory.data.created).toBe(true);
+    expect(createdPdfStory.data.item).toMatchObject({
+      id: "story_pdf_prophets",
+      itemKind: "STORY",
+      title: "قصص الأنبياء المصوّرة",
+      coverUrl: "/assets/art/stories.jpg",
+      isPublished: true,
+    });
+    expect(createdPdfStory.data.item.payload.pdfUrl).toBe(
+      "https://cdn.hadaiq.example/books/prophets-v1.pdf"
+    );
+
+    // Owner updates the same PDF STORY
+    const updatedPdfStory = await callHttp(
+      "/api/admin/store/upsert",
+      "POST",
+      {
+        id: "story_pdf_prophets",
+        itemKind: "STORY",
+        title: "قصص الأنبياء المصوّرة (الطبعة الثانية)",
+        coverUrl: "https://cdn.hadaiq.example/covers/prophets-v2.jpg",
+        pdfUrl: "https://cdn.hadaiq.example/books/prophets-v2.pdf",
+      },
+      ownerInit
+    );
+    expect(updatedPdfStory.status).toBe(200);
+    expect(updatedPdfStory.data.created).toBe(false);
+    expect(updatedPdfStory.data.item.title).toBe(
+      "قصص الأنبياء المصوّرة (الطبعة الثانية)"
+    );
+    expect(updatedPdfStory.data.item.coverUrl).toBe(
+      "https://cdn.hadaiq.example/covers/prophets-v2.jpg"
+    );
+    expect(updatedPdfStory.data.item.payload.pdfUrl).toBe(
+      "https://cdn.hadaiq.example/books/prophets-v2.pdf"
+    );
+
+    // 4. Owner creates a TASK_PACK and parent can install it
+    const createdTaskPack = await callHttp(
+      "/api/admin/store/upsert",
+      "POST",
+      {
+        id: "pack_studio_ramadan",
+        itemKind: "TASK_PACK",
+        title: "باقة المبادرات اليومية",
+        category: "قيم وسلوك",
+        tasks: [
+          {
+            id: "studio_smile",
+            title: "إفشاء السلام والابتسامة في البيت",
+            icon: "help",
+            days: ["sat", "sun", "mon", "tue", "wed", "thu", "fri"],
+          },
+          {
+            id: "studio_read10",
+            title: "قراءة عشر صفحات من قصة هادئة",
+            icon: "book",
+            days: ["sat", "mon", "wed", "fri"],
+          },
+        ],
+      },
+      ownerInit
+    );
+    expect(createdTaskPack.status).toBe(200);
+    expect(createdTaskPack.data.item.payload.tasks.length).toBe(2);
+
+    const installPackRes = await callHttp(
+      "/api/parent/store/install",
+      "POST",
+      { itemId: "pack_studio_ramadan", target: nonOwnerChildId, enabled: true },
+      nonOwnerInit
+    );
+    expect(installPackRes.status).toBe(200);
+    expect(installPackRes.data.addedTaskCount).toBe(2);
+
+    // 5. Owner creates a VIDEO + verifies URL sanitization blocks javascript: & data: across all fields
+    const createdVideo = await callHttp(
+      "/api/admin/store/upsert",
+      "POST",
+      {
+        id: "video_studio_ocean",
+        itemKind: "VIDEO",
+        title: "رحلة هادئة في أعماق البحر",
+        coverUrl: "/assets/art/sea.jpg",
+        streamUrl: "https://cdn.hadaiq.example/videos/ocean-calm.mp4",
+        durationSec: 320,
+      },
+      ownerInit
+    );
+    expect(createdVideo.status).toBe(200);
+    expect(createdVideo.data.item.payload.streamUrl).toBe(
+      "https://cdn.hadaiq.example/videos/ocean-calm.mp4"
+    );
+
+    const xssSanitizedStory = await callHttp(
+      "/api/admin/store/upsert",
+      "POST",
+      {
+        id: "story_xss_probe",
+        itemKind: "STORY",
+        title: "فحص تعقيم الروابط",
+        coverUrl: "javascript:alert(1)",
+        pdfUrl: "data:text/html,<script>alert(1)</script>",
+        streamUrl: "javascript:alert(2)",
+        htmlUrl: "javascript:alert(3)",
+        gameUrl: "data:text/html,xss",
+        pages: [
+          { img: "javascript:alert(4)", text: "صفحة ١" },
+          { img: "data:image/svg+xml,<svg onload=alert(5)>", text: "صفحة ٢" },
+        ],
+      },
+      ownerInit
+    );
+    expect(xssSanitizedStory.status).toBe(200);
+    expect(xssSanitizedStory.data.item.coverUrl).toBe("/assets/art/stories.jpg");
+    expect(xssSanitizedStory.data.item.payload.pdfUrl).toBeUndefined();
+    expect(xssSanitizedStory.data.item.payload.streamUrl).toBeUndefined();
+    expect(xssSanitizedStory.data.item.payload.htmlUrl).toBeUndefined();
+    expect(xssSanitizedStory.data.item.payload.gameUrl).toBeUndefined();
+    expect(xssSanitizedStory.data.item.payload.pages).toEqual([
+      { img: "/assets/art/nature.jpg", text: "صفحة ١" },
+      { img: "/assets/art/nature.jpg", text: "صفحة ٢" },
+    ]);
+
+    const rawSanitizedRow = raw
+      .query("SELECT cover_url, payload_json FROM store_catalog WHERE id = 'story_xss_probe'")
+      .get() as { cover_url: string; payload_json: string };
+    expect(rawSanitizedRow.cover_url).toBe("/assets/art/stories.jpg");
+    expect(rawSanitizedRow.payload_json).not.toContain("javascript:");
+    expect(rawSanitizedRow.payload_json).not.toContain("data:text/html");
+    expect(rawSanitizedRow.payload_json).not.toContain("data:image/svg+xml");
+
+    // 6. Install story_pdf_prophets onto child and verify child catalog serves pdfUrl, then toggle unpublished
+    await callHttp(
+      "/api/parent/store/install",
+      "POST",
+      { itemId: "story_pdf_prophets", target: nonOwnerChildId, enabled: true },
+      nonOwnerInit
+    );
+    const childCfgBeforeToggle = await buildChildConfigPayload(
+      db,
+      nonOwnerChildId,
+      "https://hadaiq.example"
+    );
+    expect(
+      childCfgBeforeToggle.catalog?.stories.find((s) => s.id === "story_pdf_prophets")
+    ).toMatchObject({
+      title: "قصص الأنبياء المصوّرة (الطبعة الثانية)",
+      coverUrl: "https://cdn.hadaiq.example/covers/prophets-v2.jpg",
+      pdfUrl: "https://cdn.hadaiq.example/books/prophets-v2.pdf",
+    });
+
+    // Unpublish both custom story_pdf_prophets and starter story_seed_journey
+    const unpubCustom = await callHttp(
+      "/api/admin/store/toggle",
+      "POST",
+      { itemId: "story_pdf_prophets", isPublished: false },
+      ownerInit
+    );
+    expect(unpubCustom.status).toBe(200);
+    expect(unpubCustom.data.isPublished).toBe(false);
+
+    const unpubStarter = await callHttp(
+      "/api/admin/store/toggle",
+      "POST",
+      { itemId: "story_seed_journey", isPublished: false },
+      ownerInit
+    );
+    expect(unpubStarter.status).toBe(200);
+    expect(unpubStarter.data.isPublished).toBe(false);
+
+    // Parent bootstrap excludes unpublished items; Owner studio list STILL includes them with isPublished: false
+    const bootHidden = await callHttp("/api/parent/bootstrap", "GET", undefined, nonOwnerInit);
+    expect(
+      bootHidden.data.storeCatalog.some((s: any) => s.id === "story_pdf_prophets")
+    ).toBe(false);
+    expect(
+      bootHidden.data.storeCatalog.some((s: any) => s.id === "story_seed_journey")
+    ).toBe(false);
+
+    const ownerItemsAll = await callHttp("/api/admin/store/items", "GET", undefined, ownerInit);
+    expect(ownerItemsAll.status).toBe(200);
+    expect(
+      ownerItemsAll.data.items.find((i: any) => i.id === "story_pdf_prophets")?.isPublished
+    ).toBe(false);
+    expect(
+      ownerItemsAll.data.items.find((i: any) => i.id === "story_seed_journey")?.isPublished
+    ).toBe(false);
+
+    // Child config hides unpublished store item
+    const childCfgAfterToggle = await buildChildConfigPayload(
+      db,
+      nonOwnerChildId,
+      "https://hadaiq.example"
+    );
+    expect(
+      childCfgAfterToggle.catalog?.stories.some((s) => s.id === "story_pdf_prophets")
+    ).toBe(false);
+
+    // Re-publish story_pdf_prophets -> visible again
+    const repubRes = await callHttp(
+      "/api/admin/store/toggle",
+      "POST",
+      { itemId: "story_pdf_prophets", isPublished: true },
+      ownerInit
+    );
+    expect(repubRes.status).toBe(200);
+    expect(repubRes.data.isPublished).toBe(true);
+    const bootRestored = await callHttp("/api/parent/bootstrap", "GET", undefined, nonOwnerInit);
+    expect(
+      bootRestored.data.storeCatalog.some((s: any) => s.id === "story_pdf_prophets")
+    ).toBe(true);
+
+    // 7. Partial update preserves omitted fields, and sourceUrl/mediaUrl/launchUrl/url/thumbUrl are sanitized
+    const partialTitleUpdate = await callHttp(
+      "/api/admin/store/upsert",
+      "POST",
+      {
+        id: "story_pdf_prophets",
+        itemKind: "STORY",
+        title: "قصص الأنبياء المصوّرة (الطبعة الثالثة)",
+      },
+      ownerInit
+    );
+    expect(partialTitleUpdate.status).toBe(200);
+    expect(partialTitleUpdate.data.item.subtitle).toBe("كتاب PDF عربي ميسّر");
+    expect(partialTitleUpdate.data.item.category).toBe("سير وقيم");
+    expect(partialTitleUpdate.data.item.coverUrl).toBe(
+      "https://cdn.hadaiq.example/covers/prophets-v2.jpg"
+    );
+    expect(partialTitleUpdate.data.item.payload.pdfUrl).toBe(
+      "https://cdn.hadaiq.example/books/prophets-v2.pdf"
+    );
+
+    const studioExtraUrlSanitize = await callHttp(
+      "/api/admin/store/upsert",
+      "POST",
+      {
+        id: "game_xss_extra_urls",
+        itemKind: "GAME",
+        title: "لعبة اختبار الروابط الشاملة",
+        coverUrl: "//evil.example/cover.png",
+        sourceUrl: "javascript:alert('src')",
+        mediaUrl: "data:text/html,<script>alert('media')</script>",
+        launchUrl: "https://user:pass@evil.example/game.html",
+        thumbUrl: "https://evil.example\\@good.example/t.jpg",
+        url: "/assets/games/../../etc/passwd?ok=1",
+      },
+      ownerInit
+    );
+    expect(studioExtraUrlSanitize.status).toBe(200);
+    expect(studioExtraUrlSanitize.data.item.coverUrl).toBe("/assets/art/drawing.jpg");
+    expect(studioExtraUrlSanitize.data.item.payload.sourceUrl).toBeUndefined();
+    expect(studioExtraUrlSanitize.data.item.payload.mediaUrl).toBeUndefined();
+    expect(studioExtraUrlSanitize.data.item.payload.launchUrl).toBeUndefined();
+    expect(studioExtraUrlSanitize.data.item.payload.thumbUrl).toBeUndefined();
+
+    const safeGameLaunch = await callHttp(
+      "/api/admin/store/upsert",
+      "POST",
+      {
+        id: "game_safe_launch",
+        itemKind: "GAME",
+        title: "لعبة التهجئة الآمنة",
+        launchUrl: "https://cdn.hadaiq.example/games/spelling/index.html",
+      },
+      ownerInit
+    );
+    expect(safeGameLaunch.status).toBe(200);
+    await callHttp(
+      "/api/parent/store/install",
+      "POST",
+      { itemId: "game_safe_launch", target: nonOwnerChildId, enabled: true },
+      nonOwnerInit
+    );
+    const cfgWithLaunchGame = await buildChildConfigPayload(
+      db,
+      nonOwnerChildId,
+      "https://hadaiq.example"
+    );
+    expect(
+      cfgWithLaunchGame.catalog?.games.find((g) => g.id === "game_safe_launch")?.config?.gameUrl
+    ).toBe("https://cdn.hadaiq.example/games/spelling/index.html");
+  });
+
+  test("15. Security hardening: OAuth callback HTML XSS escaping, cancelled-state invalidation, 500MB Drive Range streaming with OAuth refresh & Drive sync", async () => {
+    const { db, raw } = createInMemoryD1();
+    const botToken = "999111222:SYNTHETIC_HADAIQ_DRIVE_STREAM_TEST";
+    const signInit = (userId: number, firstName: string) => {
+      const authDate = Math.floor(Date.now() / 1000);
+      const user = JSON.stringify({ id: userId, first_name: firstName });
+      const secret = createHmac("sha256", "WebAppData").update(botToken).digest();
+      const hash = createHmac("sha256", secret)
+        .update(`auth_date=${authDate}\nuser=${user}`)
+        .digest("hex");
+      return `auth_date=${authDate}&user=${encodeURIComponent(user)}&hash=${hash}`;
+    };
+
+    const env: Env = {
+      DB: db,
+      AI: { async run() { return { response: "{}" }; } } as any,
+      ASSETS: { async fetch() { return new Response("Not Found", { status: 404 }); } } as any,
+      BOT_USERNAME: "hadaiq_home_bot",
+      PLATFORM_OWNER_TELEGRAM_ID: "5538711083",
+      OFFICIAL_STORE_VIDEOS_FOLDER_ID: TEST_ENV.OFFICIAL_STORE_VIDEOS_FOLDER_ID,
+      OFFICIAL_STORE_INDEX_FOLDER_ID: "1IdxFolder0001",
+      TELEGRAM_BOT_TOKEN: botToken,
+      TELEGRAM_WEBHOOK_SECRET: "wh_secret_123",
+      GOOGLE_OAUTH_CLIENT_ID: "google_cid_stream",
+      GOOGLE_OAUTH_CLIENT_SECRET: "google_csec_stream",
+    };
+
+    const parentInit = signInit(44001, "أم أنس");
+    const callWorker = async (
+      path: string,
+      method = "GET",
+      headers: Record<string, string> = {},
+      body?: unknown
+    ) => {
+      return worker.fetch(
+        new Request(`https://hadaiq.example${path}`, {
+          method,
+          headers: {
+            ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+            ...headers,
+          },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        }),
+        env,
+        { waitUntil() {}, passThroughOnException() {} } as any
+      );
+    };
+
+    // 1. OAuth error query param XSS escaping + state invalidation
+    const start1 = await (
+      await callWorker("/api/parent/drive/oauth/start", "GET", {
+        "X-Telegram-Init-Data": parentInit,
+      })
+    ).json() as any;
+    const state1 = new URL(start1.authUrl).searchParams.get("state")!;
+    const errCb = await callWorker(
+      `/api/drive/oauth/callback?error=${encodeURIComponent('<svg onload="alert(1)">')}&state=${encodeURIComponent(state1)}`
+    );
+    expect(errCb.status).toBe(400);
+    expect(errCb.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(errCb.headers.get("Referrer-Policy")).toBe("no-referrer");
+    expect(errCb.headers.get("Content-Security-Policy")).toContain("default-src 'none'");
+    const errHtml = await errCb.text();
+    expect(errHtml).not.toContain("<svg");
+    expect(errHtml).toContain("&lt;svg onload=&quot;alert(1)&quot;&gt;");
+    expect(
+      raw.query("SELECT state_token FROM oauth_states WHERE state_token = ?1").get(state1)
+    ).toBeNull();
+
+    // 2. OAuth callback escapes malicious googleEmail & malicious token error messages
+    const start2 = await (
+      await callWorker("/api/parent/drive/oauth/start", "GET", {
+        "X-Telegram-Init-Data": parentInit,
+      })
+    ).json() as any;
+    const state2 = new URL(start2.authUrl).searchParams.get("state")!;
+
+    const origFetch = globalThis.fetch;
+    let simulateTokenErr = true;
+    let currentAccessToken = "ya29.stream_token_v1";
+    const recordedRangeHeaders: Array<{ url: string; auth: string | null; range: string | null }> = [];
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const reqHeaders = new Headers(init?.headers);
+
+      if (urlStr === "https://oauth2.googleapis.com/token") {
+        const form = new URLSearchParams(String(init?.body || ""));
+        if (form.get("grant_type") === "authorization_code") {
+          if (simulateTokenErr) {
+            return new Response(
+              JSON.stringify({
+                error: "invalid_grant",
+                error_description: '<script>alert("xss_err")</script>',
+              }),
+              { status: 400, headers: { "Content-Type": "application/json" } }
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              access_token: currentAccessToken,
+              refresh_token: "1//stream_refresh_tok",
+              expires_in: 3600,
+              token_type: "Bearer",
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        if (form.get("grant_type") === "refresh_token") {
+          currentAccessToken = "ya29.stream_token_refreshed_v2";
+          return new Response(
+            JSON.stringify({
+              access_token: currentAccessToken,
+              expires_in: 3600,
+              token_type: "Bearer",
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+      }
+
+      if (urlStr.startsWith("https://www.googleapis.com/drive/v3/about")) {
+        return new Response(
+          JSON.stringify({
+            user: { emailAddress: '"><img src=x onerror=alert(1)>@evil.example' },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      if (urlStr.startsWith("https://www.googleapis.com/drive/v3/files") && !urlStr.includes("alt=media")) {
+        const method = (init?.method || "GET").toUpperCase();
+        if (method === "GET") {
+          const parsedUrl = new URL(urlStr);
+          const q = parsedUrl.searchParams.get("q") || "";
+          if (q.includes("'drv_root_stream_01' in parents")) {
+            return new Response(
+              JSON.stringify({
+                files: [
+                  {
+                    id: "1DriveLarge500MbVideoFile0001",
+                    name: "وثائقي_الغابة_٥٠٠ميجا.mp4",
+                    mimeType: "video/mp4",
+                    size: "524288000",
+                  },
+                ],
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } }
+            );
+          }
+          return new Response(JSON.stringify({ files: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (method === "POST") {
+          const reqBody = JSON.parse(String(init?.body || "{}")) as { name: string };
+          const idByName: Record<string, string> = {
+            [HADAIQ_DRIVE_FOLDER_NAMES.root]: "drv_root_stream_01",
+            [HADAIQ_DRIVE_FOLDER_NAMES.videos]: "drv_vid_stream_02",
+            [HADAIQ_DRIVE_FOLDER_NAMES.stories]: "drv_sto_stream_03",
+            [HADAIQ_DRIVE_FOLDER_NAMES.games]: "drv_gam_stream_04",
+          };
+          return new Response(
+            JSON.stringify({ id: idByName[reqBody.name] || "drv_x", name: reqBody.name }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+      }
+
+      if (urlStr.startsWith("https://www.googleapis.com/drive/v3/files/1DriveLarge500MbVideoFile0001?alt=media")) {
+        const auth = reqHeaders.get("Authorization");
+        const range = reqHeaders.get("Range");
+        recordedRangeHeaders.push({ url: urlStr, auth, range });
+
+        if (auth !== `Bearer ${currentAccessToken}`) {
+          return new Response("Unauthorized", { status: 401 });
+        }
+
+        const chunk = new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]);
+        if (range === "bytes=0-7") {
+          return new Response(chunk, {
+            status: 206,
+            headers: {
+              "Content-Type": "video/mp4",
+              "Content-Range": "bytes 0-7/524288000",
+              "Content-Length": "8",
+            },
+          });
+        }
+        return new Response(chunk, {
+          status: 200,
+          headers: {
+            "Content-Type": "video/mp4",
+            "Content-Length": "524288000",
+          },
+        });
+      }
+
+      throw new Error(`Unexpected outbound fetch in Test 15: ${urlStr}`);
+    }) as typeof fetch;
+
+    try {
+      // Malicious token error description is HTML-escaped
+      const failCb = await callWorker(
+        `/api/drive/oauth/callback?code=bad_code&state=${encodeURIComponent(state2)}`
+      );
+      expect(failCb.status).toBe(502);
+      const failHtml = await failCb.text();
+      expect(failHtml).not.toContain("<script>");
+      expect(failHtml).toContain("&lt;script&gt;alert(&quot;xss_err&quot;)&lt;/script&gt;");
+
+      // Succeed with malicious email -> HTML-escaped in response
+      simulateTokenErr = false;
+      const start3 = await (
+        await callWorker("/api/parent/drive/oauth/start", "GET", {
+          "X-Telegram-Init-Data": parentInit,
+        })
+      ).json() as any;
+      const state3 = new URL(start3.authUrl).searchParams.get("state")!;
+      const okCb = await callWorker(
+        `/api/drive/oauth/callback?code=good_code&state=${encodeURIComponent(state3)}`
+      );
+      expect(okCb.status).toBe(200);
+      const okHtml = await okCb.text();
+      expect(okHtml).not.toContain("<img");
+      expect(okHtml).toContain("&quot;&gt;&lt;img src=x onerror=alert(1)&gt;@evil.example");
+
+      // 3. OAuth-connected drive-sync works WITHOUT GOOGLE_DRIVE_API_KEY & WITHOUT pasting URL
+      const syncRes = await (
+        await callWorker(
+          "/api/parent/drive-sync",
+          "POST",
+          { "X-Telegram-Init-Data": parentInit },
+          { role: "ROOT" }
+        )
+      ).json() as any;
+      expect(syncRes.ok).toBe(true);
+      expect(syncRes.importedCount).toBe(1);
+
+      // 4. Expire stored token -> Drive Range streaming auto-refreshes OAuth token & streams 206 Partial Content
+      raw
+        .query("UPDATE family_drive_auth SET expires_at = '2020-01-01T00:00:00.000Z'")
+        .run();
+
+      const rangeRes = await callWorker(
+        "/drive/v3/files/1DriveLarge500MbVideoFile0001?alt=media",
+        "GET",
+        { Range: "bytes=0-7" }
+      );
+      expect(rangeRes.status).toBe(206);
+      expect(rangeRes.headers.get("Content-Range")).toBe("bytes 0-7/524288000");
+      expect(rangeRes.headers.get("Accept-Ranges")).toBe("bytes");
+      expect(rangeRes.headers.get("Content-Length")).toBe("8");
+      const bytes = new Uint8Array(await rangeRes.arrayBuffer());
+      expect(bytes.length).toBe(8);
+      expect(recordedRangeHeaders.at(-1)?.auth).toBe("Bearer ya29.stream_token_refreshed_v2");
+      expect(recordedRangeHeaders.at(-1)?.range).toBe("bytes=0-7");
+
+      // HEAD request also supported cleanly for large media probing
+      const headRes = await callWorker(
+        "/drive/v3/files/1DriveLarge500MbVideoFile0001?alt=media",
+        "HEAD"
+      );
+      expect(headRes.status).toBe(200);
+      expect(headRes.headers.get("Content-Length")).toBe("524288000");
+      expect(headRes.headers.get("Accept-Ranges")).toBe("bytes");
+      expect((await headRes.arrayBuffer()).byteLength).toBe(0);
+
+      // Unpublished store_catalog Drive file ID is blocked (403) on Drive proxy
+      const ownerInit = signInit(5538711083, "عبدالرحمن");
+      await callWorker(
+        "/api/admin/store/upsert",
+        "POST",
+        { "X-Telegram-Init-Data": ownerInit },
+        {
+          id: "video_hidden_drive_probe",
+          itemKind: "VIDEO",
+          title: "فيديو مخفي",
+          driveFileId: "1HiddenStoreDriveFileId0001",
+          isPublished: false,
+        }
+      );
+      const hiddenDriveRes = await callWorker(
+        "/drive/v3/files/1HiddenStoreDriveFileId0001?alt=media"
+      );
+      expect(hiddenDriveRes.status).toBe(403);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

@@ -12,6 +12,7 @@
 
   const OFFLINE_MEDIA_CACHE = "hadaiq-offline-media-v1";
   const MAX_MEDIA_CACHE_BYTES = 120 * 1024 * 1024; // ١٢٠ ميجابايت حد آمن
+  const MAX_AUTO_ASSET_BYTES = 25 * 1024 * 1024; // ٢٥ ميجابايت حد أقصى لكل كتاب PDF أو غلاف تلقائي
 
   const ARABIC_DIGITS = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"];
 
@@ -179,6 +180,8 @@
     flushingOutbox: false,
     cachedMediaMap: {},
     cachingVideoIds: {},
+    prefetchedUrls: {},
+    prefetchRunning: false,
     // مشغّل الفيديو
     activeVideo: null,
     videoTickTimer: null,
@@ -737,6 +740,7 @@
     state.config = cfg;
     if (!state.isPreview) {
       writeJsonLS(LS_CONFIG, cfg);
+      scheduleOfflineCatalogPrefetch(cfg);
     }
 
     applyChildAccent(cfg && cfg.color ? cfg.color : "#FF9A3C");
@@ -1201,22 +1205,29 @@
     }
     const syncBtn = document.getElementById("btn-settings-sync");
     if (syncBtn) {
-      syncBtn.addEventListener("click", function () {
-        if (typeof syncChildConfigFromServer === "function") {
-          syncChildConfigFromServer();
+      syncBtn.addEventListener("click", async function () {
+        if (typeof navigator !== "undefined" && navigator.onLine === false) {
+          showToast("الجهاز غير متصل بالإنترنت حالياً؛ تعمل النسخة المحفوظة محلياً.");
+          return;
         }
-        showCalmToast("تم تحديث البيانات والمزامنة.");
+        const ok = await syncChildConfig();
+        if (ok) {
+          showToast("تم تحديث البيانات والمزامنة.");
+        } else {
+          showToast("تعذر الاتصال بالخادم الآن؛ تستمر النسخة المحفوظة محلياً.");
+        }
       });
     }
     const clearBtn = document.getElementById("btn-settings-clear-cache");
     if (clearBtn) {
       clearBtn.addEventListener("click", async function () {
         try {
-          if ("caches" in window) await caches.delete("hadaiq-offline-media-v1");
+          if ("caches" in window) await caches.delete(OFFLINE_MEDIA_CACHE);
         } catch (_e) {}
         state.cachedMediaMap = {};
+        state.prefetchedUrls = {};
         writeJsonLS(LS_MEDIA_META, {});
-        showCalmToast("تم تفريغ المقاطع المحفوظة من الجهاز.");
+        showToast("تم تفريغ المقاطع المحفوظة من الجهاز.");
         renderSettingsTab();
       });
     }
@@ -1574,8 +1585,8 @@
     state.cachingVideoIds[video.id] = true;
     showToast("جاري حفظ المقطع للمشاهدة بلا إنترنت...");
     try {
-      const res = await fetch(absUrl);
-      if (!res || !res.ok) {
+      const res = await fetch(absUrl, { credentials: "same-origin" });
+      if (!res || !res.ok || res.status !== 200) {
         showToast("تعذر تحميل المقطع الآن، تحقق من الاتصال");
         return;
       }
@@ -1611,6 +1622,126 @@
     } finally {
       delete state.cachingVideoIds[video.id];
     }
+  }
+
+  function isAutoCacheableOfflineAsset(rawUrl) {
+    const clean = String(rawUrl || "").split("#")[0].trim();
+    if (!clean || !isSafeAppOrHttpsUrl(clean)) return false;
+    try {
+      const parsed = new URL(clean, window.location.origin);
+      if (parsed.origin !== window.location.origin) return false;
+      return (
+        parsed.pathname.indexOf("/api/media/") === 0 ||
+        parsed.pathname.indexOf("/drive/") === 0
+      );
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  async function cacheUrlInOfflineMedia(rawUrl, maxBytes) {
+    if (!("caches" in window)) return false;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
+    if (!isAutoCacheableOfflineAsset(rawUrl)) return false;
+
+    const cleanUrl = String(rawUrl || "").split("#")[0].trim();
+    const absUrl = new URL(cleanUrl, window.location.origin).href;
+    const cap = Number(maxBytes) > 0 ? Number(maxBytes) : MAX_AUTO_ASSET_BYTES;
+
+    try {
+      const cache = await caches.open(OFFLINE_MEDIA_CACHE);
+      const existing = await cache.match(absUrl, { ignoreSearch: false });
+      if (existing) {
+        state.prefetchedUrls[absUrl] = true;
+        return true;
+      }
+
+      // طلب كامل بدون Range حتى يعود الخادم بـ 200 OK (Cache API يرفض 206 Partial Content)
+      const res = await fetch(absUrl, { credentials: "same-origin" });
+      if (!res || !res.ok || res.status !== 200) {
+        return false;
+      }
+
+      const contentLen = Number(res.headers.get("content-length") || "0");
+      if (contentLen > 0) {
+        if (contentLen > cap) return false;
+        await cache.put(absUrl, res.clone());
+        state.prefetchedUrls[absUrl] = true;
+        return true;
+      }
+
+      const blob = await res.blob();
+      if (blob.size <= 0 || blob.size > cap) return false;
+      const storedRes = new Response(blob, {
+        status: 200,
+        headers: {
+          "Content-Type": res.headers.get("Content-Type") || blob.type || "application/octet-stream",
+          "Content-Length": String(blob.size)
+        }
+      });
+      await cache.put(absUrl, storedRes);
+      state.prefetchedUrls[absUrl] = true;
+      return true;
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function collectCatalogOfflineAssetUrls(cfg) {
+    const out = [];
+    const seen = {};
+    const addUrl = function (u) {
+      const clean = String(u || "").split("#")[0].trim();
+      if (!clean || !isAutoCacheableOfflineAsset(clean)) return;
+      const abs = new URL(clean, window.location.origin).href;
+      if (seen[abs] || state.prefetchedUrls[abs]) return;
+      seen[abs] = true;
+      out.push(abs);
+    };
+
+    const cat = cfg && cfg.catalog ? cfg.catalog : {};
+    const videos = Array.isArray(cat.videos) ? cat.videos : [];
+    const stories = Array.isArray(cat.stories) ? cat.stories : [];
+    const games = Array.isArray(cat.games) ? cat.games : [];
+
+    stories.forEach(function (st) {
+      if (!st) return;
+      addUrl(st.coverUrl);
+      addUrl(st.pdfUrl);
+      if (Array.isArray(st.pages)) {
+        st.pages.forEach(function (p) {
+          if (p && p.img) addUrl(p.img);
+        });
+      }
+    });
+    videos.forEach(function (v) {
+      if (v && v.coverUrl) addUrl(v.coverUrl);
+    });
+    games.forEach(function (g) {
+      if (g && g.coverUrl) addUrl(g.coverUrl);
+    });
+    return out;
+  }
+
+  function scheduleOfflineCatalogPrefetch(cfg) {
+    if (!cfg || state.isPreview || !("caches" in window)) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    if (state.prefetchRunning) return;
+
+    const urls = collectCatalogOfflineAssetUrls(cfg);
+    if (urls.length === 0) return;
+
+    state.prefetchRunning = true;
+    setTimeout(async function () {
+      try {
+        for (let i = 0; i < urls.length; i++) {
+          if (typeof navigator !== "undefined" && navigator.onLine === false) break;
+          await cacheUrlInOfflineMedia(urls[i], MAX_AUTO_ASSET_BYTES);
+        }
+      } finally {
+        state.prefetchRunning = false;
+      }
+    }, 600);
   }
 
   function buildCalmShortcutsHtml(allowGames) {
@@ -2131,6 +2262,39 @@
     });
   }
 
+  const BOOK_JACKET_THEMES = ["emerald", "indigo", "ochre", "burgundy"];
+
+  function pickBookJacketTheme(story) {
+    const seed =
+      String((story && story.id) || "") + "::" + String((story && story.title) || "hadaiq");
+    let hash = 2166136261;
+    for (let i = 0; i < seed.length; i++) {
+      hash ^= seed.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return BOOK_JACKET_THEMES[(hash >>> 0) % BOOK_JACKET_THEMES.length];
+  }
+
+  function hasCustomPdfCover(story) {
+    if (!story || !story.coverUrl) return false;
+    const resolved = safeAssetUrl(story.coverUrl, "");
+    return Boolean(resolved) && resolved !== "/assets/art/stories.jpg";
+  }
+
+  function ensureStoryPdfStatusEl() {
+    let statusEl = document.getElementById("story-pdf-status");
+    if (statusEl) return statusEl;
+    const modal = document.getElementById("story-modal");
+    const topbar = modal ? modal.querySelector(".overlay-topbar") : null;
+    if (!topbar) return null;
+    statusEl = document.createElement("div");
+    statusEl.id = "story-pdf-status";
+    statusEl.className = "story-pdf-status-pill";
+    statusEl.hidden = true;
+    topbar.appendChild(statusEl);
+    return statusEl;
+  }
+
   function renderStoriesTab() {
     const stage = document.getElementById("main-stage");
     const stories = getInstalledStories();
@@ -2159,15 +2323,50 @@
         html += '<div class="bookshelf-volumes-row">';
         chunk.forEach(function (st) {
           const pageCount = Array.isArray(st.pages) ? st.pages.length : 0;
-          const countLabel = st.pdfUrl && pageCount === 0 ? "PDF" : toAr(pageCount) + " ص";
+          const isPdfBook = Boolean(st.pdfUrl && isSafeAppOrHttpsUrl(st.pdfUrl));
+          const usePdfJacket = isPdfBook && !hasCustomPdfCover(st);
+          const countLabel = isPdfBook && pageCount === 0 ? "كتاب PDF" : toAr(pageCount) + " ص";
+          const catLabel = st.category || st.subtitle || "مكتبة الأسرة";
+          let coverBodyHtml = "";
+
+          if (usePdfJacket) {
+            const theme = pickBookJacketTheme(st);
+            coverBodyHtml =
+              '<div class="book-cover-face book-cover-jacket book-jacket-' + theme + '">' +
+              '<div class="book-jacket-frame">' +
+              '<div class="book-jacket-top-row">' +
+              '<span class="book-pdf-corner-badge">كتاب PDF</span>' +
+              "</div>" +
+              '<div class="book-jacket-center">' +
+              '<div class="book-jacket-ornament" aria-hidden="true">' +
+              '<span class="book-jacket-rule"></span>' +
+              '<span class="book-jacket-diamond"></span>' +
+              '<span class="book-jacket-rule"></span>' +
+              "</div>" +
+              '<span class="book-jacket-title">' + escapeHtml(st.title || "كتاب رقمي") + "</span>" +
+              '<span class="book-jacket-cat">' + escapeHtml(catLabel) + "</span>" +
+              "</div>" +
+              '<div class="book-jacket-ornament book-jacket-ornament-bottom" aria-hidden="true">' +
+              '<span class="book-jacket-rule"></span>' +
+              '<span class="book-jacket-diamond"></span>' +
+              '<span class="book-jacket-rule"></span>' +
+              "</div>" +
+              "</div>" +
+              '<span class="book-spine-crease" aria-hidden="true"></span>' +
+              "</div>";
+          } else {
+            coverBodyHtml =
+              '<div class="book-cover-face">' +
+              '<img class="book-cover-img" src="' + escapeHtml(safeAssetUrl(st.coverUrl, "/assets/art/stories.jpg")) + '" alt="' + escapeHtml(st.title) + '">' +
+              '<span class="book-spine-crease" aria-hidden="true"></span>' +
+              '<span class="book-pages-badge">' + countLabel + "</span>" +
+              "</div>";
+          }
+
           html +=
             '<button type="button" class="book-volume-btn" data-open-story="' + escapeHtml(st.id) + '" aria-label="فتح كتاب ' + escapeHtml(st.title) + '">' +
             '<div class="book-3d-wrap">' +
-            '<div class="book-cover-face">' +
-            '<img class="book-cover-img" src="' + escapeHtml(safeAssetUrl(st.coverUrl, "/assets/art/stories.jpg")) + '" alt="' + escapeHtml(st.title) + '">' +
-            '<span class="book-spine-crease" aria-hidden="true"></span>' +
-            '<span class="book-pages-badge">' + countLabel + "</span>" +
-            "</div>" +
+            coverBodyHtml +
             '<span class="book-paper-edge" aria-hidden="true"></span>' +
             "</div>" +
             "</button>";
@@ -2273,7 +2472,8 @@
     stopNarration();
     state.activeStory = story;
     state.storyPageIdx = 0;
-    document.getElementById("story-modal-title").textContent = story.title;
+    const titleEl = document.getElementById("story-modal-title");
+    if (titleEl) titleEl.textContent = (story && story.title) || "الحكاية";
     document.getElementById("story-modal").hidden = false;
     renderCurrentStoryPage();
   }
@@ -2284,6 +2484,8 @@
 
     stopNarration();
 
+    const modalEl = document.getElementById("story-modal");
+    const titleEl = document.getElementById("story-modal-title");
     const pages = Array.isArray(story.pages) ? story.pages : [];
     const visualFrame = document.getElementById("story-visual-frame");
     const prosePanel = document.querySelector(".story-prose-panel");
@@ -2294,33 +2496,48 @@
     const prevBtn = document.getElementById("btn-story-prev");
     const nextLabel = document.getElementById("btn-story-next-label");
     const narrateBtn = document.getElementById("btn-narrate-story");
+    const pdfStatusEl = ensureStoryPdfStatusEl();
+
+    const cleanTitle = (story.title && String(story.title).trim()) || "كتاب PDF";
+    if (titleEl) titleEl.textContent = cleanTitle;
 
     if (story.pdfUrl && isSafeAppOrHttpsUrl(story.pdfUrl) && pages.length === 0) {
+      if (modalEl) modalEl.classList.add("is-pdf-mode");
       visualFrame.hidden = true;
       if (prosePanel) prosePanel.hidden = true;
       textEl.hidden = true;
       narrateBtn.hidden = true;
+      if (pdfStatusEl) {
+        pdfStatusEl.textContent = "ملف PDF · القراءة الحرة";
+        pdfStatusEl.hidden = false;
+      }
       pdfFrame.hidden = false;
+      pdfFrame.title = cleanTitle + " · ملف PDF";
       pdfFrame.src = String(story.pdfUrl).trim();
-      counterEl.textContent = "ملف القصة المصورة";
+      cacheUrlInOfflineMedia(story.pdfUrl, MAX_AUTO_ASSET_BYTES);
+      counterEl.textContent = "ملف PDF · القراءة الحرة";
       prevBtn.disabled = true;
+      prevBtn.hidden = true;
       nextLabel.textContent = "إتمام";
       return;
     }
 
+    if (modalEl) modalEl.classList.remove("is-pdf-mode");
+    if (pdfStatusEl) pdfStatusEl.hidden = true;
     pdfFrame.hidden = true;
     pdfFrame.removeAttribute("src");
     visualFrame.hidden = false;
     if (prosePanel) prosePanel.hidden = false;
     textEl.hidden = false;
     narrateBtn.hidden = false;
+    prevBtn.hidden = false;
 
     const total = Math.max(1, pages.length);
     const idx = Math.min(Math.max(0, state.storyPageIdx), total - 1);
     const page = pages[idx] || { img: story.coverUrl || "/assets/art/stories.jpg", text: story.subtitle || "" };
 
     imgEl.src = safeAssetUrl(page.img || story.coverUrl, "/assets/art/stories.jpg");
-    imgEl.alt = story.title + " · صفحة " + toAr(idx + 1);
+    imgEl.alt = cleanTitle + " · صفحة " + toAr(idx + 1);
     textEl.textContent = page.text || "";
     counterEl.textContent = "صفحة " + toAr(idx + 1) + " من " + toAr(total);
 
@@ -2341,10 +2558,14 @@
 
   function closeStoryModal() {
     stopNarration();
+    const modalEl = document.getElementById("story-modal");
+    if (modalEl) modalEl.classList.remove("is-pdf-mode");
+    const pdfStatusEl = document.getElementById("story-pdf-status");
+    if (pdfStatusEl) pdfStatusEl.hidden = true;
     const pdfFrame = document.getElementById("story-pdf-frame");
     if (pdfFrame) pdfFrame.removeAttribute("src");
     state.activeStory = null;
-    document.getElementById("story-modal").hidden = true;
+    if (modalEl) modalEl.hidden = true;
   }
 
   /* ============================================================================

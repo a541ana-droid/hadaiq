@@ -161,6 +161,7 @@ function isBypassApiPath(pathname) {
     pathname === "/api/health" ||
     pathname.startsWith("/api/parent/") ||
     pathname.startsWith("/api/admin/") ||
+    pathname.startsWith("/api/drive/") ||
     pathname.startsWith("/tg/")
   );
 }
@@ -224,8 +225,9 @@ self.addEventListener("fetch", (event) => {
         const networkRes = await fetch(request);
         if (networkRes && networkRes.ok && networkRes.status === 200) {
           const contentLength = Number(networkRes.headers.get("content-length") || "0");
+          const cacheControl = (networkRes.headers.get("cache-control") || "").toLowerCase();
           // نخزن تلقائياً الصور والملفات الخفيفة أقل من ٨ ميجابايت في الكاش الديناميكي
-          if (!contentLength || contentLength < 8 * 1024 * 1024) {
+          if (!cacheControl.includes("no-store") && (!contentLength || contentLength < 8 * 1024 * 1024)) {
             dynamicCache.put(request, networkRes.clone());
           }
         }

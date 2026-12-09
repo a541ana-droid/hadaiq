@@ -109,7 +109,8 @@ export function buildDirectDriveMediaUrl(
 
 export async function scanPublicDriveFolder(
   folderId: string,
-  apiKey?: string
+  apiKey?: string,
+  oauthAccessToken?: string | null
 ): Promise<DriveFolderScanResult> {
   if (!folderId || !SAFE_DRIVE_ID_RE.test(folderId)) {
     return {
@@ -121,7 +122,8 @@ export async function scanPublicDriveFolder(
   }
 
   const trimmedKey = apiKey?.trim();
-  if (!trimmedKey) {
+  const trimmedOAuth = oauthAccessToken?.trim();
+  if (!trimmedKey && !trimmedOAuth) {
     return {
       ok: false,
       files: [],
@@ -136,27 +138,59 @@ export async function scanPublicDriveFolder(
 
   try {
     for (let page = 0; page < 3; page++) {
-      const url = new URL("https://www.googleapis.com/drive/v3/files");
-      url.searchParams.set("q", `'${folderId}' in parents and trashed=false`);
-      url.searchParams.set(
-        "fields",
-        "nextPageToken,files(id,name,mimeType,size)"
-      );
-      url.searchParams.set("pageSize", "200");
-      url.searchParams.set("orderBy", "folder,name");
-      url.searchParams.set("supportsAllDrives", "true");
-      url.searchParams.set("includeItemsFromAllDrives", "true");
-      url.searchParams.set("key", trimmedKey);
-      if (pageToken) {
-        url.searchParams.set("pageToken", pageToken);
+      const buildListUrl = (withApiKey: boolean) => {
+        const url = new URL("https://www.googleapis.com/drive/v3/files");
+        url.searchParams.set("q", `'${folderId}' in parents and trashed=false`);
+        url.searchParams.set(
+          "fields",
+          "nextPageToken,files(id,name,mimeType,size)"
+        );
+        url.searchParams.set("pageSize", "200");
+        url.searchParams.set("orderBy", "folder,name");
+        url.searchParams.set("supportsAllDrives", "true");
+        url.searchParams.set("includeItemsFromAllDrives", "true");
+        if (withApiKey && trimmedKey) {
+          url.searchParams.set("key", trimmedKey);
+        }
+        if (pageToken) {
+          url.searchParams.set("pageToken", pageToken);
+        }
+        return url.toString();
+      };
+
+      let res: Response | null = null;
+      if (trimmedOAuth) {
+        res = await fetch(buildListUrl(false), {
+          method: "GET",
+          headers: {
+            Accept: "application/json",
+            Authorization: `Bearer ${trimmedOAuth}`,
+          },
+        });
+        if (!res.ok && trimmedKey) {
+          await res.body?.cancel().catch(() => {});
+          res = null;
+        }
       }
 
-      const res = await fetch(url.toString(), {
-        method: "GET",
-        headers: { Accept: "application/json" },
-      });
+      if (!res && trimmedKey) {
+        res = await fetch(buildListUrl(true), {
+          method: "GET",
+          headers: { Accept: "application/json" },
+        });
+      }
+
+      if (!res) {
+        return {
+          ok: false,
+          files: [],
+          subfolders: [],
+          error: "missing_google_drive_api_key",
+        };
+      }
 
       if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
         return {
           ok: false,
           files: [],
@@ -356,7 +390,8 @@ async function upsertDriveFileItems(
   familyId: string,
   channelId: string,
   channelKind: "VIDEOS" | "STORIES" | "GAMES",
-  files: DriveScannedFile[]
+  files: DriveScannedFile[],
+  useOAuthProxyLogo = false
 ): Promise<number> {
   let synced = 0;
 
@@ -367,7 +402,9 @@ async function upsertDriveFileItems(
     }
 
     if (itemKind === "CHANNEL_LOGO") {
-      const logoUrl = buildGoogleDrivePublicDownloadUrl(file.id);
+      const logoUrl = useOAuthProxyLogo
+        ? `/drive/v3/files/${encodeURIComponent(file.id)}?alt=media`
+        : buildGoogleDrivePublicDownloadUrl(file.id);
       await db
         .prepare(
           "UPDATE family_channels SET cover_url = ?1 WHERE id = ?2 AND family_id = ?3"
@@ -430,7 +467,8 @@ export async function syncFamilyDriveFolder(
   familyId: string,
   folderId: string,
   role: FamilyDriveFolderRole,
-  apiKey?: string
+  apiKey?: string,
+  oauthAccessToken?: string | null
 ): Promise<{
   syncedChannels: number;
   syncedItems: number;
@@ -460,7 +498,7 @@ export async function syncFamilyDriveFolder(
     return { syncedChannels: 0, syncedItems: 0, folderSaved: false };
   }
 
-  const topScan = await scanPublicDriveFolder(folderId, apiKey);
+  const topScan = await scanPublicDriveFolder(folderId, apiKey, oauthAccessToken);
   if (!topScan.ok) {
     return {
       syncedChannels: 0,
@@ -472,6 +510,7 @@ export async function syncFamilyDriveFolder(
     };
   }
 
+  const useOAuthProxyLogo = Boolean(oauthAccessToken?.trim());
   let syncedChannels = 0;
   let syncedItems = 0;
   const baseKind: "VIDEOS" | "STORIES" | "GAMES" =
@@ -498,7 +537,8 @@ export async function syncFamilyDriveFolder(
       familyId,
       topChannelId,
       baseKind,
-      topScan.files
+      topScan.files,
+      useOAuthProxyLogo
     );
   }
 
@@ -519,14 +559,15 @@ export async function syncFamilyDriveFolder(
     );
     syncedChannels++;
 
-    const subScan = await scanPublicDriveFolder(sub.id, apiKey);
+    const subScan = await scanPublicDriveFolder(sub.id, apiKey, oauthAccessToken);
     if (subScan.ok && subScan.files.length > 0) {
       syncedItems += await upsertDriveFileItems(
         db,
         familyId,
         channelId,
         subKind,
-        subScan.files
+        subScan.files,
+        useOAuthProxyLogo
       );
     }
   }

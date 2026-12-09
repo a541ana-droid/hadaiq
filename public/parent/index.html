@@ -264,7 +264,7 @@
               </button>
               <button type="button" role="tab" class="filter-btn" aria-selected="false" tabindex="-1" data-filter="TASK_PACK">
                 <span class="gate-icon tone-emerald" data-ph="check-circle" aria-hidden="true"></span>
-                <span>باقات المهام</span>
+                <span>مجموعات المهام</span>
               </button>
             </div>
 
@@ -277,18 +277,18 @@
               <div class="section-header-row">
                 <h2 class="section-title section-title-with-icon" id="headingFamilySharing">
                   <span class="gate-icon tone-teal" data-ph="hand-heart" aria-hidden="true"></span>
-                  <span>المشاركة العائلية للباقات</span>
+                  <span>المشاركة العائلية للمجموعات</span>
                 </h2>
               </div>
 
               <!-- Import by HDQ-XXXX Code -->
               <div class="exec-card share-card">
                 <div class="share-block-head">
-                  <h3 class="share-block-title">استيراد باقة برمز عائلي</h3>
-                  <p class="meta-line">أدخل رمز الباقة لمعاينة تفاصيلها ومُنشئها قبل إضافتها لأبنائك.</p>
+                  <h3 class="share-block-title">إضافة مجموعة برمز عائلي</h3>
+                  <p class="meta-line">أدخل رمز المجموعة لمعاينة تفاصيلها ومُنشئها قبل إضافتها لأبنائك.</p>
                 </div>
                 <form id="sharePreviewForm" class="share-import-form" autocomplete="off">
-                  <label for="shareCodeImportInput" class="field-label">رمز الباقة (HDQ-XXXX)</label>
+                  <label for="shareCodeImportInput" class="field-label">رمز المجموعة (HDQ-XXXX)</label>
                   <div class="share-code-input-row">
                     <input
                       id="shareCodeImportInput"
@@ -304,7 +304,7 @@
                       required
                     />
                     <button type="submit" class="btn-secondary-sm share-preview-btn" id="btnPreviewShare">
-                      معاينة الباقة
+                      معاينة المجموعة
                     </button>
                   </div>
                 </form>
@@ -314,25 +314,25 @@
               <!-- Create & Share Family Pack -->
               <div class="exec-card share-card">
                 <div class="share-block-head">
-                  <h3 class="share-block-title">تصدير ومشاركة باقة</h3>
-                  <p class="meta-line">أنشئ رمز مشاركة لقناة أو مادة من مكتبة العائلة أو لباقة مهام يومية.</p>
+                  <h3 class="share-block-title">شارك مع أهل أو أصدقاء بكود</h3>
+                  <p class="meta-line">أنشئ رمزاً سريعاً لمشاركة قناة أو مادة من مكتبة العائلة أو مجموعة مهام يومية مع من تحب.</p>
                 </div>
                 <form id="createShareForm" class="sheet-form" autocomplete="off">
                   <div class="form-field">
-                    <label for="shareSourceSelect">اختر المحتوى أو الباقة</label>
+                    <label for="shareSourceSelect">اختر المحتوى أو المجموعة</label>
                     <select id="shareSourceSelect" name="source" class="select-input">
-                      <option value="CUSTOM_TASK_PACK">باقة مهام يومية مخصصة</option>
+                      <option value="CUSTOM_TASK_PACK">مجموعة مهام يومية مخصصة</option>
                     </select>
                   </div>
                   <div class="form-field">
-                    <label for="shareTitleInput">عنوان الباقة</label>
+                    <label for="shareTitleInput">عنوان المجموعة</label>
                     <input
                       id="shareTitleInput"
                       name="title"
                       type="text"
                       class="text-input"
                       maxlength="80"
-                      placeholder="مثال: باقة مهام العطلة أو قناة الطبيعة"
+                      placeholder="مثال: مجموعة مهام العطلة أو قناة الطبيعة"
                       required
                     />
                   </div>
@@ -363,13 +363,13 @@
                     ></textarea>
                   </div>
                   <button type="submit" class="btn-primary-full" id="btnCreateShare">
-                    إنشاء رمز مشاركة (HDQ)
+                    إنشاء رمز مشاركة
                   </button>
                 </form>
 
                 <div id="mySharesSection" class="my-shares-block" hidden>
                   <div class="section-header-row">
-                    <h4 class="share-block-subtitle">الباقات التي أنشأتها عائلتك</h4>
+                    <h4 class="share-block-subtitle">المجموعات التي أنشأتها عائلتك</h4>
                     <span class="meta-line" id="mySharesCountBadge"></span>
                   </div>
                   <div id="mySharesList" class="my-shares-list"></div>
@@ -380,22 +380,27 @@
 
           <!-- Family Library Sub-View -->
           <div id="libraryFamilyView" class="subview-stack" hidden>
-            <div class="inset-group">
-              <div class="inset-row">
-                <span class="row-leading-icon" aria-hidden="true">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+            <!-- Google Drive 1-Click OAuth & Auto-Folders Card -->
+            <div class="exec-card drive-connect-card" id="driveConnectCard">
+              <!-- Populated dynamically by renderDriveConnectCard() -->
+            </div>
+
+            <!-- Large Video & Offline Cache Friendly Guidance -->
+            <aside class="info-tip-box" aria-label="إرشاد المقاطع الكبيرة والعمل بلا إنترنت">
+              <div class="info-tip-head">
+                <span class="row-leading-icon info-tip-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="10" />
+                    <path d="M12 16v-4" />
+                    <path d="M12 8h.01" />
                   </svg>
                 </span>
-                <div class="row-copy">
-                  <span class="row-title">جوجل درايف</span>
-                  <span class="row-meta" id="driveLinkedStatusText">لم يُربط مجلد بعد</span>
-                </div>
-                <button type="button" class="btn-secondary-sm" id="btnOpenDriveModal">
-                  ربط مجلد أو ملف
-                </button>
+                <strong class="info-tip-title">مشاركة المقاطع الكبيرة والعمل بلا إنترنت</strong>
               </div>
-            </div>
+              <p class="info-tip-text">
+                للمقاطع الكبيرة (مثل نصف جيجا): ارفعها داخل مجلد "مقاطع الفيديو" في جوجل درايف (مجاني حتى 15 جيجا) وستعمل مباشرة على جهاز الطفل بدون ضغط على الخادم، كما يمكن استخدام أي رابط مباشر آمن (HTTPS) مثل أرشيف الإنترنت المجاني. والملفات والكتب التي يفتحها الطفل تُحفظ محلياً على جهازه ليعمل بها حتى بلا إنترنت.
+              </p>
+            </aside>
 
             <div class="channel-filter-row" id="familyChannelFilterRow" hidden></div>
 
@@ -473,9 +478,192 @@
           </section>
         </div>
       </section>
+
+      <!-- TAB 5 (Platform Owner Only): استوديو المالك -->
+      <section role="tabpanel" id="panel-studio" aria-labelledby="tab-btn-studio" hidden="until-found">
+        <div class="panel-stack">
+          <div class="studio-page-head">
+            <h1 class="page-title">استوديو المالك</h1>
+            <p class="meta-line">أضف أو عدّل محتوى المتجر الرسمي وتحكم في نشره أو إخفائه لجميع العائلات.</p>
+          </div>
+
+          <!-- Owner Content Upsert Form -->
+          <section class="exec-card studio-form-card" aria-labelledby="studioFormTitle">
+            <div class="section-header-row">
+              <h2 class="share-block-title" id="studioFormTitle">إضافة عنصر جديد للمتجر</h2>
+              <button type="button" class="btn-secondary-sm" id="btnStudioCancelEdit" hidden>
+                إلغاء التعديل
+              </button>
+            </div>
+
+            <form id="studioItemForm" class="sheet-form" autocomplete="off">
+              <div class="form-row-2">
+                <div class="form-field">
+                  <label for="studioItemKind">نوع المحتوى</label>
+                  <select id="studioItemKind" name="itemKind" class="select-input">
+                    <option value="VIDEO">فيديو</option>
+                    <option value="STORY">كتاب PDF بغلاف</option>
+                    <option value="GAME">لعبة</option>
+                    <option value="TASK_PACK">مجموعة مهام</option>
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label for="studioItemAgeRange">الفئة العمرية</label>
+                  <input
+                    id="studioItemAgeRange"
+                    name="ageRange"
+                    type="text"
+                    class="text-input"
+                    maxlength="40"
+                    placeholder="٤–١٢ سنة"
+                  />
+                </div>
+              </div>
+
+              <div class="form-field">
+                <label for="studioItemTitle">العنوان</label>
+                <input
+                  id="studioItemTitle"
+                  name="title"
+                  type="text"
+                  class="text-input"
+                  maxlength="120"
+                  placeholder="مثال: رحلة النحلة العجيبة"
+                  required
+                />
+              </div>
+
+              <div class="form-field">
+                <label for="studioItemSubtitle">وصف مختصر</label>
+                <input
+                  id="studioItemSubtitle"
+                  name="subtitle"
+                  type="text"
+                  class="text-input"
+                  maxlength="200"
+                  placeholder="جملة قصيرة تظهر على البطاقة"
+                />
+              </div>
+
+              <div class="form-field">
+                <label for="studioItemCategory">التصنيف</label>
+                <input
+                  id="studioItemCategory"
+                  name="category"
+                  type="text"
+                  class="text-input"
+                  list="studioCategoryList"
+                  maxlength="60"
+                  placeholder="مثال: علوم وطبيعة"
+                />
+                <datalist id="studioCategoryList">
+                  <option value="قيم وعبادات"></option>
+                  <option value="علوم وطبيعة"></option>
+                  <option value="قصص وحكايات"></option>
+                  <option value="مهارات حياتية"></option>
+                  <option value="علم ومعرفة"></option>
+                  <option value="ألعاب تعليمية"></option>
+                  <option value="عام"></option>
+                </datalist>
+              </div>
+
+              <div class="form-field">
+                <label for="studioItemDescription">تفاصيل</label>
+                <textarea
+                  id="studioItemDescription"
+                  name="description"
+                  class="text-input share-textarea"
+                  rows="3"
+                  maxlength="1000"
+                  placeholder="وصف تفصيلي يظهر عند معاينة العنصر..."
+                ></textarea>
+              </div>
+
+              <div class="form-field">
+                <label for="studioItemCoverUrl">رابط صورة الغلاف</label>
+                <input
+                  id="studioItemCoverUrl"
+                  name="coverUrl"
+                  type="text"
+                  class="text-input"
+                  dir="ltr"
+                  placeholder="https://... أو /assets/art/..."
+                />
+              </div>
+
+              <!-- Kind-Specific Inputs -->
+              <div class="form-field" id="studioFieldVideo">
+                <label for="studioStreamUrl">رابط الفيديو (HTTPS) أو رابط جوجل درايف</label>
+                <input
+                  id="studioStreamUrl"
+                  name="streamUrl"
+                  type="text"
+                  class="text-input"
+                  dir="ltr"
+                  placeholder="https://... أو رابط ملف درايف"
+                />
+              </div>
+
+              <div class="form-field" id="studioFieldStory" hidden>
+                <label for="studioPdfUrl">رابط كتاب PDF (HTTPS) أو رابط جوجل درايف</label>
+                <input
+                  id="studioPdfUrl"
+                  name="pdfUrl"
+                  type="text"
+                  class="text-input"
+                  dir="ltr"
+                  placeholder="https://... أو رابط ملف PDF في درايف"
+                />
+                <span class="meta-line">أضف صورة غلاف الكتاب في حقل «رابط صورة الغلاف» أعلاه.</span>
+              </div>
+
+              <div class="form-field" id="studioFieldGame" hidden>
+                <label for="studioGameUrl">رابط اللعبة (HTTPS أو مسار محلي)</label>
+                <input
+                  id="studioGameUrl"
+                  name="gameUrl"
+                  type="text"
+                  class="text-input"
+                  dir="ltr"
+                  placeholder="https://... أو /kid/games/..."
+                />
+              </div>
+
+              <div class="form-field" id="studioFieldTasks" hidden>
+                <label for="studioTasksText">المهام اليومية (مهمة في كل سطر)</label>
+                <textarea
+                  id="studioTasksText"
+                  name="tasksText"
+                  class="text-input share-textarea"
+                  rows="4"
+                  placeholder="المحافظة على الصلوات الخمس&#10;قراءة قصة قبل النوم&#10;ترتيب الغرفة"
+                ></textarea>
+              </div>
+
+              <button type="submit" class="btn-primary-full" id="btnStudioSave">
+                حفظ في المتجر الرسمي
+              </button>
+            </form>
+          </section>
+
+          <!-- Official Store Items Management List -->
+          <section class="group-section" aria-labelledby="headingStudioItems">
+            <div class="section-header-row">
+              <h2 class="section-title" id="headingStudioItems">عناصر المتجر الرسمي</h2>
+              <div class="studio-list-tools">
+                <span class="meta-line" id="studioItemsCountBadge">٠ عناصر</span>
+                <button type="button" class="btn-secondary-sm" id="btnStudioRefresh">تحديث</button>
+              </div>
+            </div>
+            <div id="studioItemsList" class="store-cards-list">
+              <!-- Populated dynamically -->
+            </div>
+          </section>
+        </div>
+      </section>
     </main>
 
-    <!-- Fixed Bottom Thumb Navigation Bar (4 Tabs) -->
+    <!-- Fixed Bottom Thumb Navigation Bar (4 Tabs, 5th for Platform Owner only) -->
     <nav class="bottom-nav" aria-label="التنقل الرئيسي">
       <div class="bottom-tablist" role="tablist" aria-label="أقسام بوابة ولي الأمر" id="mainTablist">
         <button type="button" role="tab" class="bottom-tab" id="tab-btn-today" data-tab="today" aria-selected="true" tabindex="0">
@@ -533,6 +721,16 @@
             </svg>
           </span>
           <span class="tab-label">الربط</span>
+        </button>
+
+        <button type="button" role="tab" class="bottom-tab" id="tab-btn-studio" data-tab="studio" aria-selected="false" tabindex="-1" hidden>
+          <span class="tab-icon-wrap" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 20h9" />
+              <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+            </svg>
+          </span>
+          <span class="tab-label">استوديو المالك</span>
         </button>
       </div>
     </nav>
@@ -777,14 +975,14 @@
       <!-- On-Demand Drive Organization Guide -->
       <details class="sheet-guide-disclosure">
         <summary class="sheet-guide-summary">
-          <span>طريقة تنظيم مجلد درايف</span>
+          <span>خطوات الربط اليدوي السريع</span>
           <svg class="disclosure-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="m6 9 6 6 6-6" />
           </svg>
         </summary>
         <ol class="guide-steps-list">
-          <li>أنشئ مجلداً في جوجل درايف واجعل المشاركة «أي شخص لديه الرابط · مشاهد».</li>
-          <li>ضع داخله مجلدات فرعية باسم «المقاطع» و«القصص» و«الألعاب».</li>
+          <li>أنشئ مجلداً في جوجل درايف واجعل المشاركة «أي شخص لديه الرابط».</li>
+          <li>ضع داخله مجلدات «مقاطع الفيديو» و«الكتب والقصص» و«الألعاب»، ثم الصق رابط المجلد هنا.</li>
           <li>أو أرسل الملف مباشرة في محادثة البوت ليُضاف فوراً لمكتبة عائلتك.</li>
         </ol>
       </details>
