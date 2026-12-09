@@ -605,3 +605,234 @@ export async function getValidFamilyDriveAccessToken(
       : null;
   }
 }
+
+export type DriveUploadRole = "VIDEOS" | "STORIES" | "GAMES";
+
+export type UploadFileToFamilyDriveResult =
+  | { ok: true; fileId: string; folderId: string }
+  | { ok: false; error: string };
+
+const driveTextEncoder = new TextEncoder();
+
+function buildDriveMultipartRelatedBody(
+  boundary: string,
+  fileName: string,
+  mimeType: string,
+  parentFolderId: string,
+  fileBytes: Uint8Array
+): ArrayBuffer {
+  const metadataJson = JSON.stringify({
+    name: fileName,
+    parents: [parentFolderId],
+  });
+  const preamble = driveTextEncoder.encode(
+    `--${boundary}\r\n` +
+      `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+      `${metadataJson}\r\n` +
+      `--${boundary}\r\n` +
+      `Content-Type: ${mimeType}\r\n\r\n`
+  );
+  const epilogue = driveTextEncoder.encode(`\r\n--${boundary}--`);
+
+  const out = new Uint8Array(
+    preamble.byteLength + fileBytes.byteLength + epilogue.byteLength
+  );
+  out.set(preamble, 0);
+  out.set(fileBytes, preamble.byteLength);
+  out.set(epilogue, preamble.byteLength + fileBytes.byteLength);
+  return out.buffer;
+}
+
+async function resolveFamilyUploadTargetFolder(
+  db: D1Database,
+  env: Pick<Env, "GOOGLE_OAUTH_CLIENT_ID" | "GOOGLE_OAUTH_CLIENT_SECRET">,
+  familyId: string,
+  role: DriveUploadRole,
+  initialToken: string
+): Promise<{ folderId: string | null; token: string | null; error?: string }> {
+  const famRow = await db
+    .prepare(
+      `SELECT drive_root_folder_id, drive_videos_folder_id,
+              drive_stories_folder_id, drive_games_folder_id
+       FROM families
+       WHERE id = ?1
+       LIMIT 1`
+    )
+    .bind(familyId)
+    .first<{
+      drive_root_folder_id: string | null;
+      drive_videos_folder_id: string | null;
+      drive_stories_folder_id: string | null;
+      drive_games_folder_id: string | null;
+    }>();
+
+  if (!famRow) {
+    return { folderId: null, token: initialToken, error: "FAMILY_NOT_FOUND" };
+  }
+
+  const folderByRole = {
+    VIDEOS: famRow.drive_videos_folder_id || famRow.drive_root_folder_id,
+    STORIES: famRow.drive_stories_folder_id || famRow.drive_root_folder_id,
+    GAMES: famRow.drive_games_folder_id || famRow.drive_root_folder_id,
+  } as const;
+
+  if (folderByRole[role]) {
+    return { folderId: folderByRole[role], token: initialToken };
+  }
+
+  let activeToken: string | null = initialToken;
+  try {
+    const provisioned = await provisionHadaiqDriveFolders(activeToken, {
+      db,
+      familyId,
+    });
+    const picked =
+      role === "VIDEOS"
+        ? provisioned.videosFolderId
+        : role === "STORIES"
+        ? provisioned.storiesFolderId
+        : provisioned.gamesFolderId;
+    return { folderId: picked || provisioned.rootFolderId, token: activeToken };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes("(401)")) {
+      activeToken = await getValidFamilyDriveAccessToken(db, env, familyId, {
+        forceRefresh: true,
+      });
+      if (activeToken) {
+        try {
+          const provisioned = await provisionHadaiqDriveFolders(activeToken, {
+            db,
+            familyId,
+          });
+          const picked =
+            role === "VIDEOS"
+              ? provisioned.videosFolderId
+              : role === "STORIES"
+              ? provisioned.storiesFolderId
+              : provisioned.gamesFolderId;
+          return {
+            folderId: picked || provisioned.rootFolderId,
+            token: activeToken,
+          };
+        } catch (retryErr) {
+          return {
+            folderId: null,
+            token: activeToken,
+            error:
+              retryErr instanceof Error ? retryErr.message : String(retryErr),
+          };
+        }
+      }
+    }
+    return { folderId: null, token: activeToken, error: msg };
+  }
+}
+
+/**
+ * Uploads binary media bytes directly into the family's Google Drive folder
+ * (`VIDEOS` / `STORIES` / `GAMES`) using `multipart/related` and automatically
+ * refreshes expired or `401`-rejected OAuth tokens.
+ */
+export async function uploadFileToFamilyDrive(
+  db: D1Database,
+  env: Pick<Env, "GOOGLE_OAUTH_CLIENT_ID" | "GOOGLE_OAUTH_CLIENT_SECRET">,
+  familyId: string,
+  role: DriveUploadRole,
+  fileName: string,
+  mimeType: string,
+  bytes: ArrayBuffer | Uint8Array
+): Promise<UploadFileToFamilyDriveResult> {
+  await ensureDriveOAuthSchema(db);
+  let token = await getValidFamilyDriveAccessToken(db, env, familyId);
+  if (!token) {
+    return { ok: false, error: "DRIVE_NOT_CONNECTED" };
+  }
+
+  const folderResolved = await resolveFamilyUploadTargetFolder(
+    db,
+    env,
+    familyId,
+    role,
+    token
+  );
+  if (!folderResolved.folderId || !folderResolved.token) {
+    return {
+      ok: false,
+      error: folderResolved.error || "DRIVE_FOLDER_UNAVAILABLE",
+    };
+  }
+  const folderId = folderResolved.folderId;
+  token = folderResolved.token;
+
+  const cleanFileName =
+    (fileName || "hadaiq-file").replace(/[\r\n\0]/g, "").trim().slice(0, 180) ||
+    "hadaiq-file";
+  const requestedMimeType = (mimeType || "").replace(/[\r\n\0]/g, "").trim();
+  const cleanMimeType = /^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+$/.test(
+    requestedMimeType
+  )
+    ? requestedMimeType
+    : "application/octet-stream";
+  const payloadBytes =
+    bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const boundary = `hadaiq_drv_${generateDeviceToken43().slice(0, 24)}`;
+  const bodyBuffer = buildDriveMultipartRelatedBody(
+    boundary,
+    cleanFileName,
+    cleanMimeType,
+    folderId,
+    payloadBytes
+  );
+
+  const uploadUrl =
+    "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,size";
+
+  let activeToken: string | null = token;
+  for (let attempt = 0; attempt < 2 && activeToken; attempt++) {
+    try {
+      const res = await fetch(uploadUrl, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${activeToken}`,
+          "Content-Type": `multipart/related; boundary=${boundary}`,
+          Accept: "application/json",
+        },
+        body: bodyBuffer,
+      });
+
+      if (res.status === 401 && attempt === 0) {
+        await res.body?.cancel().catch(() => {});
+        activeToken = await getValidFamilyDriveAccessToken(db, env, familyId, {
+          forceRefresh: true,
+        });
+        continue;
+      }
+
+      const data = (await res.json().catch(() => ({}))) as {
+        id?: string;
+        error?: { message?: string };
+      };
+
+      if (!res.ok) {
+        return {
+          ok: false,
+          error: data.error?.message || `DRIVE_UPLOAD_HTTP_${res.status}`,
+        };
+      }
+
+      if (!data.id || !data.id.trim()) {
+        return { ok: false, error: "DRIVE_UPLOAD_MISSING_ID" };
+      }
+
+      return { ok: true, fileId: data.id.trim(), folderId };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "DRIVE_UPLOAD_NETWORK_ERROR",
+      };
+    }
+  }
+
+  return { ok: false, error: "DRIVE_TOKEN_REFRESH_FAILED" };
+}

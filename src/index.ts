@@ -13,11 +13,13 @@ import {
   computeFamilyMediaSig,
   confirmChildTaskToday,
   createChildProfile,
+  createFamilyInvite,
   createFamilySharePack,
   deleteChildProfile,
   ensureFamilyForParent,
   ensureOfficialStoreSeededOnce,
   FamilyServiceError,
+  getCurrentFamilyMember,
   getFamilyChild,
   getFamilySharePackByCode,
   handleKidRpcAction,
@@ -25,13 +27,16 @@ import {
   installStoreItem,
   isPlatformOwner,
   linkKidDeviceByCode,
+  listActiveFamilyInvites,
   listAllOfficialStoreItemsForOwner,
   listFamilyChannels,
   listFamilyChildren,
+  listFamilyMembers,
   listFamilySharePacks,
   listPendingShareSubmissions,
   listRecentChildEvents,
   listStoreAndFamilyLibraryForChild,
+  removeFamilyMember,
   reviewOfficialStoreSubmission,
   safeJsonParse,
   sanitizeSafeUrl,
@@ -42,6 +47,8 @@ import {
   uninstallStoreItem,
   unlinkKidDevice,
   updateChildProfile,
+  updateFamilyMember,
+  updateOwnMemberProfile,
   upsertOfficialStoreItemForOwner,
 } from "./core/family-service";
 import {
@@ -72,7 +79,7 @@ import {
   handleTelegramUpdate,
   notifyParentsOfTaskDone,
 } from "./telegram/bot";
-import type { Env } from "./types";
+import type { Env, FamilyMemberProfile, FamilyPermissionLevel } from "./types";
 
 const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -346,6 +353,197 @@ interface AuthenticatedParent {
   displayName: string;
   familyId: string;
   familyTitle: string;
+  currentMember: FamilyMemberProfile;
+}
+
+function requirePermission(
+  member: FamilyMemberProfile,
+  allowed: readonly FamilyPermissionLevel[],
+  customMsg?: string,
+): Response | null {
+  if (allowed.includes(member.permissionLevel)) {
+    return null;
+  }
+  const msg =
+    customMsg ||
+    (allowed.length === 1 && allowed[0] === "OWNER"
+      ? "هذه الصلاحية مخصصة لمدير العائلة فقط."
+      : "صلاحيات حسابك الحالية لا تسمح بهذا الإجراء.");
+  return errJson(403, "FORBIDDEN_PERMISSION", msg);
+}
+
+function renderSmartInstallPage(appOrigin: string, env: Env): Response {
+  const cleanOrigin = appOrigin.replace(/\/+$/, "");
+  const kidWebUrl = `${cleanOrigin}/kid/`;
+  const githubRepo = (env.GITHUB_REPO || "").trim();
+  const repoBase = githubRepo
+    ? githubRepo.startsWith("https://") || githubRepo.startsWith("http://")
+      ? githubRepo.replace(/\/+$/, "")
+      : `https://github.com/${githubRepo.replace(/^\/+|\/+$/g, "")}`
+    : "";
+  const apkUrl = repoBase ? `${repoBase}/releases/latest/download/hadaiq-kid.apk` : "";
+  const botUsername = (env.BOT_USERNAME || "hadaiq_home_bot").trim().replace(/^@/, "");
+  const nonce = generateDeviceToken43();
+
+  const apkButtonHtml = apkUrl
+    ? `<a class="btn" id="apkBtn" href="${escapeHtml(apkUrl)}">تحميل تطبيق الأندرويد المباشر (APK)</a>`
+    : "";
+
+  const html = `<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>تجهيز جهاز الطفل — حدائق</title>
+  <link rel="manifest" href="/kid/manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="/assets/icons/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/assets/icons/apple-touch-icon-180.png" />
+  <style>
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+      background: #F6F4EF;
+      color: #17120F;
+      font-family: system-ui, -apple-system, "Segoe UI", Tahoma, Arial, sans-serif;
+    }
+    .card {
+      width: min(540px, 100%);
+      background: #FFFFFF;
+      border: 1px solid #E7E1D6;
+      border-radius: 22px;
+      padding: 28px 22px;
+      box-shadow: 0 12px 32px rgba(23, 18, 15, 0.06);
+    }
+    .badge {
+      display: inline-block;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 12px;
+      background: #E8F5EE;
+      color: #1B5E3A;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 22px;
+      line-height: 1.45;
+    }
+    p {
+      margin: 0 0 14px;
+      color: #5C534A;
+      font-size: 14px;
+      line-height: 1.7;
+    }
+    .actions {
+      display: grid;
+      gap: 10px;
+      margin: 18px 0;
+    }
+    .btn {
+      display: block;
+      width: 100%;
+      padding: 13px 18px;
+      border-radius: 14px;
+      background: #2D6A4F;
+      color: #FFFFFF;
+      text-decoration: none;
+      text-align: center;
+      font-weight: 600;
+      font-size: 15px;
+    }
+    .btn.secondary {
+      background: #F2EFE9;
+      color: #17120F;
+      border: 1px solid #DDD6C9;
+    }
+    .steps {
+      margin: 16px 0 0;
+      padding: 14px 18px;
+      background: #FAF8F4;
+      border: 1px solid #EAE4D9;
+      border-radius: 14px;
+      list-style: decimal;
+      padding-right: 32px;
+      font-size: 14px;
+      line-height: 1.85;
+      color: #2B2520;
+    }
+    .hint {
+      margin-top: 12px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      background: #F8F6F1;
+      border: 1px dashed #D8D0C3;
+      font-size: 13px;
+      color: #5C534A;
+      line-height: 1.65;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <span class="badge" id="deviceBadge">تجهيز شاشة الطفل الآمنة</span>
+    <h1>تجهيز جهاز الطفل في ثوانٍ</h1>
+    <p>افتح هذا الرابط على تابلت أو هاتف الطفل لتشغيل مساحة حدائق الآمنة بلا إعلانات.</p>
+    <div class="actions">
+      ${apkButtonHtml}
+      <a class="btn ${apkUrl ? "secondary" : ""}" id="kidWebBtn" href="${escapeHtml(kidWebUrl)}">فتح شاشة الطفل مباشرة في المتصفح</a>
+    </div>
+    <ol class="steps">
+      <li>افتح شاشة الطفل من الزر أعلاه (أو ثبّت تطبيق الأندرويد على أجهزة أندرويد).</li>
+      <li>من قائمة المتصفح اختر «إضافة إلى الشاشة الرئيسية» لتعمل الشاشة بملء الجهاز ودون إنترنت للقصص المحفوظة.</li>
+      <li>سيظهر على الشاشة رمز ربط من ٦ أرقام — أرسله في بوت @${escapeHtml(botUsername)} أو في بوابة ولي الأمر للربط الفوري.</li>
+    </ol>
+    <div class="hint" id="osHint">يعمل على أجهزة أندرويد وآيفون وآيباد والمتصفحات الحديثة مجاناً.</div>
+  </main>
+  <script nonce="${nonce}">
+    (function () {
+      var ua = (navigator.userAgent || "").toLowerCase();
+      var isIos =
+        /iphone|ipad|ipod/.test(ua) ||
+        (/macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+      var isAndroid = !isIos && /android/.test(ua);
+      var badge = document.getElementById("deviceBadge");
+      var hint = document.getElementById("osHint");
+      var apkBtn = document.getElementById("apkBtn");
+      var kidWebBtn = document.getElementById("kidWebBtn");
+      if (isIos) {
+        if (apkBtn) {
+          apkBtn.hidden = true;
+          apkBtn.style.display = "none";
+        }
+        if (kidWebBtn) {
+          kidWebBtn.classList.remove("secondary");
+        }
+        if (badge) badge.textContent = "آيفون أو آيباد";
+        if (hint) hint.textContent = "افتح شاشة الطفل في متصفح Safari ثم اضغط زر المشاركة واختر «إضافة إلى الشاشة الرئيسية».";
+      } else if (isAndroid) {
+        if (badge) badge.textContent = "جهاز أندرويد";
+        if (hint) hint.textContent = "ننصح بتحميل تطبيق الأندرويد (APK) أو فتح المتصفح وإضافته للشاشة الرئيسية.";
+      }
+    })();
+  </script>
+</body>
+</html>`;
+
+  return new Response(html, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "Referrer-Policy": "no-referrer",
+      "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; manifest-src 'self'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'`,
+    },
+  });
 }
 
 async function authenticateParent(
@@ -366,11 +564,13 @@ async function authenticateParent(
       return errJson(401, "BAD_DEV_USER", "معرف تجريبي غير صالح.");
     }
     const fam = await ensureFamilyForParent(env.DB, env, { id: uid, first_name: "ولي الأمر" });
+    const currentMember = await getCurrentFamilyMember(env.DB, fam.familyId, uid, "ولي الأمر");
     return {
       telegramUserId: uid,
-      displayName: "ولي الأمر",
+      displayName: currentMember.displayName,
       familyId: fam.familyId,
       familyTitle: fam.familyTitle,
+      currentMember,
     };
   }
 
@@ -387,16 +587,24 @@ async function authenticateParent(
     return errJson(401, "INVALID_INIT_DATA", "تعذر التحقق من جلسة تيليجرام؛ أعد فتح البوابة من البوت.");
   }
 
+  const fallbackName = verified.user.first_name || "ولي الأمر";
   const fam = await ensureFamilyForParent(env.DB, env, {
     id: verified.user.id,
-    first_name: verified.user.first_name || "ولي الأمر",
+    first_name: fallbackName,
   });
+  const currentMember = await getCurrentFamilyMember(
+    env.DB,
+    fam.familyId,
+    verified.user.id,
+    fallbackName,
+  );
 
   return {
     telegramUserId: verified.user.id,
-    displayName: verified.user.first_name || "ولي الأمر",
+    displayName: currentMember.displayName,
     familyId: fam.familyId,
     familyTitle: fam.familyTitle,
+    currentMember,
   };
 }
 
@@ -432,6 +640,19 @@ export default {
           githubRepo,
           botUsername: (env.BOT_USERNAME || "hadaiq_home_bot").trim(),
         });
+      }
+
+      if ((path === "/install" || path === "/install/") && req.method === "GET") {
+        if (env.ASSETS) {
+          const assetRes = await env.ASSETS.fetch(
+            new Request(new URL("/install/index.html", req.url), {
+              method: "GET",
+              headers: req.headers,
+            }),
+          );
+          if (assetRes.ok) return assetRes;
+        }
+        return renderSmartInstallPage(appOrigin, env);
       }
 
       // 2. Telegram Bot Webhook (`/tg/webhook`)
@@ -623,8 +844,11 @@ export default {
         return errJson(404, "EMPTY_MEDIA", "لا يوجد مصدر وسائط لهذا العنصر.");
       }
 
-      // 5B. Google Drive OAuth 2.0 Callback (`GET /api/drive/oauth/callback`)
-      if (path === "/api/drive/oauth/callback" && req.method === "GET") {
+      // 5B. Google Drive OAuth 2.0 Callback (`GET /api/drive/oauth/callback` & `/api/parent/drive/oauth/callback`)
+      if (
+        (path === "/api/drive/oauth/callback" || path === "/api/parent/drive/oauth/callback") &&
+        req.method === "GET"
+      ) {
         const oauthErr = url.searchParams.get("error")?.trim();
         const stateParam = url.searchParams.get("state")?.trim() ?? "";
         if (oauthErr) {
@@ -683,7 +907,7 @@ export default {
         try {
           const redirectUri = `${appOrigin}/api/drive/oauth/callback`;
           const tokens = await exchangeGoogleOAuthCode(env, codeParam, redirectUri);
-          await provisionHadaiqDriveFolders(tokens.accessToken, {
+          const provisioned = await provisionHadaiqDriveFolders(tokens.accessToken, {
             db: env.DB,
             familyId: stateCheck.familyId,
           });
@@ -695,15 +919,35 @@ export default {
             expiresAt: tokens.expiresAt,
           });
 
+          let autoSyncedItems = 0;
+          try {
+            const syncRes = await syncFamilyDriveFolder(
+              env.DB,
+              stateCheck.familyId,
+              provisioned.rootFolderId,
+              "ROOT",
+              env.GOOGLE_DRIVE_API_KEY,
+              tokens.accessToken,
+            );
+            autoSyncedItems = syncRes.syncedItems;
+          } catch {
+            // Non-fatal: OAuth tokens and folder IDs are already persisted
+          }
+
           const emailLine = googleEmail
             ? `<p>الحساب المربوط: <strong>${escapeHtml(googleEmail)}</strong></p>`
             : "";
+          const syncLine =
+            autoSyncedItems > 0
+              ? `<p>تمت مزامنة <strong>${escapeHtml(String(autoSyncedItems))}</strong> مادة من مجلداتك تلقائياً.</p>`
+              : "";
 
           return htmlPage(
             "تم ربط جوجل درايف بنجاح",
             `<span class="badge">اكتمل الربط بنجاح</span>
              <h1>تم ربط حساب جوجل درايف وإنشاء مجلدات حدائق تلقائياً!</h1>
              ${emailLine}
+             ${syncLine}
              <ul>
                <li>المجلد الرئيسي: <strong>${escapeHtml(HADAIQ_DRIVE_FOLDER_NAMES.root)}</strong></li>
                <li>مجلد المرئيات: ${escapeHtml(HADAIQ_DRIVE_FOLDER_NAMES.videos)}</li>
@@ -737,28 +981,37 @@ export default {
 
         // GET /api/parent/bootstrap
         if (path === "/api/parent/bootstrap" && req.method === "GET") {
-          const [famRow, children, channels, storeRes, itemsRes, driveOAuthStatus] = await Promise.all([
-            env.DB.prepare("SELECT * FROM families WHERE id = ? LIMIT 1")
-              .bind(parent.familyId)
-              .first<any>(),
-            listFamilyChildren(env.DB, parent.familyId),
-            listFamilyChannels(env.DB, parent.familyId),
-            env.DB.prepare("SELECT * FROM store_catalog WHERE is_published = 1 ORDER BY rowid ASC").all<any>(),
-            env.DB.prepare(
-              `SELECT fi.*, fc.title AS channel_title
-               FROM family_items fi
-               LEFT JOIN family_channels fc ON fc.id = fi.channel_id AND fc.family_id = fi.family_id
-               WHERE fi.family_id = ? AND fi.item_kind != 'CHANNEL_LOGO'
-               ORDER BY fi.created_at DESC`,
-            )
-              .bind(parent.familyId)
-              .all<any>(),
-            getFamilyDriveOAuthStatus(env.DB, env, parent.familyId),
-          ]);
+          const [famRow, children, channels, storeRes, itemsRes, driveOAuthStatus, familyMembers, activeInvites] =
+            await Promise.all([
+              env.DB.prepare("SELECT * FROM families WHERE id = ? LIMIT 1")
+                .bind(parent.familyId)
+                .first<any>(),
+              listFamilyChildren(env.DB, parent.familyId),
+              listFamilyChannels(env.DB, parent.familyId),
+              env.DB.prepare("SELECT * FROM store_catalog WHERE is_published = 1 ORDER BY rowid ASC").all<any>(),
+              env.DB.prepare(
+                `SELECT fi.*, fc.title AS channel_title
+                 FROM family_items fi
+                 LEFT JOIN family_channels fc ON fc.id = fi.channel_id AND fc.family_id = fi.family_id
+                 WHERE fi.family_id = ? AND fi.item_kind != 'CHANNEL_LOGO'
+                 ORDER BY fi.created_at DESC`,
+              )
+                .bind(parent.familyId)
+                .all<any>(),
+              getFamilyDriveOAuthStatus(env.DB, env, parent.familyId),
+              listFamilyMembers(env.DB, parent.familyId),
+              parent.currentMember.isFamilyOwner
+                ? listActiveFamilyInvites(env.DB, parent.familyId, env.BOT_USERNAME)
+                : Promise.resolve([]),
+            ]);
 
           return json({
             ok: true,
             isPlatformOwner: isPlatformOwner(parent.telegramUserId, env),
+            currentMember: parent.currentMember,
+            familyMembers,
+            activeInvites,
+            installUrl: `${appOrigin}/install`,
             driveOAuth: {
               configured: driveOAuthStatus.configured,
               connected: driveOAuthStatus.connected,
@@ -844,8 +1097,91 @@ export default {
           });
         }
 
-        // POST /api/parent/children
+        // GET /api/parent/members
+        if (path === "/api/parent/members" && req.method === "GET") {
+          const [familyMembers, activeInvites] = await Promise.all([
+            listFamilyMembers(env.DB, parent.familyId),
+            parent.currentMember.isFamilyOwner
+              ? listActiveFamilyInvites(env.DB, parent.familyId, env.BOT_USERNAME)
+              : Promise.resolve([]),
+          ]);
+          return json({
+            ok: true,
+            currentMember: parent.currentMember,
+            familyMembers,
+            activeInvites,
+          });
+        }
+
+        // POST /api/parent/members/invite (OWNER only)
+        if (path === "/api/parent/members/invite" && req.method === "POST") {
+          const permErr = requirePermission(parent.currentMember, ["OWNER"]);
+          if (permErr) return permErr;
+          const body = (await req.json().catch(() => ({}))) as any;
+          const invite = await createFamilyInvite(
+            env.DB,
+            env,
+            parent.familyId,
+            parent.telegramUserId,
+            {
+              relationLabel: body.relationLabel,
+              permissionLevel: body.permissionLevel,
+            },
+          );
+          return json({ ok: true, ...invite });
+        }
+
+        // POST /api/parent/members/update (OWNER only)
+        if (path === "/api/parent/members/update" && req.method === "POST") {
+          const permErr = requirePermission(parent.currentMember, ["OWNER"]);
+          if (permErr) return permErr;
+          const body = (await req.json().catch(() => ({}))) as any;
+          const member = await updateFamilyMember(
+            env.DB,
+            parent.familyId,
+            parent.telegramUserId,
+            {
+              telegramUserId: body.telegramUserId,
+              permissionLevel: body.permissionLevel,
+              relationLabel: body.relationLabel,
+            },
+          );
+          return json({ ok: true, member });
+        }
+
+        // POST /api/parent/members/remove (OWNER only)
+        if (path === "/api/parent/members/remove" && req.method === "POST") {
+          const permErr = requirePermission(parent.currentMember, ["OWNER"]);
+          if (permErr) return permErr;
+          const body = (await req.json().catch(() => ({}))) as any;
+          const removed = await removeFamilyMember(
+            env.DB,
+            parent.familyId,
+            parent.telegramUserId,
+            body.telegramUserId,
+          );
+          return json(removed);
+        }
+
+        // POST /api/parent/profile (any authenticated family member)
+        if (path === "/api/parent/profile" && req.method === "POST") {
+          const body = (await req.json().catch(() => ({}))) as any;
+          const updatedProfile = await updateOwnMemberProfile(
+            env.DB,
+            parent.familyId,
+            parent.telegramUserId,
+            {
+              displayName: body.displayName,
+              relationLabel: body.relationLabel,
+            },
+          );
+          return json({ ok: true, currentMember: updatedProfile, member: updatedProfile });
+        }
+
+        // POST /api/parent/children (OWNER only)
         if (path === "/api/parent/children" && req.method === "POST") {
+          const permErr = requirePermission(parent.currentMember, ["OWNER"]);
+          if (permErr) return permErr;
           const body = (await req.json().catch(() => ({}))) as any;
           const child = await createChildProfile(env.DB, parent.familyId, {
             name: String(body.name ?? ""),
@@ -890,6 +1226,12 @@ export default {
           }
 
           if (req.method === "PATCH") {
+            const permErr = requirePermission(
+              parent.currentMember,
+              ["OWNER", "FULL"],
+              "صلاحيات حسابك لا تسمح بتعديل إعدادات الطفل ومهامه.",
+            );
+            if (permErr) return permErr;
             const body = (await req.json().catch(() => ({}))) as any;
             const updated = await updateChildProfile(env.DB, parent.familyId, childId, {
               name: body.name,
@@ -903,13 +1245,17 @@ export default {
           }
 
           if (req.method === "DELETE") {
+            const permErr = requirePermission(parent.currentMember, ["OWNER"]);
+            if (permErr) return permErr;
             await deleteChildProfile(env.DB, parent.familyId, childId);
             return json({ ok: true });
           }
         }
 
-        // POST /api/parent/pair
+        // POST /api/parent/pair (OWNER only)
         if (path === "/api/parent/pair" && req.method === "POST") {
+          const permErr = requirePermission(parent.currentMember, ["OWNER"]);
+          if (permErr) return permErr;
           const body = (await req.json().catch(() => ({}))) as any;
           const res = await linkKidDeviceByCode(
             env.DB,
@@ -921,8 +1267,10 @@ export default {
           return json(res);
         }
 
-        // POST /api/parent/unlink
+        // POST /api/parent/unlink (OWNER only)
         if (path === "/api/parent/unlink" && req.method === "POST") {
+          const permErr = requirePermission(parent.currentMember, ["OWNER"]);
+          if (permErr) return permErr;
           const body = (await req.json().catch(() => ({}))) as any;
           await unlinkKidDevice(
             env.DB,
@@ -933,7 +1281,7 @@ export default {
           return json({ ok: true });
         }
 
-        // POST /api/parent/confirm-task
+        // POST /api/parent/confirm-task (all family members)
         if (path === "/api/parent/confirm-task" && req.method === "POST") {
           const body = (await req.json().catch(() => ({}))) as any;
           const res = await confirmChildTaskToday(
@@ -946,8 +1294,14 @@ export default {
           return json(res);
         }
 
-        // POST /api/parent/item-permission
+        // POST /api/parent/item-permission (OWNER, FULL, CONTENT)
         if (path === "/api/parent/item-permission" && req.method === "POST") {
+          const permErr = requirePermission(
+            parent.currentMember,
+            ["OWNER", "FULL", "CONTENT"],
+            "صلاحيات حسابك لا تسمح بتعديل مكتبة الطفل.",
+          );
+          if (permErr) return permErr;
           const body = (await req.json().catch(() => ({}))) as any;
           const itemSource = String(body.itemSource ?? "STORE").toUpperCase() === "FAMILY" ? "FAMILY" : "STORE";
           await setChildItemPermission(
@@ -961,8 +1315,14 @@ export default {
           return json({ ok: true });
         }
 
-        // POST /api/parent/store/install
+        // POST /api/parent/store/install (OWNER, FULL, CONTENT)
         if (path === "/api/parent/store/install" && req.method === "POST") {
+          const permErr = requirePermission(
+            parent.currentMember,
+            ["OWNER", "FULL", "CONTENT"],
+            "صلاحيات حسابك لا تسمح بإدارة محتوى المتجر.",
+          );
+          if (permErr) return permErr;
           const body = (await req.json().catch(() => ({}))) as any;
           const itemId = String(body.itemId ?? "").trim();
           const target = String(body.target ?? body.childId ?? "").trim();
@@ -1000,8 +1360,14 @@ export default {
           return json({ ok: true, shares });
         }
 
-        // POST /api/parent/shares (create share pack or submit for official store review)
+        // POST /api/parent/shares (OWNER, FULL, CONTENT)
         if (path === "/api/parent/shares" && req.method === "POST") {
+          const permErr = requirePermission(
+            parent.currentMember,
+            ["OWNER", "FULL", "CONTENT"],
+            "صلاحيات حسابك لا تسمح بمشاركة المحتوى.",
+          );
+          if (permErr) return permErr;
           const body = (await req.json().catch(() => ({}))) as any;
           const action = String(body.action ?? "").trim().toLowerCase();
           if (
@@ -1037,8 +1403,14 @@ export default {
           return json({ ok: true, pack });
         }
 
-        // POST /api/parent/shares/import
+        // POST /api/parent/shares/import (OWNER, FULL, CONTENT)
         if (path === "/api/parent/shares/import" && req.method === "POST") {
+          const permErr = requirePermission(
+            parent.currentMember,
+            ["OWNER", "FULL", "CONTENT"],
+            "صلاحيات حسابك لا تسمح باستيراد حزم المشاركة.",
+          );
+          if (permErr) return permErr;
           const body = (await req.json().catch(() => ({}))) as any;
           const shareCode = String(body.shareCode ?? body.code ?? "").trim();
           const target = String(body.target ?? body.childId ?? "").trim();
@@ -1073,8 +1445,10 @@ export default {
           return json(status);
         }
 
-        // GET /api/parent/drive/oauth/start
+        // GET /api/parent/drive/oauth/start (OWNER only)
         if (path === "/api/parent/drive/oauth/start" && req.method === "GET") {
+          const permErr = requirePermission(parent.currentMember, ["OWNER"]);
+          if (permErr) return permErr;
           if (!isGoogleOAuthConfigured(env)) {
             return json({
               ok: false,
@@ -1093,19 +1467,29 @@ export default {
           });
         }
 
-        // POST /api/parent/drive/oauth/disconnect
+        // POST /api/parent/drive/oauth/disconnect (OWNER only)
         if (path === "/api/parent/drive/oauth/disconnect" && req.method === "POST") {
+          const permErr = requirePermission(parent.currentMember, ["OWNER"]);
+          if (permErr) return permErr;
           await disconnectFamilyDriveAuth(env.DB, parent.familyId);
           return json({ ok: true, connected: false });
         }
 
-        // POST /api/parent/drive-sync
+        // POST /api/parent/drive-sync (connecting a new URL requires OWNER; re-syncing existing requires OWNER/FULL/CONTENT)
         if (path === "/api/parent/drive-sync" && req.method === "POST") {
           const body = (await req.json().catch(() => ({}))) as any;
           const roleRaw = String(body.role ?? "ROOT").toUpperCase();
           const role =
             roleRaw === "VIDEOS" || roleRaw === "STORIES" || roleRaw === "GAMES" ? roleRaw : "ROOT";
           const rawInput = typeof body.driveUrlOrId === "string" ? body.driveUrlOrId.trim() : "";
+          const permErr = rawInput
+            ? requirePermission(parent.currentMember, ["OWNER"])
+            : requirePermission(
+                parent.currentMember,
+                ["OWNER", "FULL", "CONTENT"],
+                "صلاحيات حسابك لا تسمح بمزامنة مكتبة جوجل درايف.",
+              );
+          if (permErr) return permErr;
           let targetFolderId: string | null = null;
           if (rawInput) {
             const parsed = parseGoogleDriveIdFromInput(rawInput);
@@ -1154,8 +1538,14 @@ export default {
           });
         }
 
-        // POST /api/parent/library-item
+        // POST /api/parent/library-item (OWNER, FULL, CONTENT)
         if (path === "/api/parent/library-item" && req.method === "POST") {
+          const permErr = requirePermission(
+            parent.currentMember,
+            ["OWNER", "FULL", "CONTENT"],
+            "صلاحيات حسابك لا تسمح بإضافة مواد إلى المكتبة.",
+          );
+          if (permErr) return permErr;
           const body = (await req.json().catch(() => ({}))) as any;
           const rawDriveInput =
             body.driveUrlOrId !== undefined && body.driveUrlOrId !== null
@@ -1180,9 +1570,15 @@ export default {
           return json({ ok: true, ...added });
         }
 
-        // DELETE /api/parent/library-item/:itemId
+        // DELETE /api/parent/library-item/:itemId (OWNER, FULL, CONTENT)
         const delLibMatch = path.match(/^\/api\/parent\/library-item\/([^/]+)$/);
         if (delLibMatch && req.method === "DELETE") {
+          const permErr = requirePermission(
+            parent.currentMember,
+            ["OWNER", "FULL", "CONTENT"],
+            "صلاحيات حسابك لا تسمح بحذف مواد من المكتبة.",
+          );
+          if (permErr) return permErr;
           const itemId = decodeURIComponent(delLibMatch[1]);
           await env.DB.batch([
             env.DB.prepare(

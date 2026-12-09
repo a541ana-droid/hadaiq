@@ -7,6 +7,11 @@ import {
   type ChildRules,
   type ChildTaskDef,
   type Env,
+  type FamilyInviteSummary,
+  type FamilyMemberProfile,
+  type FamilyMemberRole,
+  type FamilyMemberSummary,
+  type FamilyPermissionLevel,
   type ShareReviewStatus,
   type StoreItemKind,
   type TaskIconKey,
@@ -586,10 +591,11 @@ export async function ensureFamilyForParent(
   childCount: number;
 }> {
   await ensureOfficialStoreSeededOnce(db, env);
+  await ensureFamilyGovernanceSchema(db);
 
   const existingParent = await db
     .prepare(
-      `SELECT f.id AS family_id, f.title AS family_title
+      `SELECT f.id AS family_id, f.title AS family_title, f.owner_telegram_id, fp.role
        FROM family_parents fp
        INNER JOIN families f ON f.id = fp.family_id
        WHERE fp.telegram_user_id = ?1
@@ -597,9 +603,41 @@ export async function ensureFamilyForParent(
        LIMIT 1`
     )
     .bind(tgUser.id)
-    .first<{ family_id: string; family_title: string }>();
+    .first<{
+      family_id: string;
+      family_title: string;
+      owner_telegram_id: number;
+      role: "OWNER" | "CO_PARENT";
+    }>();
 
   if (existingParent) {
+    const ts = nowIso();
+    const displayName = (tgUser.first_name || "").trim() || "ولي الأمر";
+    const isOwner =
+      existingParent.role === "OWNER" ||
+      Number(existingParent.owner_telegram_id) === tgUser.id;
+    await db
+      .prepare(
+        `INSERT INTO family_member_profiles (
+          family_id, telegram_user_id, display_name, relation_label,
+          permission_level, invited_by_telegram_id, last_active_at, created_at
+        ) VALUES (?1, ?2, ?3, 'ولي أمر', ?4, NULL, ?5, ?5)
+        ON CONFLICT(family_id, telegram_user_id) DO UPDATE SET
+          last_active_at = excluded.last_active_at,
+          display_name = CASE
+            WHEN TRIM(family_member_profiles.display_name) = '' THEN excluded.display_name
+            ELSE family_member_profiles.display_name
+          END`
+      )
+      .bind(
+        existingParent.family_id,
+        String(tgUser.id),
+        displayName,
+        isOwner ? "OWNER" : "MONITOR",
+        ts
+      )
+      .run();
+
     const countRow = await db
       .prepare(
         "SELECT COUNT(*) AS cnt FROM children WHERE family_id = ?1"
@@ -637,14 +675,23 @@ export async function ensureFamilyForParent(
       .bind(tgUser.id)
       .first<{ id: string; title: string }>();
     if (raced) {
-      await db
-        .prepare(
-          `INSERT OR IGNORE INTO family_parents (
-            family_id, telegram_user_id, display_name, role, created_at
-          ) VALUES (?1, ?2, ?3, 'OWNER', ?4)`
-        )
-        .bind(raced.id, tgUser.id, displayName, ts)
-        .run();
+      await db.batch([
+        db
+          .prepare(
+            `INSERT OR IGNORE INTO family_parents (
+              family_id, telegram_user_id, display_name, role, created_at
+            ) VALUES (?1, ?2, ?3, 'OWNER', ?4)`
+          )
+          .bind(raced.id, tgUser.id, displayName, ts),
+        db
+          .prepare(
+            `INSERT OR IGNORE INTO family_member_profiles (
+              family_id, telegram_user_id, display_name, relation_label,
+              permission_level, invited_by_telegram_id, last_active_at, created_at
+            ) VALUES (?1, ?2, ?3, 'ولي أمر', 'OWNER', NULL, ?4, ?4)`
+          )
+          .bind(raced.id, String(tgUser.id), displayName, ts),
+      ]);
       const countRow = await db
         .prepare("SELECT COUNT(*) AS cnt FROM children WHERE family_id = ?1")
         .bind(raced.id)
@@ -658,14 +705,23 @@ export async function ensureFamilyForParent(
     }
   }
 
-  await db
-    .prepare(
-      `INSERT OR IGNORE INTO family_parents (
-        family_id, telegram_user_id, display_name, role, created_at
-      ) VALUES (?1, ?2, ?3, 'OWNER', ?4)`
-    )
-    .bind(familyId, tgUser.id, displayName, ts)
-    .run();
+  await db.batch([
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO family_parents (
+          family_id, telegram_user_id, display_name, role, created_at
+        ) VALUES (?1, ?2, ?3, 'OWNER', ?4)`
+      )
+      .bind(familyId, tgUser.id, displayName, ts),
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO family_member_profiles (
+          family_id, telegram_user_id, display_name, relation_label,
+          permission_level, invited_by_telegram_id, last_active_at, created_at
+        ) VALUES (?1, ?2, ?3, 'ولي أمر', 'OWNER', NULL, ?4, ?4)`
+      )
+      .bind(familyId, String(tgUser.id), displayName, ts),
+  ]);
 
   const { childId, settingsFileId } = await mintUniqueChildIds(db);
   const starterTasks = buildStarterDailyTasks();
@@ -751,8 +807,14 @@ export async function getFamilyForTelegramUser(
 export async function addCoParentToFamily(
   db: D1Database,
   familyId: string,
-  coParent: { telegramUserId: number; displayName: string }
+  coParent: { telegramUserId: number; displayName: string },
+  options?: {
+    permissionLevel?: Exclude<FamilyPermissionLevel, "OWNER">;
+    relationLabel?: string;
+    invitedByTelegramId?: number | string | null;
+  }
 ): Promise<void> {
+  await ensureFamilyGovernanceSchema(db);
   const fam = await db
     .prepare("SELECT id FROM families WHERE id = ?1")
     .bind(familyId)
@@ -760,20 +822,44 @@ export async function addCoParentToFamily(
   if (!fam) {
     throw new FamilyServiceError("not_found", "العائلة غير موجودة", 404);
   }
-  await db
-    .prepare(
-      `INSERT INTO family_parents (family_id, telegram_user_id, display_name, role, created_at)
-       VALUES (?1, ?2, ?3, 'CO_PARENT', ?4)
-       ON CONFLICT(family_id, telegram_user_id) DO UPDATE SET
-         display_name = excluded.display_name`
-    )
-    .bind(
-      familyId,
-      coParent.telegramUserId,
-      coParent.displayName.trim() || "ولي أمر مشارك",
-      nowIso()
-    )
-    .run();
+  const ts = nowIso();
+  const displayName = coParent.displayName.trim() || "ولي أمر مشارك";
+  const perm = normalizeInvitablePermission(options?.permissionLevel ?? "MONITOR");
+  const relationLabel = sanitizeRelationLabel(options?.relationLabel);
+  const invitedBy = options?.invitedByTelegramId
+    ? String(options.invitedByTelegramId).trim()
+    : null;
+
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO family_parents (family_id, telegram_user_id, display_name, role, created_at)
+         VALUES (?1, ?2, ?3, 'CO_PARENT', ?4)
+         ON CONFLICT(family_id, telegram_user_id) DO UPDATE SET
+           display_name = excluded.display_name`
+      )
+      .bind(familyId, coParent.telegramUserId, displayName, ts),
+    db
+      .prepare(
+        `INSERT INTO family_member_profiles (
+          family_id, telegram_user_id, display_name, relation_label,
+          permission_level, invited_by_telegram_id, last_active_at, created_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
+        ON CONFLICT(family_id, telegram_user_id) DO UPDATE SET
+          display_name = excluded.display_name,
+          relation_label = excluded.relation_label,
+          permission_level = excluded.permission_level`
+      )
+      .bind(
+        familyId,
+        String(coParent.telegramUserId),
+        displayName,
+        relationLabel,
+        perm,
+        invitedBy,
+        ts
+      ),
+  ]);
 }
 
 export async function listFamilyChildren(
@@ -4369,5 +4455,1029 @@ export async function toggleOfficialStorePublishForOwner(
       ...existing,
       is_published: nextPublishedInt,
     }),
+  };
+}
+
+/* ==================== Multi-Parent Family Governance & RBAC ==================== */
+
+const governanceSchemaEnsured = new WeakSet<D1Database>();
+const INVITABLE_PERMISSIONS = new Set<Exclude<FamilyPermissionLevel, "OWNER">>([
+  "FULL",
+  "CONTENT",
+  "MONITOR",
+]);
+
+/**
+ * Lazily ensures `family_member_profiles` and `family_invites` tables and indexes
+ * exist on existing D1/SQLite databases before migration 0004 is run manually.
+ */
+export async function ensureFamilyGovernanceSchema(db: D1Database): Promise<void> {
+  if (governanceSchemaEnsured.has(db)) {
+    return;
+  }
+
+  await db.batch([
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS family_member_profiles (
+        family_id TEXT NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+        telegram_user_id TEXT NOT NULL,
+        display_name TEXT NOT NULL DEFAULT '',
+        relation_label TEXT NOT NULL DEFAULT 'ولي أمر',
+        permission_level TEXT NOT NULL DEFAULT 'MONITOR' CHECK (permission_level IN ('OWNER', 'FULL', 'CONTENT', 'MONITOR')),
+        invited_by_telegram_id TEXT,
+        last_active_at TEXT,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (family_id, telegram_user_id)
+      ) STRICT`
+    ),
+    db.prepare(
+      "CREATE INDEX IF NOT EXISTS idx_family_member_profiles_tg ON family_member_profiles(telegram_user_id)"
+    ),
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS family_invites (
+        invite_token TEXT PRIMARY KEY,
+        family_id TEXT NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+        invited_by_telegram_id TEXT NOT NULL,
+        relation_label TEXT NOT NULL DEFAULT 'ولي أمر',
+        permission_level TEXT NOT NULL DEFAULT 'MONITOR' CHECK (permission_level IN ('FULL', 'CONTENT', 'MONITOR')),
+        expires_at TEXT NOT NULL,
+        used_by_telegram_id TEXT,
+        used_at TEXT,
+        created_at TEXT NOT NULL,
+        CHECK (
+          (used_by_telegram_id IS NULL AND used_at IS NULL) OR
+          (used_by_telegram_id IS NOT NULL AND used_at IS NOT NULL)
+        )
+      ) STRICT`
+    ),
+    db.prepare(
+      "CREATE INDEX IF NOT EXISTS idx_family_invites_family ON family_invites(family_id, expires_at)"
+    ),
+    db.prepare(
+      `INSERT OR IGNORE INTO family_member_profiles (
+        family_id, telegram_user_id, display_name, relation_label,
+        permission_level, invited_by_telegram_id, last_active_at, created_at
+      )
+      SELECT fp.family_id,
+             CAST(fp.telegram_user_id AS TEXT),
+             fp.display_name,
+             'ولي أمر',
+             CASE
+               WHEN fp.role = 'OWNER' OR f.owner_telegram_id = fp.telegram_user_id THEN 'OWNER'
+               ELSE 'MONITOR'
+             END,
+             NULL,
+             NULL,
+             fp.created_at
+      FROM family_parents fp
+      INNER JOIN families f ON f.id = fp.family_id`
+    ),
+    db.prepare(
+      `UPDATE family_member_profiles
+       SET permission_level = 'OWNER'
+       WHERE EXISTS (
+         SELECT 1
+         FROM family_parents fp
+         INNER JOIN families f ON f.id = fp.family_id
+         WHERE fp.family_id = family_member_profiles.family_id
+           AND CAST(fp.telegram_user_id AS TEXT) = family_member_profiles.telegram_user_id
+           AND (fp.role = 'OWNER' OR f.owner_telegram_id = fp.telegram_user_id)
+       )`
+    ),
+    db.prepare(
+      `UPDATE family_member_profiles
+       SET permission_level = 'MONITOR'
+       WHERE permission_level = 'OWNER'
+         AND NOT EXISTS (
+           SELECT 1
+           FROM family_parents fp
+           INNER JOIN families f ON f.id = fp.family_id
+           WHERE fp.family_id = family_member_profiles.family_id
+             AND CAST(fp.telegram_user_id AS TEXT) = family_member_profiles.telegram_user_id
+             AND (fp.role = 'OWNER' OR f.owner_telegram_id = fp.telegram_user_id)
+         )`
+    ),
+    db.prepare(
+      `UPDATE family_invites
+       SET permission_level = 'MONITOR'
+       WHERE permission_level NOT IN ('FULL', 'CONTENT', 'MONITOR')`
+    ),
+  ]);
+
+  governanceSchemaEnsured.add(db);
+}
+
+export function permissionLevelArabicLabel(level: FamilyPermissionLevel): string {
+  if (level === "OWNER") return "مدير العائلة";
+  if (level === "FULL") return "إدارة كاملة";
+  if (level === "CONTENT") return "المحتوى فقط";
+  return "المتابعة والتشجيع";
+}
+
+function sanitizeRelationLabel(raw: unknown): string {
+  const s = typeof raw === "string" ? raw.trim().replace(/\s+/g, " ") : "";
+  if (!s) return "ولي أمر";
+  return s.slice(0, 40);
+}
+
+function normalizeInvitablePermission(
+  raw: unknown
+): Exclude<FamilyPermissionLevel, "OWNER"> {
+  const upper = typeof raw === "string" ? raw.trim().toUpperCase() : "";
+  if (
+    INVITABLE_PERMISSIONS.has(
+      upper as Exclude<FamilyPermissionLevel, "OWNER">
+    )
+  ) {
+    return upper as Exclude<FamilyPermissionLevel, "OWNER">;
+  }
+  throw new FamilyServiceError(
+    "BAD_PERMISSION_LEVEL",
+    "مستوى الصلاحية غير صالح (المتاح: FULL أو CONTENT أو MONITOR).",
+    400
+  );
+}
+
+function normalizeStoredPermission(
+  raw: unknown,
+  fallback: FamilyPermissionLevel
+): FamilyPermissionLevel {
+  const upper = typeof raw === "string" ? raw.trim().toUpperCase() : "";
+  if (
+    upper === "OWNER" ||
+    upper === "FULL" ||
+    upper === "CONTENT" ||
+    upper === "MONITOR"
+  ) {
+    return upper;
+  }
+  return fallback;
+}
+
+function parseTelegramUserIdParam(raw: unknown): { idNum: number; idStr: string } {
+  const normalized = normalizeDigits(String(raw ?? "")).trim();
+  if (!/^\d{1,20}$/.test(normalized)) {
+    throw new FamilyServiceError(
+      "BAD_TELEGRAM_ID",
+      "معرّف تيليجرام للعضو غير صالح.",
+      400
+    );
+  }
+  const idNum = Number(normalized);
+  if (!Number.isSafeInteger(idNum) || idNum <= 0) {
+    throw new FamilyServiceError(
+      "BAD_TELEGRAM_ID",
+      "معرّف تيليجرام للعضو غير صالح.",
+      400
+    );
+  }
+  return { idNum, idStr: normalized };
+}
+
+export async function getCurrentFamilyMember(
+  db: D1Database,
+  familyId: string,
+  telegramUserId: number,
+  fallbackDisplayName = "ولي الأمر"
+): Promise<FamilyMemberProfile> {
+  await ensureFamilyGovernanceSchema(db);
+  const row = await db
+    .prepare(
+      `SELECT fp.telegram_user_id,
+              fp.display_name AS parent_display_name,
+              fp.role,
+              f.owner_telegram_id,
+              fmp.display_name AS profile_display_name,
+              fmp.relation_label,
+              fmp.permission_level,
+              fmp.last_active_at
+       FROM family_parents fp
+       INNER JOIN families f ON f.id = fp.family_id
+       LEFT JOIN family_member_profiles fmp
+         ON fmp.family_id = fp.family_id
+        AND fmp.telegram_user_id = CAST(fp.telegram_user_id AS TEXT)
+       WHERE fp.family_id = ?1 AND fp.telegram_user_id = ?2
+       LIMIT 1`
+    )
+    .bind(familyId, telegramUserId)
+    .first<{
+      telegram_user_id: number;
+      parent_display_name: string;
+      role: FamilyMemberRole;
+      owner_telegram_id: number;
+      profile_display_name: string | null;
+      relation_label: string | null;
+      permission_level: string | null;
+      last_active_at: string | null;
+    }>();
+
+  if (!row) {
+    throw new FamilyServiceError(
+      "FORBIDDEN_PERMISSION",
+      "لست عضواً في هذه العائلة.",
+      403
+    );
+  }
+
+  const isOwner =
+    row.role === "OWNER" || Number(row.owner_telegram_id) === telegramUserId;
+  const permissionLevel: FamilyPermissionLevel = isOwner
+    ? "OWNER"
+    : normalizeStoredPermission(row.permission_level, "MONITOR");
+  if (permissionLevel === "OWNER" && !isOwner) {
+    return {
+      telegramUserId: String(telegramUserId),
+      displayName:
+        (row.profile_display_name || "").trim() ||
+        (row.parent_display_name || "").trim() ||
+        fallbackDisplayName,
+      relationLabel: sanitizeRelationLabel(row.relation_label),
+      role: "CO_PARENT",
+      permissionLevel: "MONITOR",
+      isFamilyOwner: false,
+      lastActiveAt: row.last_active_at ?? null,
+    };
+  }
+
+  return {
+    telegramUserId: String(telegramUserId),
+    displayName:
+      (row.profile_display_name || "").trim() ||
+      (row.parent_display_name || "").trim() ||
+      fallbackDisplayName,
+    relationLabel: sanitizeRelationLabel(row.relation_label),
+    role: isOwner ? "OWNER" : "CO_PARENT",
+    permissionLevel,
+    isFamilyOwner: isOwner,
+    lastActiveAt: row.last_active_at ?? null,
+  };
+}
+
+export async function listFamilyMembers(
+  db: D1Database,
+  familyId: string
+): Promise<FamilyMemberSummary[]> {
+  await ensureFamilyGovernanceSchema(db);
+  const res = await db
+    .prepare(
+      `SELECT fp.telegram_user_id,
+              fp.display_name AS parent_display_name,
+              fp.role,
+              f.owner_telegram_id,
+              fmp.display_name AS profile_display_name,
+              fmp.relation_label,
+              fmp.permission_level,
+              fmp.last_active_at
+       FROM family_parents fp
+       INNER JOIN families f ON f.id = fp.family_id
+       LEFT JOIN family_member_profiles fmp
+         ON fmp.family_id = fp.family_id
+        AND fmp.telegram_user_id = CAST(fp.telegram_user_id AS TEXT)
+       WHERE fp.family_id = ?1
+       ORDER BY CASE
+         WHEN fp.role = 'OWNER' OR f.owner_telegram_id = fp.telegram_user_id THEN 0
+         ELSE 1
+       END, fp.created_at ASC`
+    )
+    .bind(familyId)
+    .all<{
+      telegram_user_id: number;
+      parent_display_name: string;
+      role: FamilyMemberRole;
+      owner_telegram_id: number;
+      profile_display_name: string | null;
+      relation_label: string | null;
+      permission_level: string | null;
+      last_active_at: string | null;
+    }>();
+
+  return (res.results || []).map((row) => {
+    const isOwner =
+      row.role === "OWNER" ||
+      Number(row.owner_telegram_id) === Number(row.telegram_user_id);
+    const storedPerm = normalizeStoredPermission(
+      row.permission_level,
+      isOwner ? "OWNER" : "MONITOR"
+    );
+    const permissionLevel: FamilyPermissionLevel = isOwner
+      ? "OWNER"
+      : storedPerm === "OWNER"
+      ? "MONITOR"
+      : storedPerm;
+    return {
+      telegramUserId: String(row.telegram_user_id),
+      displayName:
+        (row.profile_display_name || "").trim() ||
+        (row.parent_display_name || "").trim() ||
+        "ولي الأمر",
+      relationLabel: sanitizeRelationLabel(row.relation_label),
+      role: isOwner ? "OWNER" : "CO_PARENT",
+      permissionLevel,
+      lastActiveAt: row.last_active_at ?? null,
+    };
+  });
+}
+
+export async function listActiveFamilyInvites(
+  db: D1Database,
+  familyId: string,
+  botUsername: string
+): Promise<FamilyInviteSummary[]> {
+  await ensureFamilyGovernanceSchema(db);
+  const cleanBot = (botUsername || "hadaiq_home_bot").trim().replace(/^@/, "");
+  const nowStr = nowIso();
+  const res = await db
+    .prepare(
+      `SELECT invite_token, relation_label, permission_level, expires_at
+       FROM family_invites
+       WHERE family_id = ?1
+         AND used_by_telegram_id IS NULL
+         AND used_at IS NULL
+         AND expires_at > ?2
+       ORDER BY created_at DESC
+       LIMIT 25`
+    )
+    .bind(familyId, nowStr)
+    .all<{
+      invite_token: string;
+      relation_label: string;
+      permission_level: Exclude<FamilyPermissionLevel, "OWNER">;
+      expires_at: string;
+    }>();
+
+  return (res.results || []).map((row) => ({
+    inviteToken: row.invite_token,
+    inviteUrl: `https://t.me/${cleanBot}?start=inv_${row.invite_token}`,
+    relationLabel: sanitizeRelationLabel(row.relation_label),
+    permissionLevel: normalizeInvitablePermission(row.permission_level),
+    expiresAt: row.expires_at,
+  }));
+}
+
+export async function createFamilyInvite(
+  db: D1Database,
+  env: Pick<Env, "BOT_USERNAME">,
+  familyId: string,
+  invitedByTelegramId: number,
+  input: { relationLabel?: string; permissionLevel?: string }
+): Promise<FamilyInviteSummary> {
+  await ensureFamilyGovernanceSchema(db);
+  const actor = await getCurrentFamilyMember(db, familyId, invitedByTelegramId);
+  if (!actor.isFamilyOwner) {
+    throw new FamilyServiceError(
+      "FORBIDDEN_PERMISSION",
+      "هذه الصلاحية مخصصة لمدير العائلة فقط.",
+      403
+    );
+  }
+
+  const permissionLevel =
+    input.permissionLevel !== undefined &&
+    String(input.permissionLevel).trim() !== ""
+      ? normalizeInvitablePermission(input.permissionLevel)
+      : "MONITOR";
+  const relationLabel = sanitizeRelationLabel(input.relationLabel);
+  const inviteToken = generateDeviceToken43();
+  const now = new Date();
+  const createdAt = now.toISOString();
+  const expiresAt = new Date(now.getTime() + 48 * 60 * 60 * 1000).toISOString();
+  const cleanBot = (env.BOT_USERNAME || "hadaiq_home_bot")
+    .trim()
+    .replace(/^@/, "");
+
+  await db
+    .prepare(
+      `INSERT INTO family_invites (
+        invite_token, family_id, invited_by_telegram_id,
+        relation_label, permission_level, expires_at,
+        used_by_telegram_id, used_at, created_at
+      ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, NULL, ?7)`
+    )
+    .bind(
+      inviteToken,
+      familyId,
+      String(invitedByTelegramId),
+      relationLabel,
+      permissionLevel,
+      expiresAt,
+      createdAt
+    )
+    .run();
+
+  return {
+    inviteToken,
+    inviteUrl: `https://t.me/${cleanBot}?start=inv_${inviteToken}`,
+    relationLabel,
+    permissionLevel,
+    expiresAt,
+  };
+}
+
+async function isUntouchedStarterFamily(
+  db: D1Database,
+  familyId: string,
+  ownerTelegramId: number
+): Promise<boolean> {
+  const [
+    devRow,
+    evRow,
+    itemRow,
+    chRow,
+    driveRow,
+    shareRow,
+    parentsRow,
+    childrenRes,
+  ] = await Promise.all([
+    db
+      .prepare("SELECT COUNT(*) AS cnt FROM kid_devices WHERE family_id = ?1")
+      .bind(familyId)
+      .first<{ cnt: number }>(),
+    db
+      .prepare("SELECT COUNT(*) AS cnt FROM kid_events WHERE family_id = ?1")
+      .bind(familyId)
+      .first<{ cnt: number }>(),
+    db
+      .prepare("SELECT COUNT(*) AS cnt FROM family_items WHERE family_id = ?1")
+      .bind(familyId)
+      .first<{ cnt: number }>(),
+    db
+      .prepare("SELECT COUNT(*) AS cnt FROM family_channels WHERE family_id = ?1")
+      .bind(familyId)
+      .first<{ cnt: number }>(),
+    db
+      .prepare(
+        "SELECT COUNT(*) AS cnt FROM family_drive_auth WHERE family_id = ?1"
+      )
+      .bind(familyId)
+      .first<{ cnt: number }>(),
+    db
+      .prepare(
+        "SELECT COUNT(*) AS cnt FROM family_share_packs WHERE creator_family_id = ?1"
+      )
+      .bind(familyId)
+      .first<{ cnt: number }>(),
+    db
+      .prepare(
+        "SELECT COUNT(*) AS cnt FROM family_parents WHERE family_id = ?1"
+      )
+      .bind(familyId)
+      .first<{ cnt: number }>(),
+    db
+      .prepare(
+        "SELECT name, confirmed_json, messages_json FROM children WHERE family_id = ?1"
+      )
+      .bind(familyId)
+      .all<{ name: string; confirmed_json: string; messages_json: string }>(),
+  ]);
+
+  if (
+    Number(devRow?.cnt ?? 0) > 0 ||
+    Number(evRow?.cnt ?? 0) > 0 ||
+    Number(itemRow?.cnt ?? 0) > 0 ||
+    Number(chRow?.cnt ?? 0) > 0 ||
+    Number(driveRow?.cnt ?? 0) > 0 ||
+    Number(shareRow?.cnt ?? 0) > 0 ||
+    Number(parentsRow?.cnt ?? 0) > 1
+  ) {
+    return false;
+  }
+
+  const famRow = await db
+    .prepare(
+      "SELECT owner_telegram_id, drive_root_folder_id FROM families WHERE id = ?1 LIMIT 1"
+    )
+    .bind(familyId)
+    .first<{ owner_telegram_id: number; drive_root_folder_id: string | null }>();
+  if (
+    !famRow ||
+    Number(famRow.owner_telegram_id) !== ownerTelegramId ||
+    famRow.drive_root_folder_id
+  ) {
+    return false;
+  }
+
+  const children = childrenRes.results || [];
+  if (children.length > 1) {
+    return false;
+  }
+  if (children.length === 1) {
+    const c = children[0];
+    if (
+      c.name !== "الطفل ١" ||
+      c.confirmed_json !== "{}" ||
+      c.messages_json !== "[]"
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export async function acceptFamilyInvite(
+  db: D1Database,
+  env: Pick<Env, "OFFICIAL_STORE_VIDEOS_FOLDER_ID">,
+  inviteTokenRaw: string,
+  tgUser: { id: number; first_name: string }
+): Promise<{
+  ok: true;
+  familyId: string;
+  familyTitle: string;
+  ownerTelegramId: number;
+  displayName: string;
+  relationLabel: string;
+  permissionLevel: Exclude<FamilyPermissionLevel, "OWNER">;
+}> {
+  await ensureOfficialStoreSeededOnce(db, env);
+  await ensureFamilyGovernanceSchema(db);
+
+  const trimmed = String(inviteTokenRaw ?? "").trim();
+  const token = trimmed.startsWith("inv_") ? trimmed.slice(4) : trimmed;
+  if (!/^[A-Za-z0-9_-]{12,96}$/.test(token)) {
+    throw new FamilyServiceError(
+      "invite_not_found",
+      "رابط الدعوة غير صالح أو غير مكتمل.",
+      404
+    );
+  }
+
+  const invite = await db
+    .prepare(
+      `SELECT invite_token, family_id, invited_by_telegram_id,
+              relation_label, permission_level, expires_at,
+              used_by_telegram_id, used_at
+       FROM family_invites
+       WHERE invite_token = ?1
+       LIMIT 1`
+    )
+    .bind(token)
+    .first<{
+      invite_token: string;
+      family_id: string;
+      invited_by_telegram_id: string;
+      relation_label: string;
+      permission_level: string;
+      expires_at: string;
+      used_by_telegram_id: string | null;
+      used_at: string | null;
+    }>();
+
+  if (!invite) {
+    throw new FamilyServiceError(
+      "invite_not_found",
+      "رابط الدعوة غير صالح أو غير موجود.",
+      404
+    );
+  }
+
+  if (invite.used_by_telegram_id || invite.used_at) {
+    throw new FamilyServiceError(
+      "invite_used",
+      "تم استخدام رابط الدعوة هذا مسبقاً.",
+      409
+    );
+  }
+
+  const ts = nowIso();
+  if (invite.expires_at <= ts) {
+    throw new FamilyServiceError(
+      "invite_expired",
+      "انتهت صلاحية رابط الدعوة (٤٨ ساعة). اطلب رابطاً جديداً من مدير العائلة.",
+      410
+    );
+  }
+
+  const targetFam = await db
+    .prepare("SELECT id, title, owner_telegram_id FROM families WHERE id = ?1 LIMIT 1")
+    .bind(invite.family_id)
+    .first<{ id: string; title: string; owner_telegram_id: number }>();
+  if (!targetFam) {
+    throw new FamilyServiceError(
+      "not_found",
+      "مساحة العائلة المدعوة غير موجودة.",
+      404
+    );
+  }
+
+  if (Number(targetFam.owner_telegram_id) === tgUser.id) {
+    throw new FamilyServiceError(
+      "already_owner",
+      "أنت مدير هذه العائلة بالفعل.",
+      409
+    );
+  }
+
+  const existingMemberships = await db
+    .prepare("SELECT family_id, role FROM family_parents WHERE telegram_user_id = ?1")
+    .bind(tgUser.id)
+    .all<{ family_id: string; role: FamilyMemberRole }>();
+
+  const starterFamiliesToClean: string[] = [];
+  for (const membership of existingMemberships.results || []) {
+    if (membership.family_id === invite.family_id) {
+      continue;
+    }
+    const canDiscard = await isUntouchedStarterFamily(
+      db,
+      membership.family_id,
+      tgUser.id
+    );
+    if (!canDiscard) {
+      throw new FamilyServiceError(
+        "already_in_family",
+        "حسابك مرتبط بعائلة أخرى تحتوي على بيانات حالياً.",
+        409
+      );
+    }
+    starterFamiliesToClean.push(membership.family_id);
+  }
+
+  const displayName = (tgUser.first_name || "").trim() || "ولي الأمر";
+  const relationLabel = sanitizeRelationLabel(invite.relation_label);
+  const permissionLevel = normalizeInvitablePermission(invite.permission_level);
+  const claimantId = String(tgUser.id);
+  const claimGuardSql = `EXISTS (
+    SELECT 1 FROM family_invites
+    WHERE invite_token = ?2
+      AND used_by_telegram_id = ?3
+      AND used_at = ?4
+  )`;
+  const atomicStatements: D1PreparedStatement[] = [
+    db
+      .prepare(
+        `UPDATE family_invites
+         SET used_by_telegram_id = ?1, used_at = ?2
+         WHERE invite_token = ?3
+           AND used_by_telegram_id IS NULL
+           AND used_at IS NULL
+           AND expires_at > ?2`
+      )
+      .bind(claimantId, ts, token),
+  ];
+
+  // Every cleanup statement is guarded by this exact claim. If a concurrent
+  // consumer won the token, the losing batch becomes a complete no-op.
+  for (const oldFamId of starterFamiliesToClean) {
+    atomicStatements.push(
+      db
+        .prepare(
+          `DELETE FROM family_member_profiles
+           WHERE family_id = ?1 AND ${claimGuardSql}`
+        )
+        .bind(oldFamId, token, claimantId, ts),
+      db
+        .prepare(
+          `DELETE FROM family_invites
+           WHERE family_id = ?1 AND ${claimGuardSql}`
+        )
+        .bind(oldFamId, token, claimantId, ts),
+      db
+        .prepare(
+          `DELETE FROM families
+           WHERE id = ?1 AND ${claimGuardSql}`
+        )
+        .bind(oldFamId, token, claimantId, ts)
+    );
+  }
+
+  atomicStatements.push(
+    db
+      .prepare(
+        `INSERT INTO family_parents (family_id, telegram_user_id, display_name, role, created_at)
+         SELECT fi.family_id, ?1, ?2, 'CO_PARENT', ?3
+         FROM family_invites fi
+         WHERE fi.invite_token = ?4
+           AND fi.family_id = ?5
+           AND fi.used_by_telegram_id = ?6
+           AND fi.used_at = ?3
+         ON CONFLICT(family_id, telegram_user_id) DO UPDATE SET
+           display_name = excluded.display_name`
+      )
+      .bind(
+        tgUser.id,
+        displayName,
+        ts,
+        token,
+        invite.family_id,
+        claimantId
+      ),
+    db
+      .prepare(
+        `INSERT INTO family_member_profiles (
+          family_id, telegram_user_id, display_name, relation_label,
+          permission_level, invited_by_telegram_id, last_active_at, created_at
+        )
+        SELECT fi.family_id, ?1, ?2, ?3, ?4, fi.invited_by_telegram_id, ?5, ?5
+        FROM family_invites fi
+        WHERE fi.invite_token = ?6
+          AND fi.family_id = ?7
+          AND fi.used_by_telegram_id = ?1
+          AND fi.used_at = ?5
+        ON CONFLICT(family_id, telegram_user_id) DO UPDATE SET
+          display_name = excluded.display_name,
+          relation_label = excluded.relation_label,
+          permission_level = excluded.permission_level,
+          invited_by_telegram_id = excluded.invited_by_telegram_id,
+          last_active_at = excluded.last_active_at`
+      )
+      .bind(
+        claimantId,
+        displayName,
+        relationLabel,
+        permissionLevel,
+        ts,
+        token,
+        invite.family_id
+      ),
+  );
+
+  try {
+    await db.batch(atomicStatements);
+  } catch {
+    throw new FamilyServiceError(
+      "invite_accept_failed",
+      "تعذر قبول الدعوة بأمان. يرجى إعادة المحاولة.",
+      409
+    );
+  }
+
+  const acceptedMembership = await db
+    .prepare(
+      `SELECT 1 AS ok
+       FROM family_parents fp
+       INNER JOIN family_member_profiles fmp
+         ON fmp.family_id = fp.family_id
+        AND fmp.telegram_user_id = CAST(fp.telegram_user_id AS TEXT)
+       INNER JOIN family_invites fi
+         ON fi.invite_token = ?1
+        AND fi.family_id = fp.family_id
+       WHERE fp.family_id = ?2
+         AND fp.telegram_user_id = ?3
+         AND fi.used_by_telegram_id = ?4
+         AND fi.used_at = ?5
+       LIMIT 1`
+    )
+    .bind(token, invite.family_id, tgUser.id, claimantId, ts)
+    .first<{ ok: number }>();
+
+  if (!acceptedMembership) {
+    throw new FamilyServiceError(
+      "invite_used",
+      "تم استخدام رابط الدعوة هذا مسبقاً أو انتهت صلاحيته.",
+      409
+    );
+  }
+
+  return {
+    ok: true,
+    familyId: targetFam.id,
+    familyTitle: targetFam.title,
+    ownerTelegramId: Number(targetFam.owner_telegram_id),
+    displayName,
+    relationLabel,
+    permissionLevel,
+  };
+}
+
+export async function updateFamilyMember(
+  db: D1Database,
+  familyId: string,
+  actorTelegramId: number,
+  input: {
+    telegramUserId: string | number;
+    permissionLevel?: string;
+    relationLabel?: string;
+  }
+): Promise<FamilyMemberSummary> {
+  await ensureFamilyGovernanceSchema(db);
+  const actor = await getCurrentFamilyMember(db, familyId, actorTelegramId);
+  if (!actor.isFamilyOwner) {
+    throw new FamilyServiceError(
+      "FORBIDDEN_PERMISSION",
+      "هذه الصلاحية مخصصة لمدير العائلة فقط.",
+      403
+    );
+  }
+
+  const target = parseTelegramUserIdParam(input.telegramUserId);
+  const existingRow = await db
+    .prepare(
+      `SELECT fp.telegram_user_id, fp.display_name, fp.role, f.owner_telegram_id,
+              fmp.display_name AS profile_display_name, fmp.relation_label,
+              fmp.permission_level, fmp.last_active_at
+       FROM family_parents fp
+       INNER JOIN families f ON f.id = fp.family_id
+       LEFT JOIN family_member_profiles fmp
+         ON fmp.family_id = fp.family_id
+        AND fmp.telegram_user_id = CAST(fp.telegram_user_id AS TEXT)
+       WHERE fp.family_id = ?1 AND fp.telegram_user_id = ?2
+       LIMIT 1`
+    )
+    .bind(familyId, target.idNum)
+    .first<{
+      telegram_user_id: number;
+      display_name: string;
+      role: FamilyMemberRole;
+      owner_telegram_id: number;
+      profile_display_name: string | null;
+      relation_label: string | null;
+      permission_level: string | null;
+      last_active_at: string | null;
+    }>();
+
+  if (!existingRow) {
+    throw new FamilyServiceError(
+      "not_found",
+      "العضو غير موجود في هذه العائلة.",
+      404
+    );
+  }
+
+  if (
+    existingRow.role === "OWNER" ||
+    Number(existingRow.owner_telegram_id) === target.idNum
+  ) {
+    throw new FamilyServiceError(
+      "FORBIDDEN_PERMISSION",
+      "لا يمكن تعديل صلاحيات مدير العائلة.",
+      403
+    );
+  }
+
+  const nextPermission =
+    input.permissionLevel !== undefined &&
+    String(input.permissionLevel).trim() !== ""
+      ? normalizeInvitablePermission(input.permissionLevel)
+      : normalizeInvitablePermission(
+          normalizeStoredPermission(existingRow.permission_level, "MONITOR") ===
+            "OWNER"
+            ? "MONITOR"
+            : normalizeStoredPermission(existingRow.permission_level, "MONITOR")
+        );
+
+  const nextRelation =
+    input.relationLabel !== undefined &&
+    String(input.relationLabel).trim() !== ""
+      ? sanitizeRelationLabel(input.relationLabel)
+      : sanitizeRelationLabel(existingRow.relation_label);
+
+  const displayName =
+    (existingRow.profile_display_name || "").trim() ||
+    (existingRow.display_name || "").trim() ||
+    "ولي أمر";
+  const ts = nowIso();
+
+  await db
+    .prepare(
+      `INSERT INTO family_member_profiles (
+        family_id, telegram_user_id, display_name, relation_label,
+        permission_level, invited_by_telegram_id, last_active_at, created_at
+      ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
+      ON CONFLICT(family_id, telegram_user_id) DO UPDATE SET
+        relation_label = excluded.relation_label,
+        permission_level = excluded.permission_level`
+    )
+    .bind(
+      familyId,
+      target.idStr,
+      displayName,
+      nextRelation,
+      nextPermission,
+      String(actorTelegramId),
+      ts
+    )
+    .run();
+
+  return {
+    telegramUserId: target.idStr,
+    displayName,
+    relationLabel: nextRelation,
+    role: "CO_PARENT",
+    permissionLevel: nextPermission,
+    lastActiveAt: existingRow.last_active_at ?? null,
+  };
+}
+
+export async function removeFamilyMember(
+  db: D1Database,
+  familyId: string,
+  actorTelegramId: number,
+  targetTelegramUserId: string | number
+): Promise<{ ok: true; removedTelegramUserId: string }> {
+  await ensureFamilyGovernanceSchema(db);
+  const actor = await getCurrentFamilyMember(db, familyId, actorTelegramId);
+  if (!actor.isFamilyOwner) {
+    throw new FamilyServiceError(
+      "FORBIDDEN_PERMISSION",
+      "هذه الصلاحية مخصصة لمدير العائلة فقط.",
+      403
+    );
+  }
+
+  const target = parseTelegramUserIdParam(targetTelegramUserId);
+  const existingRow = await db
+    .prepare(
+      `SELECT fp.role, f.owner_telegram_id
+       FROM family_parents fp
+       INNER JOIN families f ON f.id = fp.family_id
+       WHERE fp.family_id = ?1 AND fp.telegram_user_id = ?2
+       LIMIT 1`
+    )
+    .bind(familyId, target.idNum)
+    .first<{ role: FamilyMemberRole; owner_telegram_id: number }>();
+
+  if (!existingRow) {
+    throw new FamilyServiceError(
+      "not_found",
+      "العضو غير موجود في هذه العائلة.",
+      404
+    );
+  }
+
+  if (
+    existingRow.role === "OWNER" ||
+    Number(existingRow.owner_telegram_id) === target.idNum
+  ) {
+    throw new FamilyServiceError(
+      "FORBIDDEN_PERMISSION",
+      "لا يمكن إزالة مدير العائلة.",
+      403
+    );
+  }
+
+  await db.batch([
+    db
+      .prepare(
+        "DELETE FROM family_parents WHERE family_id = ?1 AND telegram_user_id = ?2"
+      )
+      .bind(familyId, target.idNum),
+    db
+      .prepare(
+        "DELETE FROM family_member_profiles WHERE family_id = ?1 AND telegram_user_id = ?2"
+      )
+      .bind(familyId, target.idStr),
+  ]);
+
+  return { ok: true, removedTelegramUserId: target.idStr };
+}
+
+export async function updateOwnMemberProfile(
+  db: D1Database,
+  familyId: string,
+  telegramUserId: number,
+  input: { displayName?: string; relationLabel?: string }
+): Promise<FamilyMemberProfile> {
+  await ensureFamilyGovernanceSchema(db);
+  const current = await getCurrentFamilyMember(db, familyId, telegramUserId);
+
+  const nextDisplayName =
+    input.displayName !== undefined && String(input.displayName).trim() !== ""
+      ? String(input.displayName).trim().slice(0, 60)
+      : current.displayName;
+  const nextRelationLabel =
+    input.relationLabel !== undefined &&
+    String(input.relationLabel).trim() !== ""
+      ? sanitizeRelationLabel(input.relationLabel)
+      : current.relationLabel;
+  const ts = nowIso();
+
+  const statements: D1PreparedStatement[] = [
+    db
+      .prepare(
+        `INSERT INTO family_member_profiles (
+          family_id, telegram_user_id, display_name, relation_label,
+          permission_level, invited_by_telegram_id, last_active_at, created_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?6)
+        ON CONFLICT(family_id, telegram_user_id) DO UPDATE SET
+          display_name = excluded.display_name,
+          relation_label = excluded.relation_label,
+          last_active_at = excluded.last_active_at`
+      )
+      .bind(
+        familyId,
+        String(telegramUserId),
+        nextDisplayName,
+        nextRelationLabel,
+        current.permissionLevel,
+        ts
+      ),
+  ];
+
+  if (input.displayName !== undefined && String(input.displayName).trim() !== "") {
+    statements.push(
+      db
+        .prepare(
+          "UPDATE family_parents SET display_name = ?1 WHERE family_id = ?2 AND telegram_user_id = ?3"
+        )
+        .bind(nextDisplayName, familyId, telegramUserId)
+    );
+  }
+
+  await db.batch(statements);
+
+  return {
+    ...current,
+    displayName: nextDisplayName,
+    relationLabel: nextRelationLabel,
+    lastActiveAt: ts,
   };
 }

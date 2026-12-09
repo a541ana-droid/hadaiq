@@ -18,25 +18,33 @@ import {
 } from "../src/core/crypto";
 import {
   FamilyServiceError,
+  acceptFamilyInvite,
   addFamilyMediaItem,
+  addCoParentToFamily,
   buildChildConfigPayload,
   confirmChildTaskToday,
   createChildProfile,
+  createFamilyInvite,
   createFamilySharePack,
   deleteChildProfile,
   ensureFamilyForParent,
+  ensureFamilyGovernanceSchema,
+  getCurrentFamilyMember,
   getFamilyChild,
   getFamilySharePackByCode,
   handleKidRpcAction,
   importFamilySharePack,
   installStoreItem,
   linkKidDeviceByCode,
+  listActiveFamilyInvites,
   listAllOfficialStoreItemsForOwner,
   listFamilyChildren,
+  listFamilyMembers,
   listFamilySharePacks,
   listPendingShareSubmissions,
   listStoreAndFamilyLibraryForChild,
   reviewOfficialStoreSubmission,
+  removeFamilyMember,
   sanitizeSafeUrl,
   sanitizeSharePayload,
   setChildItemPermission,
@@ -45,6 +53,8 @@ import {
   uninstallStoreItem,
   unlinkKidDevice,
   updateChildProfile,
+  updateFamilyMember,
+  updateOwnMemberProfile,
   upsertOfficialStoreItemForOwner,
 } from "../src/core/family-service";
 import { ensureOfficialStoreSeeded } from "../src/core/store-seed";
@@ -73,6 +83,10 @@ const MIGRATION_0002_SQL = readFileSync(
 );
 const MIGRATION_0003_SQL = readFileSync(
   join(import.meta.dir, "..", "db", "0003_oauth_and_owner_studio.sql"),
+  "utf8"
+);
+const MIGRATION_0004_SQL = readFileSync(
+  join(import.meta.dir, "..", "db", "0004_family_governance.sql"),
   "utf8"
 );
 
@@ -2604,6 +2618,881 @@ describe("Hadaiq Backend Core, Multi-Family ACL & Android-Compatible Kid RPC", (
       expect(hiddenDriveRes.status).toBe(403);
     } finally {
       globalThis.fetch = origFetch;
+    }
+  });
+
+  test("16. Family governance migration/runtime backfill is idempotent and invite consumption is atomic", async () => {
+    const legacySchema = SCHEMA_SQL.replace(
+      /-- 17\. FAMILY_MEMBER_PROFILES[\s\S]*$/m,
+      ""
+    );
+    const migrated = createInMemoryD1(legacySchema);
+    migrated.raw
+      .query(
+        `INSERT INTO families (id, title, owner_telegram_id, created_at, updated_at)
+         VALUES ('fam_legacy_governance', 'عائلة قديمة', 76001, ?1, ?1)`
+      )
+      .run("2026-12-09T00:00:00.000Z");
+    migrated.raw
+      .query(
+        `INSERT INTO family_parents (family_id, telegram_user_id, display_name, role, created_at)
+         VALUES ('fam_legacy_governance', 76001, 'المدير', 'OWNER', ?1),
+                ('fam_legacy_governance', 76002, 'عضو قديم', 'CO_PARENT', ?1)`
+      )
+      .run("2026-12-09T00:00:00.000Z");
+
+    migrated.raw.exec(MIGRATION_0004_SQL);
+    migrated.raw.exec(MIGRATION_0004_SQL);
+    const migratedProfiles = migrated.raw
+      .query(
+        `SELECT telegram_user_id, permission_level
+         FROM family_member_profiles
+         ORDER BY telegram_user_id`
+      )
+      .all() as Array<{ telegram_user_id: string; permission_level: string }>;
+    expect(migratedProfiles).toEqual([
+      { telegram_user_id: "76001", permission_level: "OWNER" },
+      { telegram_user_id: "76002", permission_level: "MONITOR" },
+    ]);
+
+    // A rerun repairs rows left by the earlier partial migration, which used
+    // OWNER as an unsafe profile default and permitted OWNER invite grants.
+    migrated.raw.exec("PRAGMA ignore_check_constraints = ON");
+    migrated.raw
+      .query(
+        "UPDATE family_member_profiles SET permission_level = 'OWNER' WHERE telegram_user_id = '76002'"
+      )
+      .run();
+    migrated.raw
+      .query(
+        `INSERT INTO family_invites (
+           invite_token, family_id, invited_by_telegram_id, relation_label,
+           permission_level, expires_at, used_by_telegram_id, used_at, created_at
+         ) VALUES ('partial_owner_invite', 'fam_legacy_governance', '76001',
+                   'قريب', 'OWNER', '2030-01-01T00:00:00.000Z', NULL, NULL,
+                   '2026-12-09T00:00:00.000Z')`
+      )
+      .run();
+    migrated.raw.exec("PRAGMA ignore_check_constraints = OFF");
+    migrated.raw.exec(MIGRATION_0004_SQL);
+    expect(
+      migrated.raw
+        .query(
+          "SELECT permission_level FROM family_member_profiles WHERE telegram_user_id = '76002'"
+        )
+        .get()
+    ).toEqual({ permission_level: "MONITOR" });
+    expect(
+      migrated.raw
+        .query(
+          "SELECT permission_level FROM family_invites WHERE invite_token = 'partial_owner_invite'"
+        )
+        .get()
+    ).toEqual({ permission_level: "MONITOR" });
+    expect(
+      migrated.raw
+        .query(
+          "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name IN ('family_member_profiles', 'family_invites')"
+        )
+        .get()
+    ).toEqual({ cnt: 2 });
+
+    const runtime = createInMemoryD1(legacySchema);
+    runtime.raw
+      .query(
+        `INSERT INTO families (id, title, owner_telegram_id, created_at, updated_at)
+         VALUES ('fam_runtime_governance', 'عائلة تشغيلية', 76101, ?1, ?1)`
+      )
+      .run("2026-12-09T00:00:00.000Z");
+    runtime.raw
+      .query(
+        `INSERT INTO family_parents (family_id, telegram_user_id, display_name, role, created_at)
+         VALUES ('fam_runtime_governance', 76101, 'المدير', 'OWNER', ?1),
+                ('fam_runtime_governance', 76102, 'عضو', 'CO_PARENT', ?1)`
+      )
+      .run("2026-12-09T00:00:00.000Z");
+    await ensureFamilyGovernanceSchema(runtime.db);
+    await ensureFamilyGovernanceSchema(runtime.db);
+    expect(await listFamilyMembers(runtime.db, "fam_runtime_governance")).toMatchObject([
+      { telegramUserId: "76101", permissionLevel: "OWNER" },
+      { telegramUserId: "76102", permissionLevel: "MONITOR" },
+    ]);
+
+    const { db, raw } = createInMemoryD1();
+    const owner = await ensureFamilyForParent(db, TEST_ENV, {
+      id: 76201,
+      first_name: "مدير العائلة",
+    });
+    const invite = await createFamilyInvite(
+      db,
+      { BOT_USERNAME: "hadaiq_home_bot" },
+      owner.familyId,
+      76201,
+      { relationLabel: "قريب", permissionLevel: "FULL" }
+    );
+    expect(invite.inviteUrl).toBe(
+      `https://t.me/hadaiq_home_bot?start=inv_${invite.inviteToken}`
+    );
+    const ttlMs = Date.parse(invite.expiresAt) - Date.now();
+    expect(ttlMs).toBeGreaterThan(47 * 60 * 60 * 1000);
+    expect(ttlMs).toBeLessThanOrEqual(48 * 60 * 60 * 1000 + 2_000);
+
+    const concurrent = await Promise.allSettled([
+      acceptFamilyInvite(db, TEST_ENV, invite.inviteToken, {
+        id: 76202,
+        first_name: "العضو الأول",
+      }),
+      acceptFamilyInvite(db, TEST_ENV, invite.inviteToken, {
+        id: 76203,
+        first_name: "العضو الثاني",
+      }),
+    ]);
+    expect(concurrent.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(concurrent.filter((result) => result.status === "rejected")).toHaveLength(1);
+
+    const inviteRow = raw
+      .query(
+        "SELECT used_by_telegram_id, used_at FROM family_invites WHERE invite_token = ?1"
+      )
+      .get(invite.inviteToken) as {
+      used_by_telegram_id: string;
+      used_at: string;
+    };
+    expect(["76202", "76203"]).toContain(inviteRow.used_by_telegram_id);
+    expect(inviteRow.used_at).toBeTruthy();
+    expect(await listActiveFamilyInvites(db, owner.familyId, "hadaiq_home_bot")).toEqual([]);
+
+    const winningId = Number(inviteRow.used_by_telegram_id);
+    const member = await getCurrentFamilyMember(db, owner.familyId, winningId);
+    expect(member).toMatchObject({
+      permissionLevel: "FULL",
+      relationLabel: "قريب",
+      isFamilyOwner: false,
+    });
+    const profile = await updateOwnMemberProfile(db, owner.familyId, winningId, {
+      displayName: "اسم مخصص",
+      relationLabel: "أم",
+    });
+    expect(profile).toMatchObject({ displayName: "اسم مخصص", relationLabel: "أم" });
+
+    await updateFamilyMember(db, owner.familyId, 76201, {
+      telegramUserId: winningId,
+      permissionLevel: "CONTENT",
+    });
+    expect(
+      (await getCurrentFamilyMember(db, owner.familyId, winningId)).permissionLevel
+    ).toBe("CONTENT");
+    await expect(
+      updateFamilyMember(db, owner.familyId, 76201, {
+        telegramUserId: 76201,
+        permissionLevel: "MONITOR",
+      })
+    ).rejects.toMatchObject({ code: "FORBIDDEN_PERMISSION", status: 403 });
+    await expect(
+      removeFamilyMember(db, owner.familyId, 76201, 76201)
+    ).rejects.toMatchObject({ code: "FORBIDDEN_PERMISSION", status: 403 });
+  });
+
+  test("17. Parent API enforces OWNER, FULL, CONTENT, and MONITOR mutation boundaries", async () => {
+    const { db } = createInMemoryD1();
+    const botToken = "999111222:SYNTHETIC_HADAIQ_GOVERNANCE_RBAC_TEST";
+    const signInit = (userId: number, firstName: string) => {
+      const authDate = Math.floor(Date.now() / 1000);
+      const user = JSON.stringify({ id: userId, first_name: firstName });
+      const secret = createHmac("sha256", "WebAppData").update(botToken).digest();
+      const hash = createHmac("sha256", secret)
+        .update(`auth_date=${authDate}\nuser=${user}`)
+        .digest("hex");
+      return `auth_date=${authDate}&user=${encodeURIComponent(user)}&hash=${hash}`;
+    };
+    const env: Env = {
+      DB: db,
+      AI: { async run() { return { response: "{}" }; } } as any,
+      ASSETS: { async fetch() { return new Response("Not Found", { status: 404 }); } } as any,
+      BOT_USERNAME: "hadaiq_home_bot",
+      PLATFORM_OWNER_TELEGRAM_ID: "5538711083",
+      OFFICIAL_STORE_VIDEOS_FOLDER_ID: TEST_ENV.OFFICIAL_STORE_VIDEOS_FOLDER_ID,
+      OFFICIAL_STORE_INDEX_FOLDER_ID: "1IdxFolder0001",
+      TELEGRAM_BOT_TOKEN: botToken,
+      TELEGRAM_WEBHOOK_SECRET: "governance_webhook_secret",
+    };
+    const callApi = async (
+      path: string,
+      method: string,
+      initData: string,
+      body?: unknown
+    ) => {
+      const res = await worker.fetch(
+        new Request(`https://hadaiq.example${path}`, {
+          method,
+          headers: {
+            "X-Telegram-Init-Data": initData,
+            ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+          },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        }),
+        env,
+        { waitUntil() {}, passThroughOnException() {} } as any
+      );
+      return { status: res.status, data: (await res.json()) as any };
+    };
+    const ownerId = 77001;
+    const memberId = 77002;
+    const ownerInit = signInit(ownerId, "المدير");
+    const memberInit = signInit(memberId, "العضو");
+
+    const ownerBoot = await callApi("/api/parent/bootstrap", "GET", ownerInit);
+    expect(ownerBoot.status).toBe(200);
+    expect(ownerBoot.data.currentMember).toMatchObject({
+      telegramUserId: String(ownerId),
+      permissionLevel: "OWNER",
+      isFamilyOwner: true,
+    });
+    expect(ownerBoot.data.installUrl).toBe("https://hadaiq.example/install");
+    expect(ownerBoot.data.familyMembers).toHaveLength(1);
+    expect(ownerBoot.data.activeInvites).toEqual([]);
+    const familyId = ownerBoot.data.family.id as string;
+    const childId = ownerBoot.data.children[0].id as string;
+
+    const inviteRes = await callApi(
+      "/api/parent/members/invite",
+      "POST",
+      ownerInit,
+      { relationLabel: "خال", permissionLevel: "FULL" }
+    );
+    expect(inviteRes.status).toBe(200);
+    expect(inviteRes.data.inviteUrl).toBe(
+      `https://t.me/hadaiq_home_bot?start=inv_${inviteRes.data.inviteToken}`
+    );
+    await acceptFamilyInvite(db, TEST_ENV, inviteRes.data.inviteToken, {
+      id: memberId,
+      first_name: "العضو",
+    });
+
+    const fullBoot = await callApi("/api/parent/bootstrap", "GET", memberInit);
+    expect(fullBoot.data.currentMember.permissionLevel).toBe("FULL");
+    expect(fullBoot.data.family.id).toBe(familyId);
+    expect(fullBoot.data.activeInvites).toEqual([]);
+
+    const ownerOnlyRequests: Array<{
+      path: string;
+      method: string;
+      body?: unknown;
+    }> = [
+      {
+        path: "/api/parent/members/invite",
+        method: "POST",
+        body: { permissionLevel: "MONITOR" },
+      },
+      {
+        path: "/api/parent/members/update",
+        method: "POST",
+        body: { telegramUserId: memberId, permissionLevel: "MONITOR" },
+      },
+      {
+        path: "/api/parent/members/remove",
+        method: "POST",
+        body: { telegramUserId: memberId },
+      },
+      { path: "/api/parent/children", method: "POST", body: { name: "طفل" } },
+      { path: `/api/parent/children/${childId}`, method: "DELETE" },
+      {
+        path: "/api/parent/pair",
+        method: "POST",
+        body: { childId, code: "123456" },
+      },
+      {
+        path: "/api/parent/unlink",
+        method: "POST",
+        body: { childId, deviceId: "device_test" },
+      },
+      { path: "/api/parent/drive/oauth/start", method: "GET" },
+      { path: "/api/parent/drive/oauth/disconnect", method: "POST" },
+      {
+        path: "/api/parent/drive-sync",
+        method: "POST",
+        body: { driveUrlOrId: "1AbCdEfGhIjKlMnOpQrStUv", role: "ROOT" },
+      },
+    ];
+    for (const request of ownerOnlyRequests) {
+      const response = await callApi(
+        request.path,
+        request.method,
+        memberInit,
+        request.body
+      );
+      expect(response.status).toBe(403);
+      expect(response.data.error).toBe("FORBIDDEN_PERMISSION");
+    }
+
+    const fullPatch = await callApi(
+      `/api/parent/children/${childId}`,
+      "PATCH",
+      memberInit,
+      { color: "#5EC59C" }
+    );
+    expect(fullPatch.status).toBe(200);
+    const fullContent = await callApi(
+      "/api/parent/library-item",
+      "POST",
+      memberInit,
+      { itemKind: "STORY", title: "مادة من الإدارة الكاملة" }
+    );
+    expect(fullContent.status).toBe(200);
+    expect(
+      (
+        await callApi(
+          "/api/parent/confirm-task",
+          "POST",
+          memberInit,
+          { childId, taskId: "bed", on: true }
+        )
+      ).status
+    ).toBe(200);
+
+    const ownerCannotUpdateSelf = await callApi(
+      "/api/parent/members/update",
+      "POST",
+      ownerInit,
+      { telegramUserId: ownerId, permissionLevel: "MONITOR" }
+    );
+    expect(ownerCannotUpdateSelf.status).toBe(403);
+    expect(ownerCannotUpdateSelf.data.error).toBe("FORBIDDEN_PERMISSION");
+    const ownerCannotRemoveSelf = await callApi(
+      "/api/parent/members/remove",
+      "POST",
+      ownerInit,
+      { telegramUserId: ownerId }
+    );
+    expect(ownerCannotRemoveSelf.status).toBe(403);
+    expect(ownerCannotRemoveSelf.data.error).toBe("FORBIDDEN_PERMISSION");
+
+    expect(
+      (
+        await callApi(
+          "/api/parent/members/update",
+          "POST",
+          ownerInit,
+          { telegramUserId: memberId, permissionLevel: "CONTENT", relationLabel: "عمة" }
+        )
+      ).status
+    ).toBe(200);
+    const contentPatch = await callApi(
+      `/api/parent/children/${childId}`,
+      "PATCH",
+      memberInit,
+      { name: "غير مسموح" }
+    );
+    expect(contentPatch.status).toBe(403);
+    expect(contentPatch.data.error).toBe("FORBIDDEN_PERMISSION");
+    const contentAdd = await callApi(
+      "/api/parent/library-item",
+      "POST",
+      memberInit,
+      { itemKind: "VIDEO", title: "مادة من مسؤول المحتوى" }
+    );
+    expect(contentAdd.status).toBe(200);
+    expect(
+      (
+        await callApi(
+          "/api/parent/item-permission",
+          "POST",
+          memberInit,
+          {
+            childId,
+            itemSource: "FAMILY",
+            itemId: fullContent.data.itemId,
+            enabled: false,
+          }
+        )
+      ).status
+    ).toBe(200);
+
+    await callApi(
+      "/api/parent/members/update",
+      "POST",
+      ownerInit,
+      { telegramUserId: memberId, permissionLevel: "MONITOR" }
+    );
+    const monitorLibrary = await callApi(
+      "/api/parent/library-item",
+      "POST",
+      memberInit,
+      { itemKind: "STORY", title: "محاولة ممنوعة" }
+    );
+    expect(monitorLibrary.status).toBe(403);
+    expect(monitorLibrary.data.error).toBe("FORBIDDEN_PERMISSION");
+    const monitorStore = await callApi(
+      "/api/parent/store/install",
+      "POST",
+      memberInit,
+      { itemId: "story_seed_journey", target: childId, enabled: true }
+    );
+    expect(monitorStore.status).toBe(403);
+    expect(monitorStore.data.error).toBe("FORBIDDEN_PERMISSION");
+    const monitorConfirm = await callApi(
+      "/api/parent/confirm-task",
+      "POST",
+      memberInit,
+      { childId, taskId: "pray", on: true }
+    );
+    expect(monitorConfirm.status).toBe(200);
+    const monitorProfile = await callApi(
+      "/api/parent/profile",
+      "POST",
+      memberInit,
+      { displayName: "المتابع", relationLabel: "جد" }
+    );
+    expect(monitorProfile.status).toBe(200);
+    expect(monitorProfile.data.currentMember).toMatchObject({
+      displayName: "المتابع",
+      relationLabel: "جد",
+      permissionLevel: "MONITOR",
+    });
+
+    const addedChild = await callApi(
+      "/api/parent/children",
+      "POST",
+      ownerInit,
+      { name: "طفل ثان" }
+    );
+    expect(addedChild.status).toBe(200);
+    expect(
+      (
+        await callApi(
+          `/api/parent/children/${addedChild.data.child.id}`,
+          "DELETE",
+          ownerInit
+        )
+      ).status
+    ).toBe(200);
+    expect(
+      (await callApi("/api/parent/drive/oauth/start", "GET", ownerInit)).status
+    ).toBe(200);
+    expect(
+      (await callApi("/api/parent/drive/oauth/disconnect", "POST", ownerInit)).status
+    ).toBe(200);
+
+    const members = await callApi("/api/parent/members", "GET", ownerInit);
+    expect(members.data.familyMembers).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ telegramUserId: String(ownerId), permissionLevel: "OWNER" }),
+        expect.objectContaining({
+          telegramUserId: String(memberId),
+          permissionLevel: "MONITOR",
+          displayName: "المتابع",
+          relationLabel: "جد",
+        }),
+      ])
+    );
+  });
+
+  test("18. Telegram onboarding, invite acceptance, and connected Drive auto-upload avoid triage", async () => {
+    const { db, raw } = createInMemoryD1();
+    const botToken = "999111222:SYNTHETIC_HADAIQ_ONBOARDING_UPLOAD_TEST";
+    const webhookSecret = "onboarding_upload_webhook_secret";
+    const outboundTelegram: Array<{ method: string; body: any }> = [];
+    const driveUploadBodies: string[] = [];
+    let driveUploadAttempts = 0;
+    let driveUploadSuccesses = 0;
+    let refreshCount = 0;
+    const originalFetch = globalThis.fetch;
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+          ? input.toString()
+          : input.url;
+      if (url.includes("api.telegram.org/bot")) {
+        const method = url.split("/").pop() || "";
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        outboundTelegram.push({ method, body });
+        if (method === "getFile") {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              result: {
+                file_id: body.file_id,
+                file_unique_id: `uniq_${body.file_id}`,
+                file_size: 1024,
+                file_path: `uploads/${body.file_id}.bin`,
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return new Response(
+          JSON.stringify({ ok: true, result: { message_id: outboundTelegram.length + 500 } }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("api.telegram.org/file/bot")) {
+        return new Response(new Uint8Array([1, 2, 3, 4, 5, 6]), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/octet-stream",
+            "Content-Length": "6",
+          },
+        });
+      }
+      if (url === "https://oauth2.googleapis.com/token") {
+        refreshCount += 1;
+        return new Response(
+          JSON.stringify({
+            access_token: "drive_access_refreshed",
+            expires_in: 3600,
+            token_type: "Bearer",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.startsWith("https://www.googleapis.com/upload/drive/v3/files")) {
+        driveUploadAttempts += 1;
+        const headers = new Headers(init?.headers);
+        const rawBody = init?.body as ArrayBuffer;
+        driveUploadBodies.push(new TextDecoder().decode(new Uint8Array(rawBody)));
+        if (
+          driveUploadAttempts === 1 &&
+          headers.get("Authorization") === "Bearer drive_access_old"
+        ) {
+          return new Response(JSON.stringify({ error: { message: "expired" } }), {
+            status: 401,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        driveUploadSuccesses += 1;
+        return new Response(
+          JSON.stringify({ id: `drive_auto_file_${driveUploadSuccesses}` }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      throw new Error(`Unexpected outbound fetch in governance upload test: ${url}`);
+    }) as typeof fetch;
+
+    const env: Env = {
+      DB: db,
+      AI: { async run() { return { response: "{}" }; } } as any,
+      ASSETS: { async fetch() { return new Response("Not Found", { status: 404 }); } } as any,
+      BOT_USERNAME: "hadaiq_home_bot",
+      PLATFORM_OWNER_TELEGRAM_ID: "5538711083",
+      OFFICIAL_STORE_VIDEOS_FOLDER_ID: TEST_ENV.OFFICIAL_STORE_VIDEOS_FOLDER_ID,
+      OFFICIAL_STORE_INDEX_FOLDER_ID: "1IdxFolder0001",
+      TELEGRAM_BOT_TOKEN: botToken,
+      TELEGRAM_WEBHOOK_SECRET: webhookSecret,
+      GOOGLE_OAUTH_CLIENT_ID: "drive_client_id",
+      GOOGLE_OAUTH_CLIENT_SECRET: "drive_client_secret",
+    };
+    let updateId = 9000;
+    const sendWebhook = async (payload: Record<string, unknown>) => {
+      const jobs: Promise<unknown>[] = [];
+      const res = await worker.fetch(
+        new Request("https://hadaiq.example/tg/webhook", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Telegram-Bot-Api-Secret-Token": webhookSecret,
+          },
+          body: JSON.stringify({ update_id: ++updateId, ...payload }),
+        }),
+        env,
+        {
+          waitUntil(promise: Promise<unknown>) {
+            jobs.push(promise);
+          },
+          passThroughOnException() {},
+        } as any
+      );
+      await Promise.all(jobs);
+      expect(res.status).toBe(200);
+    };
+    const signInit = (userId: number, firstName: string) => {
+      const authDate = Math.floor(Date.now() / 1000);
+      const user = JSON.stringify({ id: userId, first_name: firstName });
+      const secret = createHmac("sha256", "WebAppData").update(botToken).digest();
+      const hash = createHmac("sha256", secret)
+        .update(`auth_date=${authDate}\nuser=${user}`)
+        .digest("hex");
+      return `auth_date=${authDate}&user=${encodeURIComponent(user)}&hash=${hash}`;
+    };
+    const callApi = async (
+      path: string,
+      method: string,
+      initData: string,
+      body?: unknown
+    ) => {
+      const res = await worker.fetch(
+        new Request(`https://hadaiq.example${path}`, {
+          method,
+          headers: {
+            "X-Telegram-Init-Data": initData,
+            ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+          },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        }),
+        env,
+        { waitUntil() {}, passThroughOnException() {} } as any
+      );
+      return { status: res.status, data: (await res.json()) as any };
+    };
+
+    try {
+      const ownerId = 78001;
+      const inviteeId = 78002;
+      outboundTelegram.length = 0;
+      await sendWebhook({
+        message: {
+          message_id: 1,
+          from: { id: ownerId, first_name: "مدير جديد" },
+          chat: { id: ownerId, type: "private" },
+          date: 0,
+          text: "/start",
+        },
+      });
+      const firstStep = outboundTelegram.find((call) => call.method === "sendMessage");
+      expect(firstStep?.body?.text).toContain("اختر صفتك");
+      expect(JSON.stringify(firstStep?.body?.reply_markup)).toContain("onb:role:father");
+
+      outboundTelegram.length = 0;
+      await sendWebhook({
+        callback_query: {
+          id: "cb_onboarding_role",
+          from: { id: ownerId, first_name: "مدير جديد" },
+          message: { message_id: 1, chat: { id: ownerId, type: "private" }, date: 0 },
+          chat_instance: "onboarding_chat",
+          data: "onb:role:father",
+        },
+      });
+      const secondStep = outboundTelegram.find(
+        (call) => call.method === "editMessageText"
+      );
+      expect(secondStep?.body?.text).toContain("تم اعتماد صفتك");
+      expect(secondStep?.body?.text).toContain("ربط جوجل درايف");
+
+      outboundTelegram.length = 0;
+      await sendWebhook({
+        callback_query: {
+          id: "cb_onboarding_why",
+          from: { id: ownerId, first_name: "مدير جديد" },
+          message: { message_id: 1, chat: { id: ownerId, type: "private" }, date: 0 },
+          chat_instance: "onboarding_chat",
+          data: "onb:why_drive",
+        },
+      });
+      expect(
+        outboundTelegram.find((call) => call.method === "editMessageText")?.body?.text
+      ).toContain("الخصوصية التامة");
+
+      outboundTelegram.length = 0;
+      await sendWebhook({
+        callback_query: {
+          id: "cb_onboarding_finish",
+          from: { id: ownerId, first_name: "مدير جديد" },
+          message: { message_id: 1, chat: { id: ownerId, type: "private" }, date: 0 },
+          chat_instance: "onboarding_chat",
+          data: "onb:finish",
+        },
+      });
+      const finalStep = outboundTelegram.find(
+        (call) => call.method === "editMessageText"
+      );
+      expect(finalStep?.body?.text).toContain("مساحة عائلتك جاهزة");
+      expect(finalStep?.body?.text).toContain("https://hadaiq.example/install");
+
+      const ownerFamily = raw
+        .query("SELECT id FROM families WHERE owner_telegram_id = ?1")
+        .get(ownerId) as { id: string };
+      expect(
+        (await getCurrentFamilyMember(db, ownerFamily.id, ownerId)).relationLabel
+      ).toBe("أب");
+
+      const invite = await callApi(
+        "/api/parent/members/invite",
+        "POST",
+        signInit(ownerId, "مدير جديد"),
+        { relationLabel: "قريب", permissionLevel: "MONITOR" }
+      );
+      expect(invite.status).toBe(200);
+      outboundTelegram.length = 0;
+      await sendWebhook({
+        message: {
+          message_id: 2,
+          from: { id: inviteeId, first_name: "عضو مدعو" },
+          chat: { id: inviteeId, type: "private" },
+          date: 0,
+          text: `/start inv_${invite.data.inviteToken}`,
+        },
+      });
+      const ownerNotice = outboundTelegram.find(
+        (call) => call.method === "sendMessage" && Number(call.body?.chat_id) === ownerId
+      );
+      const inviteeWelcome = outboundTelegram.find(
+        (call) =>
+          call.method === "sendMessage" && Number(call.body?.chat_id) === inviteeId
+      );
+      expect(ownerNotice?.body?.text).toContain("انضم فرد جديد");
+      expect(inviteeWelcome?.body?.text).toContain("تم قبول الدعوة بنجاح");
+      expect(JSON.stringify(inviteeWelcome?.body?.reply_markup)).toContain("role:mother");
+
+      outboundTelegram.length = 0;
+      await sendWebhook({
+        callback_query: {
+          id: "cb_invitee_role",
+          from: { id: inviteeId, first_name: "عضو مدعو" },
+          message: { message_id: 2, chat: { id: inviteeId, type: "private" }, date: 0 },
+          chat_instance: "invitee_chat",
+          data: "role:mother",
+        },
+      });
+      expect(
+        outboundTelegram.find((call) => call.method === "editMessageText")?.body?.text
+      ).toContain("تم اعتماد صفتك: أم");
+      expect(
+        (await getCurrentFamilyMember(db, ownerFamily.id, inviteeId)).relationLabel
+      ).toBe("أم");
+
+      outboundTelegram.length = 0;
+      await sendWebhook({
+        message: {
+          message_id: 3,
+          from: { id: 78003, first_name: "محاولة ثانية" },
+          chat: { id: 78003, type: "private" },
+          date: 0,
+          text: `/start inv_${invite.data.inviteToken}`,
+        },
+      });
+      expect(
+        outboundTelegram.find((call) => call.method === "sendMessage")?.body?.text
+      ).toContain("مسبقاً");
+      expect(
+        raw
+          .query("SELECT COUNT(*) AS cnt FROM family_parents WHERE telegram_user_id = 78003")
+          .get()
+      ).toEqual({ cnt: 0 });
+
+      raw
+        .query(
+          `UPDATE families
+           SET drive_root_folder_id = 'drive_root_auto',
+               drive_videos_folder_id = 'drive_videos_auto',
+               drive_stories_folder_id = 'drive_stories_auto',
+               drive_games_folder_id = 'drive_games_auto'
+           WHERE id = ?1`
+        )
+        .run(ownerFamily.id);
+      raw
+        .query(
+          `INSERT INTO family_drive_auth (
+             family_id, google_email, access_token, refresh_token, expires_at, updated_at
+           ) VALUES (?1, 'family@example.com', 'drive_access_old', 'drive_refresh_token', ?2, ?3)`
+        )
+        .run(
+          ownerFamily.id,
+          new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+          new Date().toISOString()
+        );
+
+      const mediaMessages = [
+        {
+          message_id: 10,
+          from: { id: ownerId, first_name: "مدير جديد" },
+          chat: { id: ownerId, type: "private" },
+          date: 0,
+          caption: "مقطع العلوم",
+          video: {
+            file_id: "video_auto_1",
+            file_unique_id: "video_unique_1",
+            width: 640,
+            height: 360,
+            duration: 30,
+            file_name: "science.mp4",
+            mime_type: "video/mp4",
+            file_size: 1024,
+          },
+        },
+        {
+          message_id: 11,
+          from: { id: ownerId, first_name: "مدير جديد" },
+          chat: { id: ownerId, type: "private" },
+          date: 0,
+          caption: "كتاب الطبيعة",
+          document: {
+            file_id: "pdf_auto_1",
+            file_unique_id: "pdf_unique_1",
+            file_name: "nature.pdf",
+            mime_type: "application/pdf",
+            file_size: 1024,
+          },
+        },
+        {
+          message_id: 12,
+          from: { id: ownerId, first_name: "مدير جديد" },
+          chat: { id: ownerId, type: "private" },
+          date: 0,
+          caption: "صورة الحديقة",
+          photo: [
+            {
+              file_id: "photo_auto_1",
+              file_unique_id: "photo_unique_1",
+              width: 800,
+              height: 600,
+              file_size: 1024,
+            },
+          ],
+        },
+      ];
+
+      for (const message of mediaMessages) {
+        outboundTelegram.length = 0;
+        await sendWebhook({ message });
+        const confirmations = outboundTelegram.filter(
+          (call) => call.method === "sendMessage"
+        );
+        expect(confirmations).toHaveLength(1);
+        expect(confirmations[0].body.text).toContain("تم حفظه تلقائياً");
+        expect(confirmations[0].body.text).not.toContain("في أي قناة");
+        expect(confirmations[0].body.text).not.toContain("هل نضيف");
+      }
+
+      expect(refreshCount).toBe(1);
+      expect(driveUploadAttempts).toBe(4);
+      expect(driveUploadSuccesses).toBe(3);
+      expect(driveUploadBodies.some((body) => body.includes("science.mp4"))).toBe(true);
+      expect(driveUploadBodies.some((body) => body.includes("drive_videos_auto"))).toBe(true);
+      expect(driveUploadBodies.some((body) => body.includes("drive_stories_auto"))).toBe(true);
+
+      const uploadedItems = raw
+        .query(
+          `SELECT item_kind, source_mode, drive_file_id
+           FROM family_items
+           WHERE family_id = ?1 AND drive_file_id LIKE 'drive_auto_file_%'
+           ORDER BY rowid ASC`
+        )
+        .all(ownerFamily.id) as Array<{
+        item_kind: string;
+        source_mode: string;
+        drive_file_id: string;
+      }>;
+      expect(uploadedItems).toEqual([
+        {
+          item_kind: "VIDEO",
+          source_mode: "GOOGLE_DRIVE",
+          drive_file_id: "drive_auto_file_1",
+        },
+        {
+          item_kind: "STORY",
+          source_mode: "GOOGLE_DRIVE",
+          drive_file_id: "drive_auto_file_2",
+        },
+        {
+          item_kind: "STORY",
+          source_mode: "GOOGLE_DRIVE",
+          drive_file_id: "drive_auto_file_3",
+        },
+      ]);
+    } finally {
+      globalThis.fetch = originalFetch;
     }
   });
 });

@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#17120F">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="حدائق">
+  <title>تثبيت حديقة الطفل · حدائق</title>
+  <link rel="manifest" href="/kid/manifest.webmanifest">
+  <link rel="icon" type="image/png" href="/assets/icons/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/assets/icons/apple-touch-icon-180.png">
+  <style>
+    @font-face {
+      font-family: "Readex Pro";
+      src: url("/assets/fonts/ReadexPro-Regular.ttf") format("truetype");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "Readex Pro";
+      src: url("/assets/fonts/ReadexPro-Medium.ttf") format("truetype");
+      font-weight: 500;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "Readex Pro";
+      src: url("/assets/fonts/ReadexPro-SemiBold.ttf") format("truetype");
+      font-weight: 600;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    :root {
+      --bg: #17120F;
+      --bg-raised: #211A16;
+      --surface: #2A221D;
+      --surface-hi: #372C25;
+      --line: rgba(255, 255, 255, 0.08);
+      --border: #4A3B31;
+      --text: #FFF4E6;
+      --text-2: #D9C8B4;
+      --brand: #FF9A3C;
+      --brand-ink: #2B1706;
+      --done: #46D3B4;
+      --done-ink: #08332B;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: "Readex Pro", system-ui, sans-serif;
+      font-size: 16px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .i-stroke {
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex-shrink: 0;
+    }
+
+    .install-shell {
+      min-height: 100dvh;
+      display: grid;
+      place-items: center;
+      padding: max(1.25rem, env(safe-area-inset-top, 0px))
+               max(1.1rem, env(safe-area-inset-right, 0px))
+               max(1.25rem, env(safe-area-inset-bottom, 0px))
+               max(1.1rem, env(safe-area-inset-left, 0px));
+    }
+
+    .install-card {
+      width: min(520px, 100%);
+      background-color: var(--bg-raised);
+      border: 1px solid var(--border);
+      border-radius: 26px;
+      padding: 1.75rem 1.4rem;
+      display: flex;
+      flex-direction: column;
+      gap: 1.15rem;
+      box-shadow: 0 20px 48px rgba(0, 0, 0, 0.45);
+    }
+
+    .brand-head {
+      display: flex;
+      align-items: center;
+      gap: 0.95rem;
+    }
+
+    .brand-icon {
+      inline-size: 68px;
+      block-size: 68px;
+      border-radius: 18px;
+      border: 2px solid var(--brand);
+      background-color: var(--surface);
+      flex-shrink: 0;
+    }
+
+    .device-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.25rem 0.85rem;
+      border-radius: 999px;
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--done);
+      font-size: 0.95rem;
+      font-weight: 600;
+      margin-bottom: 0.35rem;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(1.35rem, 3vw, 1.7rem);
+      font-weight: 600;
+      line-height: 1.35;
+    }
+
+    .lead {
+      margin: 0;
+      color: var(--text-2);
+      font-size: 1rem;
+    }
+
+    .panel {
+      display: flex;
+      flex-direction: column;
+      gap: 0.9rem;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.6rem;
+      inline-size: 100%;
+      min-block-size: 64px;
+      min-inline-size: 64px;
+      padding: 0.75rem 1.25rem;
+      border-radius: 999px;
+      border: 2px solid transparent;
+      font-family: inherit;
+      font-size: 1.05rem;
+      font-weight: 600;
+      text-decoration: none;
+      text-align: center;
+      cursor: pointer;
+      transition: transform 0.12s ease, background-color 0.15s ease;
+    }
+
+    .btn:active {
+      transform: scale(0.98);
+    }
+
+    .btn:focus-visible {
+      outline: 3px solid var(--text);
+      outline-offset: 3px;
+    }
+
+    .btn-primary {
+      background-color: var(--brand);
+      color: var(--brand-ink);
+    }
+
+    .btn-secondary {
+      background-color: var(--surface);
+      color: var(--text);
+      border-color: var(--border);
+      font-size: 1rem;
+    }
+
+    .btn-secondary:hover {
+      background-color: var(--surface-hi);
+    }
+
+    .btn-done {
+      background-color: var(--done);
+      color: var(--done-ink);
+    }
+
+    .fallback-box {
+      background-color: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      padding: 1rem 1.1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+
+    .fallback-title {
+      margin: 0;
+      font-size: 0.98rem;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .steps-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+    }
+
+    .step-item {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      background-color: var(--bg-raised);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 0.75rem 0.9rem;
+      font-size: 0.98rem;
+      color: var(--text);
+    }
+
+    .step-icon {
+      inline-size: 40px;
+      block-size: 40px;
+      border-radius: 12px;
+      background-color: var(--surface-hi);
+      color: var(--brand);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .calm-note {
+      margin: 0;
+      padding-top: 0.6rem;
+      border-top: 1px solid var(--line);
+      color: var(--text-2);
+      font-size: 0.95rem;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <main class="install-shell">
+    <section class="install-card" aria-labelledby="install-title">
+      <div class="brand-head">
+        <img class="brand-icon" src="/assets/icons/icon-192.png" alt="شعار حدائق">
+        <div>
+          <span class="device-pill" id="device-badge">تجهيز جهاز الطفل</span>
+          <h1 id="install-title">تثبيت حديقة الطفل</h1>
+        </div>
+      </div>
+
+      <p class="lead" id="install-lead">
+        افتح هذه الصفحة على هاتف أو جهاز الطفل اللوحي لتثبيت الحديقة وتشغيلها بهدوء وبلا إعلانات.
+      </p>
+
+      <!-- ١. واجهة أندرويد -->
+      <div id="panel-android" class="panel" hidden>
+        <a id="android-apk-btn" class="btn btn-primary" href="#apk" hidden>
+          <svg class="i-stroke" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path d="M12 3v12"/>
+            <path d="m7 10 5 5 5-5"/>
+            <path d="M4 19h16"/>
+          </svg>
+          <span>تثبيت تطبيق أندرويد</span>
+        </a>
+
+        <button id="android-pwa-btn" type="button" class="btn btn-primary" hidden>
+          <svg class="i-stroke" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <rect x="5" y="2" width="14" height="20" rx="3"/>
+            <path d="M12 8v6"/>
+            <path d="m9 11 3 3 3-3"/>
+          </svg>
+          <span>تثبيت على الشاشة الرئيسية</span>
+        </button>
+
+        <div id="android-fallback-box" class="fallback-box">
+          <p class="fallback-title" id="android-fallback-title">
+            أو أضفه للشاشة الرئيسية كموقع (بدون تحميل ملف)
+          </p>
+          <button id="android-pwa-secondary-btn" type="button" class="btn btn-secondary" hidden>
+            <svg class="i-stroke" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <path d="M12 5v14"/>
+              <path d="M5 12h14"/>
+            </svg>
+            <span>إضافة للشاشة الرئيسية بلمسة واحدة</span>
+          </button>
+          <ul id="android-chrome-steps" class="steps-list">
+            <li class="step-item">
+              <span class="step-icon" aria-hidden="true">
+                <svg class="i-stroke" viewBox="0 0 24 24" width="20" height="20">
+                  <circle cx="12" cy="5" r="1"/>
+                  <circle cx="12" cy="12" r="1"/>
+                  <circle cx="12" cy="19" r="1"/>
+                </svg>
+              </span>
+              <span>١) افتح قائمة Chrome بالأعلى،</span>
+            </li>
+            <li class="step-item">
+              <span class="step-icon" aria-hidden="true">
+                <svg class="i-stroke" viewBox="0 0 24 24" width="20" height="20">
+                  <rect x="4" y="4" width="16" height="16" rx="3"/>
+                  <path d="M12 8v8"/>
+                  <path d="M8 12h8"/>
+                </svg>
+              </span>
+              <span>٢) اختر «إضافة إلى الشاشة الرئيسية» ثم «تثبيت».</span>
+            </li>
+          </ul>
+          <a class="btn btn-secondary" href="/kid/">
+            <svg class="i-stroke" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <path d="M12 20v-8"/>
+              <path d="M12 12c-4 0-6.5-2.8-6.5-6 3.2 0 5.6 1.8 6.5 6Z"/>
+              <path d="M12 14c4 0 6.5-2.8 6.5-6-3.2 0-5.6 1.8-6.5 6Z"/>
+            </svg>
+            <span>افتح حديقة الطفل الآن</span>
+          </a>
+        </div>
+      </div>
+
+      <!-- ٢. واجهة آيفون وآيباد (iOS) — بدون APK مطلقاً -->
+      <div id="panel-ios" class="panel" hidden>
+        <div class="fallback-box">
+          <p class="fallback-title">خطوتان لإضافة الحديقة إلى الشاشة الرئيسية:</p>
+          <ul class="steps-list">
+            <li class="step-item">
+              <span class="step-icon" aria-hidden="true">
+                <svg class="i-stroke" viewBox="0 0 24 24" width="20" height="20">
+                  <path d="M12 3v12"/>
+                  <path d="m8 7 4-4 4 4"/>
+                  <path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>
+                </svg>
+              </span>
+              <span>١) اضغط زر المشاركة بالأسفل،</span>
+            </li>
+            <li class="step-item">
+              <span class="step-icon" aria-hidden="true">
+                <svg class="i-stroke" viewBox="0 0 24 24" width="20" height="20">
+                  <rect x="4" y="4" width="16" height="16" rx="3"/>
+                  <path d="M12 8v8"/>
+                  <path d="M8 12h8"/>
+                </svg>
+              </span>
+              <span>٢) اختر "إضافة إلى الشاشة الرئيسية"</span>
+            </li>
+          </ul>
+        </div>
+        <a class="btn btn-primary" href="/kid/">
+          <svg class="i-stroke" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path d="M12 20v-8"/>
+            <path d="M12 12c-4 0-6.5-2.8-6.5-6 3.2 0 5.6 1.8 6.5 6Z"/>
+            <path d="M12 14c4 0 6.5-2.8 6.5-6-3.2 0-5.6 1.8-6.5 6Z"/>
+          </svg>
+          <span>افتح حديقة الطفل الآن</span>
+        </a>
+      </div>
+
+      <!-- ٣. أجهزة سطح المكتب والأجهزة الأخرى -->
+      <div id="panel-desktop" class="panel" hidden>
+        <a class="btn btn-primary" href="/kid/">
+          <svg class="i-stroke" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path d="M12 20v-8"/>
+            <path d="M12 12c-4 0-6.5-2.8-6.5-6 3.2 0 5.6 1.8 6.5 6Z"/>
+            <path d="M12 14c4 0 6.5-2.8 6.5-6-3.2 0-5.6 1.8-6.5 6Z"/>
+          </svg>
+          <span>افتح حديقة الطفل</span>
+        </a>
+        <button id="desktop-pwa-btn" type="button" class="btn btn-done" hidden>
+          <svg class="i-stroke" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="14" rx="3"/>
+            <path d="M12 8v6"/>
+            <path d="m9 11 3 3 3-3"/>
+          </svg>
+          <span>ثبّت على الشاشة الرئيسية</span>
+        </button>
+      </div>
+
+      <p class="calm-note">
+        عند فتح الحديقة سيظهر رمز من ٦ أرقام؛ أظهره للشخص الذي يدير أسرتك لتجهيز الحديقة فوراً.
+      </p>
+    </section>
+  </main>
+
+  <script>
+    (() => {
+      "use strict";
+
+      if ("serviceWorker" in navigator) {
+        window.addEventListener("load", () => {
+          navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+        });
+      }
+
+      const ua = navigator.userAgent || "";
+      const isIOS =
+        /iphone|ipad|ipod/i.test(ua) ||
+        (/macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
+      const isAndroid = !isIOS && /android/i.test(ua);
+
+      const badge = document.getElementById("device-badge");
+      const lead = document.getElementById("install-lead");
+      const panelAndroid = document.getElementById("panel-android");
+      const panelIos = document.getElementById("panel-ios");
+      const panelDesktop = document.getElementById("panel-desktop");
+
+      const apkBtn = document.getElementById("android-apk-btn");
+      const androidPwaBtn = document.getElementById("android-pwa-btn");
+      const androidPwaSecBtn = document.getElementById("android-pwa-secondary-btn");
+      const androidFallbackTitle = document.getElementById("android-fallback-title");
+      const androidChromeSteps = document.getElementById("android-chrome-steps");
+      const desktopPwaBtn = document.getElementById("desktop-pwa-btn");
+
+      let deferredPrompt = null;
+      let hasApk = false;
+
+      function safeHttpUrl(raw) {
+        const str = String(raw || "").trim();
+        if (!str) return "";
+        try {
+          const parsed = new URL(str, window.location.origin);
+          if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+            return parsed.href;
+          }
+        } catch {
+          // ignore malformed URL
+        }
+        return "";
+      }
+
+      function syncAndroidInstallUi() {
+        if (!isAndroid) return;
+        if (hasApk) {
+          apkBtn.hidden = false;
+          androidPwaBtn.hidden = true;
+          androidFallbackTitle.textContent = "أو أضفه للشاشة الرئيسية كموقع (بدون تحميل ملف)";
+          androidPwaSecBtn.hidden = !deferredPrompt;
+          androidChromeSteps.hidden = Boolean(deferredPrompt);
+        } else {
+          apkBtn.hidden = true;
+          androidPwaBtn.hidden = !deferredPrompt;
+          androidFallbackTitle.textContent = deferredPrompt
+            ? "أو افتح الحديقة مباشرة عبر المتصفح:"
+            : "أضف الحديقة إلى الشاشة الرئيسية في خطوتين:";
+          androidPwaSecBtn.hidden = true;
+          androidChromeSteps.hidden = Boolean(deferredPrompt);
+        }
+      }
+
+      async function triggerPwaInstall() {
+        if (!deferredPrompt) return;
+        const promptEv = deferredPrompt;
+        deferredPrompt = null;
+        try {
+          await promptEv.prompt();
+          await promptEv.userChoice;
+        } catch {
+          // ignore user dismissal
+        }
+        syncAndroidInstallUi();
+        if (desktopPwaBtn) desktopPwaBtn.hidden = true;
+      }
+
+      window.addEventListener("beforeinstallprompt", (e) => {
+        e.preventDefault();
+        deferredPrompt = e;
+        if (isAndroid) {
+          syncAndroidInstallUi();
+        } else if (!isIOS && desktopPwaBtn) {
+          desktopPwaBtn.hidden = false;
+        }
+      });
+
+      window.addEventListener("appinstalled", () => {
+        deferredPrompt = null;
+        syncAndroidInstallUi();
+        if (desktopPwaBtn) desktopPwaBtn.hidden = true;
+      });
+
+      androidPwaBtn?.addEventListener("click", triggerPwaInstall);
+      androidPwaSecBtn?.addEventListener("click", triggerPwaInstall);
+      desktopPwaBtn?.addEventListener("click", triggerPwaInstall);
+
+      if (isIOS) {
+        badge.textContent = "آيفون أو آيباد";
+        lead.textContent = "أضف حديقة الطفل إلى الشاشة الرئيسية لتعمل كتطبيق مستقل وبملء الشاشة.";
+        panelIos.hidden = false;
+      } else if (isAndroid) {
+        badge.textContent = "جهاز أندرويد";
+        lead.textContent = "ثبّت حديقة الطفل على هذا الجهاز لتعمل بهدوء وبدون إعلانات أو إنترنت.";
+        panelAndroid.hidden = false;
+        syncAndroidInstallUi();
+
+        fetch("/api/public/app-info", {
+          method: "GET",
+          headers: { Accept: "application/json" },
+          credentials: "same-origin"
+        })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data) => {
+            if (!data || data.ok === false) return;
+            const apkUrl = safeHttpUrl(data.apkUrl);
+            if (apkUrl) {
+              hasApk = true;
+              apkBtn.href = apkUrl;
+              apkBtn.setAttribute("rel", "noopener noreferrer");
+              apkBtn.setAttribute("download", "hadaiq-kid.apk");
+            } else {
+              hasApk = false;
+            }
+            syncAndroidInstallUi();
+          })
+          .catch(() => {
+            hasApk = false;
+            syncAndroidInstallUi();
+          });
+      } else {
+        badge.textContent = "تثبيت على الجهاز";
+        lead.textContent = "افتح حديقة الطفل أو ثبّتها على الشاشة الرئيسية للوصول السريع.";
+        panelDesktop.hidden = false;
+      }
+    })();
+  </script>
+</body>
+</html>

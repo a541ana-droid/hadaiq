@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#17120F">
   <title>حدائق · قنوات البيت الآمنة</title>
-  <link rel="icon" type="image/png" href="/assets/art/app-icon.png">
+  <link rel="icon" type="image/png" href="/assets/icons/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/assets/icons/apple-touch-icon-180.png">
   <style>
     @font-face {
       font-family: "Readex Pro";
@@ -49,6 +50,10 @@
 
     *, *::before, *::after {
       box-sizing: border-box;
+    }
+
+    [hidden] {
+      display: none !important;
     }
 
     html, body {
@@ -146,7 +151,7 @@
     .subtitle {
       margin: 0;
       color: var(--text-2);
-      font-size: 0.96rem;
+      font-size: 1rem;
     }
 
     .gateways-grid {
@@ -184,7 +189,7 @@
     .gateway-card p {
       margin: 0;
       color: var(--text-2);
-      font-size: 0.93rem;
+      font-size: 0.98rem;
     }
 
     .gateway-actions {
@@ -209,7 +214,7 @@
       padding: 0.65rem 1rem;
       border-radius: 999px;
       font-family: inherit;
-      font-size: 0.95rem;
+      font-size: 0.98rem;
       font-weight: 600;
       text-decoration: none;
       text-align: center;
@@ -242,7 +247,7 @@
       color: var(--text);
       border-color: var(--border);
       font-weight: 500;
-      font-size: 0.92rem;
+      font-size: 0.96rem;
     }
 
     .btn-outline:hover {
@@ -251,21 +256,20 @@
 
     .btn-apk {
       grid-column: 1 / -1;
-      min-block-size: 54px;
+      min-block-size: 64px;
       border-color: rgba(70, 211, 180, 0.45);
       color: var(--text);
     }
 
-    .btn-apk.is-unconfigured {
-      border-color: var(--border);
-      color: var(--text-2);
+    .btn-install-guide {
+      grid-column: 1 / -1;
     }
 
     .apk-meta {
       margin: -0.35rem 0 0;
-      font-size: 0.84rem;
+      font-size: 0.95rem;
       color: var(--text-3);
-      line-height: 1.45;
+      line-height: 1.5;
     }
 
     .apk-meta a {
@@ -299,14 +303,14 @@
 
     .pillar h3 {
       margin: 0;
-      font-size: 0.98rem;
+      font-size: 1.02rem;
       font-weight: 600;
       color: var(--brand);
     }
 
     .pillar p {
       margin: 0;
-      font-size: 0.86rem;
+      font-size: 0.95rem;
       color: var(--text-2);
     }
   </style>
@@ -351,17 +355,25 @@
             </svg>
             <span>تجربة الحديقة مباشرة</span>
           </a>
-          <a class="btn btn-outline btn-apk" id="apkDownloadBtn" href="#apk-releases">
+          <a class="btn btn-outline btn-install-guide" href="/install">
+            <svg class="i-stroke" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <rect x="5" y="2" width="14" height="20" rx="3"/>
+              <path d="M12 8v6"/>
+              <path d="m9 11 3 3 3-3"/>
+            </svg>
+            <span>تجهيز وتثبيت جهاز الطفل</span>
+          </a>
+          <a class="btn btn-outline btn-apk" id="apkDownloadBtn" href="#apk-releases" hidden>
             <svg class="i-stroke" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
               <polyline points="7 10 12 15 17 10"/>
               <line x1="12" y1="15" x2="12" y2="3"/>
             </svg>
-            <span>تحميل تطبيق الأندرويد المباشر (APK)</span>
+            <span>تثبيت تطبيق أندرويد (APK)</span>
           </a>
         </div>
         <p class="apk-meta" id="apkReleaseMeta" aria-live="polite">
-          يعمل كتطبيق أندرويد مستقل للتابلت أو مباشرة عبر المتصفح دون إنترنت.
+          افتح صفحة «تجهيز وتثبيت جهاز الطفل» على هاتف الطفل أو جهازه اللوحي للبدء في خطوة واحدة.
         </p>
       </article>
 
@@ -446,6 +458,10 @@
       const apkBtn = document.getElementById("apkDownloadBtn");
       const apkMeta = document.getElementById("apkReleaseMeta");
       const tgBtn = document.getElementById("parentTelegramBtn");
+      const ua = navigator.userAgent || "";
+      const isIOS =
+        /iphone|ipad|ipod/i.test(ua) ||
+        (/macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
 
       function safeHttpUrl(raw) {
         const str = String(raw || "").trim();
@@ -474,16 +490,9 @@
         return "";
       }
 
-      let hasConfiguredApk = false;
-      apkBtn?.addEventListener("click", (e) => {
-        if (!hasConfiguredApk) {
-          e.preventDefault();
-          if (apkMeta) {
-            apkMeta.textContent =
-              "رابط APK المباشر غير مفعّل بعد على هذا الخادم (يُضبط عبر متغير GITHUB_REPO)، ويمكنك تثبيت شاشة الطفل مباشرة من زر «فتح شاشة الطفل».";
-          }
-        }
-      });
+      if (apkBtn) {
+        apkBtn.hidden = true;
+      }
 
       fetch("/api/public/app-info", {
         method: "GET",
@@ -504,14 +513,13 @@
           const apkUrl = safeHttpUrl(data.apkUrl);
           const releasesUrl = normalizeGithubReleasesUrl(data.githubRepo);
 
-          if (apkUrl && apkBtn) {
-            hasConfiguredApk = true;
+          if (apkUrl && !isIOS && apkBtn) {
+            apkBtn.hidden = false;
             apkBtn.href = apkUrl;
             apkBtn.setAttribute("rel", "noopener noreferrer");
             apkBtn.setAttribute("download", "hadaiq-kid.apk");
-            apkBtn.classList.remove("is-unconfigured");
             if (apkMeta) {
-              apkMeta.textContent = "حزمة الأندرويد المباشرة جاهزة للتنزيل من GitHub Releases";
+              apkMeta.textContent = "حزمة الأندرويد المباشرة جاهزة للتنزيل";
               if (releasesUrl) {
                 const sep = document.createTextNode(" · ");
                 const link = document.createElement("a");
@@ -524,18 +532,15 @@
               }
             }
           } else if (apkBtn) {
-            hasConfiguredApk = false;
-            apkBtn.href = "#";
-            apkBtn.removeAttribute("download");
-            apkBtn.classList.add("is-unconfigured");
+            apkBtn.hidden = true;
             if (apkMeta) {
               apkMeta.textContent =
-                "يتم ربط تحميل APK المباشر تلقائياً من GitHub Releases عند تفعيل GITHUB_REPO.";
+                "افتح صفحة «تجهيز وتثبيت جهاز الطفل» على جهاز الطفل لتثبيت الحديقة على الشاشة الرئيسية.";
             }
           }
         })
         .catch(() => {
-          // Keep static fallback cleanly when offline
+          if (apkBtn) apkBtn.hidden = true;
         });
     })();
   </script>

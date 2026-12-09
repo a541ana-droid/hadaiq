@@ -876,7 +876,7 @@
         state.pairCode = String(res.code).trim();
         codeText.textContent = formatPairingCodeAr(state.pairCode);
         statusText.textContent =
-          "بانتظار إدخال الرمز في جهاز أمّك أو أبيك...";
+          "بانتظار إدخال الرمز لدى الشخص الذي يدير أسرتك...";
         state.pairPollTimer = setInterval(pollPairingStatus, 5000);
       } else {
         codeText.textContent = "--- ---";
@@ -914,12 +914,12 @@
         try {
           localStorage.setItem(LS_TOKEN, res.token);
         } catch (_e) {}
-        statusText.textContent = "تم ربط الحديقة بنجاح! جاري فتح واحتك...";
+        statusText.textContent = "تم تجهيز حديقتك! جاري فتحها الآن...";
         const ok = await syncChildConfig();
         if (ok) {
           enterAppShell();
         } else {
-          statusText.textContent = "تم ربط الحديقة! سنفتحها تلقائياً فور استقرار الاتصال...";
+          statusText.textContent = "تم تجهيز حديقتك! سنفتحها تلقائياً فور استقرار الاتصال...";
         }
         return;
       }
@@ -1266,6 +1266,7 @@
     const dismissed = readJsonLS(LS_DISMISSED_MSGS, {});
     dismissed[msgId] = Date.now();
     writeJsonLS(LS_DISMISSED_MSGS, dismissed);
+    showToast("وصلت رسالتك");
     renderShellChrome();
   }
 
@@ -1282,7 +1283,19 @@
       monogram.setAttribute("aria-label", "حديقة " + name);
     }
     if (offlinePill) {
-      offlinePill.hidden = typeof navigator !== "undefined" ? navigator.onLine !== false : true;
+      const hasLocalCopy = Boolean(
+        state.isPreview ||
+          readJsonLS(LS_CONFIG, null) ||
+          Object.keys(state.cachedMediaMap || {}).length > 0
+      );
+      const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+      offlinePill.hidden = !(hasLocalCopy || isOffline);
+      offlinePill.classList.toggle("is-offline", isOffline);
+      offlinePill.classList.toggle("is-ready", !isOffline && hasLocalCopy);
+      const pillText = document.getElementById("offline-indicator-text");
+      if (pillText) {
+        pillText.textContent = "جاهز بلا إنترنت";
+      }
     }
 
     const activeMsgs = getActiveParentMessages();
@@ -1332,7 +1345,7 @@
   function renderGardenHub() {
     const stage = document.getElementById("main-stage");
     const cfg = state.config;
-    const childName = escapeHtml((cfg && cfg.name) || "بطل");
+    const childName = escapeHtml((cfg && cfg.name) || "الطفل");
     const storiesCount = getInstalledStories().length;
     const gamesCount =
       cfg && cfg.catalog && Array.isArray(cfg.catalog.games) ? cfg.catalog.games.length : 0;
@@ -1914,7 +1927,7 @@
         "</button>" +
         '<button type="button" class="kid-btn ' + (featuredCached ? "kid-btn-done" : "kid-btn-surface") + '" data-cache-vid="' + escapeHtml(featured.id) + '">' +
         (featuredCached ? ICONS.check : ICONS.download) +
-        "<span>" + (featuredCached ? "محفوظ بلا إنترنت" : "تنزيل للمشاهدة بلا إنترنت") + "</span>" +
+        "<span>" + (featuredCached ? "محفوظ على الجهاز" : "حفظ للجهاز") + "</span>" +
         "</button>" +
         "</div>" +
         "</div>" +
@@ -1950,7 +1963,7 @@
           '<h3 class="yt-video-title">' + escapeHtml(v.title) + "</h3>" +
           '<p class="yt-video-sub">' + escapeHtml(chTitle) + " · " + escapeHtml(v.category || "عام") + "</p>" +
           "</div>" +
-          '<button type="button" class="yt-save-btn' + (isCached ? " is-saved" : "") + '" data-cache-vid="' + escapeHtml(v.id) + '" aria-label="' + (isCached ? "محفوظ بلا إنترنت" : "تنزيل المقطع") + '" title="' + (isCached ? "محفوظ بلا إنترنت" : "تنزيل بلا إنترنت") + '">' +
+          '<button type="button" class="yt-save-btn' + (isCached ? " is-saved" : "") + '" data-cache-vid="' + escapeHtml(v.id) + '" aria-label="' + (isCached ? "محفوظ على الجهاز" : "حفظ للجهاز") + '" title="' + (isCached ? "محفوظ على الجهاز" : "حفظ للجهاز") + '">' +
           (isCached ? ICONS.check : ICONS.download) +
           "</button>" +
           "</div>" +
@@ -2163,7 +2176,7 @@
     btn.innerHTML =
       (isCached ? ICONS.check : ICONS.download) +
       "<span>" +
-      (isCached ? "محفوظ بلا إنترنت" : "حفظ بلا إنترنت") +
+      (isCached ? "محفوظ على الجهاز" : "حفظ للجهاز") +
       "</span>";
     btn.className = "kid-btn " + (isCached ? "kid-btn-done" : "kid-btn-secondary");
   }
@@ -2325,7 +2338,7 @@
           const pageCount = Array.isArray(st.pages) ? st.pages.length : 0;
           const isPdfBook = Boolean(st.pdfUrl && isSafeAppOrHttpsUrl(st.pdfUrl));
           const usePdfJacket = isPdfBook && !hasCustomPdfCover(st);
-          const countLabel = isPdfBook && pageCount === 0 ? "كتاب PDF" : toAr(pageCount) + " ص";
+          const countLabel = isPdfBook && pageCount === 0 ? "كتاب" : toAr(pageCount) + " ص";
           const catLabel = st.category || st.subtitle || "مكتبة الأسرة";
           let coverBodyHtml = "";
 
@@ -2335,7 +2348,7 @@
               '<div class="book-cover-face book-cover-jacket book-jacket-' + theme + '">' +
               '<div class="book-jacket-frame">' +
               '<div class="book-jacket-top-row">' +
-              '<span class="book-pdf-corner-badge">كتاب PDF</span>' +
+              '<span class="book-pdf-corner-badge">كتاب</span>' +
               "</div>" +
               '<div class="book-jacket-center">' +
               '<div class="book-jacket-ornament" aria-hidden="true">' +
@@ -2498,7 +2511,7 @@
     const narrateBtn = document.getElementById("btn-narrate-story");
     const pdfStatusEl = ensureStoryPdfStatusEl();
 
-    const cleanTitle = (story.title && String(story.title).trim()) || "كتاب PDF";
+    const cleanTitle = (story.title && String(story.title).trim()) || "كتاب";
     if (titleEl) titleEl.textContent = cleanTitle;
 
     if (story.pdfUrl && isSafeAppOrHttpsUrl(story.pdfUrl) && pages.length === 0) {
@@ -2508,14 +2521,14 @@
       textEl.hidden = true;
       narrateBtn.hidden = true;
       if (pdfStatusEl) {
-        pdfStatusEl.textContent = "ملف PDF · القراءة الحرة";
+        pdfStatusEl.textContent = "كتاب · القراءة الحرة";
         pdfStatusEl.hidden = false;
       }
       pdfFrame.hidden = false;
-      pdfFrame.title = cleanTitle + " · ملف PDF";
+      pdfFrame.title = cleanTitle + " · كتاب";
       pdfFrame.src = String(story.pdfUrl).trim();
       cacheUrlInOfflineMedia(story.pdfUrl, MAX_AUTO_ASSET_BYTES);
-      counterEl.textContent = "ملف PDF · القراءة الحرة";
+      counterEl.textContent = "كتاب · القراءة الحرة";
       prevBtn.disabled = true;
       prevBtn.hidden = true;
       nextLabel.textContent = "إتمام";
@@ -2820,6 +2833,7 @@
         type: "task_done",
         task: taskId
       });
+      showToast("أحسنت إنجازك");
     } else {
       delete doneMap[taskId];
       writeJsonLS(doneKey, doneMap);

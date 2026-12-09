@@ -29,6 +29,36 @@ export type ShareReviewStatus =
   | "APPROVED"
   | "REJECTED";
 
+export type FamilyPermissionLevel = "OWNER" | "FULL" | "CONTENT" | "MONITOR";
+export type FamilyMemberRole = "OWNER" | "CO_PARENT";
+
+export interface FamilyMemberProfile {
+  telegramUserId: string;
+  displayName: string;
+  relationLabel: string;
+  role: FamilyMemberRole;
+  permissionLevel: FamilyPermissionLevel;
+  isFamilyOwner: boolean;
+  lastActiveAt: string | null;
+}
+
+export interface FamilyMemberSummary {
+  telegramUserId: string;
+  displayName: string;
+  relationLabel: string;
+  role: FamilyMemberRole;
+  permissionLevel: FamilyPermissionLevel;
+  lastActiveAt: string | null;
+}
+
+export interface FamilyInviteSummary {
+  inviteToken: string;
+  inviteUrl: string;
+  relationLabel: string;
+  permissionLevel: Exclude<FamilyPermissionLevel, "OWNER">;
+  expiresAt: string;
+}
+
 export type PlaceKey = "watch" | "stories" | "games" | "seeds" | "channels";
 
 export interface ChildPlaces {
