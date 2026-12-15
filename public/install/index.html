@@ -273,7 +273,7 @@
         افتح هذه الصفحة على هاتف أو جهاز الطفل اللوحي لتثبيت الحديقة وتشغيلها بهدوء وبلا إعلانات.
       </p>
 
-      <!-- ١. واجهة أندرويد -->
+      <!-- 1. واجهة أندرويد -->
       <div id="panel-android" class="panel" hidden>
         <a id="android-apk-btn" class="btn btn-primary" href="#apk" hidden>
           <svg class="i-stroke" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
@@ -313,7 +313,7 @@
                   <circle cx="12" cy="19" r="1"/>
                 </svg>
               </span>
-              <span>١) افتح قائمة Chrome بالأعلى،</span>
+              <span>1) افتح قائمة Chrome بالأعلى،</span>
             </li>
             <li class="step-item">
               <span class="step-icon" aria-hidden="true">
@@ -323,7 +323,7 @@
                   <path d="M8 12h8"/>
                 </svg>
               </span>
-              <span>٢) اختر «إضافة إلى الشاشة الرئيسية» ثم «تثبيت».</span>
+              <span>2) اختر «إضافة إلى الشاشة الرئيسية» ثم «تثبيت».</span>
             </li>
           </ul>
           <a class="btn btn-secondary" href="/kid/">
@@ -337,7 +337,7 @@
         </div>
       </div>
 
-      <!-- ٢. واجهة آيفون وآيباد (iOS) — بدون APK مطلقاً -->
+      <!-- 2. واجهة آيفون وآيباد (iOS) — بدون APK مطلقاً -->
       <div id="panel-ios" class="panel" hidden>
         <div class="fallback-box">
           <p class="fallback-title">خطوتان لإضافة الحديقة إلى الشاشة الرئيسية:</p>
@@ -350,7 +350,7 @@
                   <path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>
                 </svg>
               </span>
-              <span>١) اضغط زر المشاركة بالأسفل،</span>
+              <span>1) اضغط زر المشاركة بالأسفل،</span>
             </li>
             <li class="step-item">
               <span class="step-icon" aria-hidden="true">
@@ -360,7 +360,7 @@
                   <path d="M8 12h8"/>
                 </svg>
               </span>
-              <span>٢) اختر "إضافة إلى الشاشة الرئيسية"</span>
+              <span>2) اختر "إضافة إلى الشاشة الرئيسية"</span>
             </li>
           </ul>
         </div>
@@ -374,7 +374,7 @@
         </a>
       </div>
 
-      <!-- ٣. أجهزة سطح المكتب والأجهزة الأخرى -->
+      <!-- 3. أجهزة سطح المكتب والأجهزة الأخرى -->
       <div id="panel-desktop" class="panel" hidden>
         <a class="btn btn-primary" href="/kid/">
           <svg class="i-stroke" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
@@ -395,7 +395,7 @@
       </div>
 
       <p class="calm-note">
-        عند فتح الحديقة سيظهر رمز من ٦ أرقام؛ أظهره للشخص الذي يدير أسرتك لتجهيز الحديقة فوراً.
+        عند فتح الحديقة سيظهر رمز من 6 أرقام؛ أظهره للشخص الذي يدير أسرتك لتجهيز الحديقة فوراً.
       </p>
     </section>
   </main>
@@ -499,6 +499,14 @@
       androidPwaSecBtn?.addEventListener("click", triggerPwaInstall);
       desktopPwaBtn?.addEventListener("click", triggerPwaInstall);
 
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("apk") === "unavailable") {
+        const noteEl = document.querySelector(".calm-note");
+        if (noteEl) {
+          noteEl.textContent = "ملف تطبيق أندرويد المباشر غير منشور حالياً؛ يمكنك تثبيت الحديقة على الشاشة الرئيسية فوراً عبر الزر أعلاه.";
+        }
+      }
+
       if (isIOS) {
         badge.textContent = "آيفون أو آيباد";
         lead.textContent = "أضف حديقة الطفل إلى الشاشة الرئيسية لتعمل كتطبيق مستقل وبملء الشاشة.";
@@ -509,7 +517,7 @@
         panelAndroid.hidden = false;
         syncAndroidInstallUi();
 
-        fetch("/api/public/app-info", {
+        fetch("/api/public/app-info?check=1", {
           method: "GET",
           headers: { Accept: "application/json" },
           credentials: "same-origin"
@@ -517,11 +525,12 @@
           .then((res) => (res.ok ? res.json() : null))
           .then((data) => {
             if (!data || data.ok === false) return;
-            const apkUrl = safeHttpUrl(data.apkUrl);
+            const directPath = data.apkAvailable ? (data.apkDirectUrl || "/download/hadaiq-kid.apk") : "";
+            const apkUrl = safeHttpUrl(directPath);
             if (apkUrl) {
               hasApk = true;
               apkBtn.href = apkUrl;
-              apkBtn.setAttribute("rel", "noopener noreferrer");
+              apkBtn.removeAttribute("rel");
               apkBtn.setAttribute("download", "hadaiq-kid.apk");
             } else {
               hasApk = false;

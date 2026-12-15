@@ -53,6 +53,18 @@ export function normalizeDigits(s: string): string {
   return out;
 }
 
+/**
+ * Extracts a strict 6-digit pairing code from user input, stripping invisible Unicode
+ * bidi/zero-width marks and common separators (spaces, dashes, dots, commas, slashes).
+ * Accepts Western (0-9), Eastern Arabic (٠-٩), and Persian (۰-۹) digits.
+ */
+export function extractPairingCode6(raw: string): string | null {
+  const cleaned = normalizeDigits(String(raw ?? ""))
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\u061C\uFEFF]/g, "")
+    .replace(/[\s\-–—_.:،,/\\]+/g, "");
+  return /^\d{6}$/.test(cleaned) ? cleaned : null;
+}
+
 function randomLowerAlnum(length: number): string {
   const limit = 252; // 36 * 7 — eliminates modulo bias
   const buf = new Uint8Array(Math.max(16, length * 2));

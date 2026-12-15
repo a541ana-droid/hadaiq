@@ -7,6 +7,7 @@ import worker from "../src/index";
 import type { Env } from "../src/types";
 import {
   checkAndRecordRateLimit,
+  extractPairingCode6,
   generateChildId,
   generateDeviceToken43,
   generatePairingCode6,
@@ -330,7 +331,7 @@ describe("Hadaiq Backend Core, Multi-Family ACL & Android-Compatible Kid RPC", (
     const azkarPack = rows.find((r) => r.id === "pack_tasks_azkar")!;
     expect(azkarPack.title).toBe("مجموعة الأذكار والعبادات اليومية");
     expect(azkarPack.category).toBe("قيم وعبادات");
-    expect(azkarPack.age_range).toBe("٤–١٦ سنة");
+    expect(azkarPack.age_range).toBe("4–16 سنة");
     const azkarTasks = JSON.parse(azkarPack.payload_json).tasks;
     expect(Array.isArray(azkarTasks)).toBe(true);
     expect(azkarTasks.length).toBeGreaterThanOrEqual(4);
@@ -342,12 +343,12 @@ describe("Hadaiq Backend Core, Multi-Family ACL & Android-Compatible Kid RPC", (
     const routinePack = rows.find((r) => r.id === "pack_tasks_routine")!;
     expect(routinePack.title).toBe("مجموعة التنظيم والاعتماد على النفس");
     expect(routinePack.category).toBe("مهارات حياتية");
-    expect(routinePack.age_range).toBe("٦–١٤ سنة");
+    expect(routinePack.age_range).toBe("6–14 سنة");
 
     const knowledgePack = rows.find((r) => r.id === "pack_tasks_knowledge")!;
     expect(knowledgePack.title).toBe("مجموعة القراءة والتعلم الذاتي");
     expect(knowledgePack.category).toBe("علم ومعرفة");
-    expect(knowledgePack.age_range).toBe("٨–١٦ سنة");
+    expect(knowledgePack.age_range).toBe("8–16 سنة");
 
     // Zero emojis across all TASK_PACK texts
     for (const pack of [azkarPack, routinePack, knowledgePack]) {
@@ -398,7 +399,7 @@ describe("Hadaiq Backend Core, Multi-Family ACL & Android-Compatible Kid RPC", (
     expect(fam2Children.length).toBe(1);
 
     const child2 = fam2Children[0];
-    expect(child2.name).toBe("الطفل ١");
+    expect(child2.name).toBe("الطفل 1");
     expect(child2.tasks.map((t) => t.id)).toEqual(["bed", "pray", "book", "tidy"]);
 
     // Cross-family read/update/confirm/permission/delete must all reject!
@@ -458,7 +459,7 @@ describe("Hadaiq Backend Core, Multi-Family ACL & Android-Compatible Kid RPC", (
 
     // Verify Parent 2's child remained 100% intact
     const intactChild2 = await getFamilyChild(db, fam2.familyId, child2.id);
-    expect(intactChild2.name).toBe("الطفل ١");
+    expect(intactChild2.name).toBe("الطفل 1");
     expect(intactChild2.paired).toBe(true);
   });
 
@@ -3497,6 +3498,168 @@ describe("Hadaiq Backend Core, Multi-Family ACL & Android-Compatible Kid RPC", (
       ]);
     } finally {
       globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("19. Pairing code normalization (bidi, dashes, spaces, Eastern Arabic digits), /api/public/app-info?check=1, and /download/hadaiq-kid.apk", async () => {
+    // 1. Direct unit checks on extractPairingCode6
+    expect(extractPairingCode6("\u200F\u2066 ٤٨٢ - ٩١٦ \u2069\uFEFF")).toBe("482916");
+    expect(extractPairingCode6("\u202A۴۸۲–۹۱۶\u202C")).toBe("482916");
+    expect(extractPairingCode6("\u061C12 34—56")).toBe("123456");
+    expect(extractPairingCode6("abc123")).toBeNull();
+    expect(extractPairingCode6("12345")).toBeNull();
+
+    // End-to-end pairing with bidi marks, dashes, spaces, and Eastern Arabic digits
+    const { db, raw } = createInMemoryD1();
+    const fam = await ensureFamilyForParent(db, TEST_ENV, {
+      id: 89001,
+      first_name: "أبو ريان",
+    });
+    const [child] = await listFamilyChildren(db, fam.familyId);
+    const deviceId = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4";
+
+    const startRes = await handleKidRpcAction(db, {
+      action: "pair_start",
+      device: deviceId,
+    });
+    expect(startRes.ok).toBe(true);
+    if (!startRes.ok || !("code" in startRes)) throw new Error("pair_start failed");
+
+    const noisyCode = `\u200F\u2066 ${toEasternArabicDigits(startRes.code.slice(0, 3))} - ${toEasternArabicDigits(startRes.code.slice(3))} \u2069\u061C`;
+    const linkRes = await linkKidDeviceByCode(db, fam.familyId, child.id, noisyCode);
+    expect(linkRes.ok).toBe(true);
+    expect(linkRes.deviceId).toBe(deviceId);
+
+    const stored = raw
+      .query("SELECT status FROM pairing_codes WHERE code = ?1")
+      .get(startRes.code) as { status: string } | null;
+    expect(stored?.status).toBe("LINKED");
+
+    // 2. /api/public/app-info?check=1 and /download/hadaiq-kid.apk (404 vs 200)
+    const makeEnv = (githubRepo = "abdulrahman/hadaiq"): Env => ({
+      DB: db,
+      AI: { async run() { return { response: "{}" }; } } as any,
+      ASSETS: { async fetch() { return new Response("Not Found", { status: 404 }); } } as any,
+      BOT_USERNAME: "hadaiq_home_bot",
+      PLATFORM_OWNER_TELEGRAM_ID: "5538711083",
+      OFFICIAL_STORE_VIDEOS_FOLDER_ID: TEST_ENV.OFFICIAL_STORE_VIDEOS_FOLDER_ID,
+      OFFICIAL_STORE_INDEX_FOLDER_ID: "1IdxFolder0001",
+      TELEGRAM_BOT_TOKEN: "999111222:SYNTHETIC_HADAIQ_APK_TEST",
+      TELEGRAM_WEBHOOK_SECRET: "apk_test_secret",
+      GITHUB_REPO: githubRepo,
+    });
+
+    const expectedApkUrl =
+      "https://github.com/abdulrahman/hadaiq/releases/latest/download/hadaiq-kid.apk";
+    const fakeApkBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x08, 0x00]);
+    let upstreamStatus = 404;
+    const origFetch = globalThis.fetch;
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+          ? input.toString()
+          : input.url;
+      if (urlStr === expectedApkUrl) {
+        if (upstreamStatus === 404) {
+          return new Response("Not Found", { status: 404 });
+        }
+        const method = (init?.method || "GET").toUpperCase();
+        if (method === "HEAD") {
+          return new Response(null, {
+            status: 200,
+            headers: {
+              "Content-Type": "application/vnd.android.package-archive",
+              "Content-Length": String(fakeApkBytes.byteLength),
+            },
+          });
+        }
+        return new Response(fakeApkBytes, {
+          status: 200,
+          headers: {
+            "Content-Type": "application/octet-stream",
+            "Content-Length": String(fakeApkBytes.byteLength),
+          },
+        });
+      }
+      throw new Error(`Unexpected outbound fetch in Test 19: ${urlStr}`);
+    }) as typeof fetch;
+
+    try {
+      // Case A: Upstream 404 -> app-info?check=1 reports apkAvailable: false, /download redirects 302
+      upstreamStatus = 404;
+      const info404Res = await worker.fetch(
+        new Request("https://hadaiq.example/api/public/app-info?check=1"),
+        makeEnv(),
+        { waitUntil() {}, passThroughOnException() {} } as any
+      );
+      expect(info404Res.status).toBe(200);
+      expect(await info404Res.json()).toMatchObject({
+        ok: true,
+        apkUrl: expectedApkUrl,
+        apkAvailable: false,
+        apkDirectUrl: "",
+        githubRepo: "abdulrahman/hadaiq",
+      });
+
+      const dl404Res = await worker.fetch(
+        new Request("https://hadaiq.example/download/hadaiq-kid.apk"),
+        makeEnv(),
+        { waitUntil() {}, passThroughOnException() {} } as any
+      );
+      expect(dl404Res.status).toBe(302);
+      expect(dl404Res.headers.get("location")).toBe(
+        "https://hadaiq.example/install?apk=unavailable"
+      );
+
+      // Empty GITHUB_REPO also redirects 302 to /install?apk=unavailable
+      const dlNoRepoRes = await worker.fetch(
+        new Request("https://hadaiq.example/download/hadaiq-kid.apk"),
+        makeEnv(""),
+        { waitUntil() {}, passThroughOnException() {} } as any
+      );
+      expect(dlNoRepoRes.status).toBe(302);
+      expect(dlNoRepoRes.headers.get("location")).toBe(
+        "https://hadaiq.example/install?apk=unavailable"
+      );
+
+      // Case B: Upstream 200 -> app-info?check=1 reports apkAvailable: true, /download streams APK
+      upstreamStatus = 200;
+      const info200Res = await worker.fetch(
+        new Request("https://hadaiq.example/api/public/app-info?check=1"),
+        makeEnv(),
+        { waitUntil() {}, passThroughOnException() {} } as any
+      );
+      expect(info200Res.status).toBe(200);
+      expect(await info200Res.json()).toMatchObject({
+        ok: true,
+        apkUrl: expectedApkUrl,
+        apkAvailable: true,
+        apkDirectUrl: "/download/hadaiq-kid.apk",
+        githubRepo: "abdulrahman/hadaiq",
+      });
+
+      const dl200Res = await worker.fetch(
+        new Request("https://hadaiq.example/download/hadaiq-kid.apk"),
+        makeEnv(),
+        { waitUntil() {}, passThroughOnException() {} } as any
+      );
+      expect(dl200Res.status).toBe(200);
+      expect(dl200Res.headers.get("content-type")).toBe(
+        "application/vnd.android.package-archive"
+      );
+      expect(dl200Res.headers.get("content-disposition")).toBe(
+        'attachment; filename="hadaiq-kid.apk"'
+      );
+      expect(dl200Res.headers.get("content-length")).toBe(
+        String(fakeApkBytes.byteLength)
+      );
+      const streamedBytes = new Uint8Array(await dl200Res.arrayBuffer());
+      expect(Array.from(streamedBytes)).toEqual(Array.from(fakeApkBytes));
+    } finally {
+      globalThis.fetch = origFetch;
     }
   });
 });

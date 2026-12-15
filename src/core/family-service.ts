@@ -23,6 +23,7 @@ import {
 } from "../drive/connector";
 import {
   checkAndRecordRateLimit,
+  extractPairingCode6,
   generateChildId,
   generateDeviceToken43,
   generatePairingCode6,
@@ -738,7 +739,7 @@ export async function ensureFamilyForParent(
       childId,
       familyId,
       settingsFileId,
-      "الطفل ١",
+      "الطفل 1",
       CHILD_PROFILE_COLORS[0],
       JSON.stringify(DEFAULT_CHILD_PLACES),
       JSON.stringify(starterTasks),
@@ -914,14 +915,14 @@ export async function createChildProfile(
     .first<{ cnt: number }>();
   const currentCount = Number(countRow?.cnt ?? 0);
   if (currentCount >= 12) {
-    throw new FamilyServiceError("limit", "الحد الأقصى ١٢ طفلًا لكل عائلة");
+    throw new FamilyServiceError("limit", "الحد الأقصى 12 طفلًا لكل عائلة");
   }
 
   const cleanName = (input.name || "").trim();
   if (!cleanName || cleanName.length > 32) {
     throw new FamilyServiceError(
       "bad_name",
-      "اسم الطفل يجب أن يكون من ١ إلى ٣٢ حرفًا"
+      "اسم الطفل يجب أن يكون من 1 إلى 32 حرفًا"
     );
   }
 
@@ -981,14 +982,14 @@ export async function updateChildProfile(
     if (typeof patch.name !== "string") {
       throw new FamilyServiceError(
         "bad_name",
-        "اسم الطفل يجب أن يكون من ١ إلى ٣٢ حرفًا"
+        "اسم الطفل يجب أن يكون من 1 إلى 32 حرفًا"
       );
     }
     const trimmed = patch.name.trim();
     if (!trimmed || trimmed.length > 32) {
       throw new FamilyServiceError(
         "bad_name",
-        "اسم الطفل يجب أن يكون من ١ إلى ٣٢ حرفًا"
+        "اسم الطفل يجب أن يكون من 1 إلى 32 حرفًا"
       );
     }
     nextName = trimmed;
@@ -1156,10 +1157,15 @@ export async function linkKidDeviceByCode(
 }> {
   const child = await assertChildInFamily(db, familyId, childId);
 
+  const normalizedCode = extractPairingCode6(String(rawCode ?? ""));
+  if (!normalizedCode) {
+    throw new FamilyServiceError("bad_code", "رمز الإقران يجب أن يتكون من 6 أرقام");
+  }
+
   const rl = await checkAndRecordRateLimit(
     db,
     `parent_link:${familyId}`,
-    10,
+    20,
     600
   );
   if (!rl.allowed) {
@@ -1168,14 +1174,6 @@ export async function linkKidDeviceByCode(
       "محاولات ربط كثيرة، يرجى الانتظار بضع دقائق",
       429
     );
-  }
-
-  const normalizedCode = normalizeDigits(String(rawCode ?? "")).replace(
-    /\s+/g,
-    ""
-  );
-  if (!/^\d{6}$/.test(normalizedCode)) {
-    throw new FamilyServiceError("bad_code", "رمز الإقران يجب أن يتكون من ٦ أرقام");
   }
 
   const ts = nowIso();
@@ -2173,7 +2171,7 @@ export async function buildChildConfigPayload(
         ageRange:
           typeof payload.ageRange === "string"
             ? payload.ageRange
-            : "٤–١١ سنة",
+            : "4–11 سنة",
         coverUrl: sanitizeSafeUrl(f.cover_url) ?? DEFAULT_COVER_BY_KIND.GAME,
         config: {
           ...sanitizedGameConfig,
@@ -2448,7 +2446,7 @@ export async function handleKidRpcAction(
 
   if (action === "pair_poll") {
     const device = typeof body.device === "string" ? body.device.trim() : "";
-    const code = normalizeDigits(String(body.code ?? "")).replace(/\s+/g, "");
+    const code = extractPairingCode6(String(body.code ?? "")) ?? "";
     if (!VALID_DEVICE_ID_RE.test(device) || !/^\d{6}$/.test(code)) {
       return { ok: false, error: "bad_code", message: "الرمز غير صحيح" };
     }
@@ -2616,7 +2614,7 @@ export async function handleKidRpcAction(
       return {
         ok: false,
         error: "bad_events",
-        message: "يجب إرسال ما بين ١ و ٢٠٠ حدث في الطلب الواحد",
+        message: "يجب إرسال ما بين 1 و 200 حدث في الطلب الواحد",
       };
     }
 
@@ -3378,7 +3376,7 @@ export async function createFamilySharePack(
 
   const cleanTitle = String(input.title ?? "").trim();
   if (!cleanTitle || cleanTitle.length > 80) {
-    throw new FamilyServiceError("bad_title", "عنوان الحزمة مطلوب (بحد أقصى ٨٠ حرفاً)");
+    throw new FamilyServiceError("bad_title", "عنوان الحزمة مطلوب (بحد أقصى 80 حرفاً)");
   }
 
   const cleanCategory = String(input.category ?? "عام").trim() || "عام";
@@ -3894,7 +3892,7 @@ export async function reviewOfficialStoreSubmission(
   const ageRange =
     typeof payload.ageRange === "string" && payload.ageRange.trim()
       ? payload.ageRange.trim()
-      : "٤–١٦ سنة";
+      : "4–16 سنة";
   const coverUrl =
     sanitizeSafeUrl(payload.coverUrl) ?? DEFAULT_COVER_BY_KIND[row.pack_kind];
   const driveFolderId =
@@ -4155,7 +4153,7 @@ export async function upsertOfficialStoreItemForOwner(
   if (!cleanTitle || cleanTitle.length > 120) {
     throw new FamilyServiceError(
       "bad_title",
-      "عنوان العنصر مطلوب (بحد أقصى ١٢٠ حرفاً)"
+      "عنوان العنصر مطلوب (بحد أقصى 120 حرفاً)"
     );
   }
 
@@ -4204,8 +4202,8 @@ export async function upsertOfficialStoreItemForOwner(
   const rawAge = input.ageRange !== undefined ? input.ageRange : input.age_range;
   const ageRange =
     rawAge !== undefined
-      ? String(rawAge ?? "٤–١٢ سنة").trim() || "٤–١٢ سنة"
-      : existing?.age_range || "٤–١٢ سنة";
+      ? String(rawAge ?? "4–12 سنة").trim() || "4–12 سنة"
+      : existing?.age_range || "4–12 سنة";
 
   const existingPayload =
     existing && existing.item_kind === itemKind
@@ -4963,7 +4961,7 @@ async function isUntouchedStarterFamily(
   if (children.length === 1) {
     const c = children[0];
     if (
-      c.name !== "الطفل ١" ||
+      c.name !== "الطفل 1" ||
       c.confirmed_json !== "{}" ||
       c.messages_json !== "[]"
     ) {
@@ -5041,7 +5039,7 @@ export async function acceptFamilyInvite(
   if (invite.expires_at <= ts) {
     throw new FamilyServiceError(
       "invite_expired",
-      "انتهت صلاحية رابط الدعوة (٤٨ ساعة). اطلب رابطاً جديداً من مدير العائلة.",
+      "انتهت صلاحية رابط الدعوة (48 ساعة). اطلب رابطاً جديداً من مدير العائلة.",
       410
     );
   }

@@ -1,6 +1,7 @@
 import {
   checkAndRecordRateLimit,
   escapeHtml,
+  extractPairingCode6,
   normalizeDigits,
   nowIso,
   randomId,
@@ -262,9 +263,9 @@ function computeSproutStageLabel(child: FamilyChildProfile): string {
   return SPROUT_STAGE_LABELS[3];
 }
 
-const ARABIC_DIGITS = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"];
+const ARABIC_DIGITS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 function toArabicDigits(input: number | string): string {
-  return String(input).replace(/[0-9]/g, (d) => ARABIC_DIGITS[Number(d)]);
+  return String(input);
 }
 
 const utf8Encoder = new TextEncoder();
@@ -772,7 +773,8 @@ function buildWelcomeHomeMarkup(
   ]);
 
   const bottomRow: TelegramInlineKeyboardButton[] = [];
-  const apkUrl = buildAndroidApkReleaseUrl(githubRepo);
+  const cleanBase = cleanOriginUrl(appOrigin);
+  const apkUrl = cleanBase && buildAndroidApkReleaseUrl(githubRepo) ? `${cleanBase}/download/hadaiq-kid.apk` : null;
   const apkBtn = apkUrl ? safeUrlButton("تطبيق أندرويد", apkUrl) : null;
   if (apkBtn) {
     bottomRow.push(apkBtn);
@@ -805,7 +807,7 @@ function buildHomeDashboardView(
     `<b>أهلاً بك في «حدائق»</b>\n` +
     `<b>${escapeHtml(familyTitle)}</b>\n\n` +
     `مساحة أطفالك الآمنة للمشاهدة والقصص والألعاب والمهام اليومية، مجاناً وبلا إعلانات.\n` +
-    `أرسل هنا أي مقطع أو كتاب أو صورة أو رابط جوجل درايف، أو رمز ربط من ٦ أرقام.\n\n` +
+    `أرسل هنا أي مقطع أو كتاب أو صورة أو رابط جوجل درايف، أو رمز ربط من 6 أرقام.\n\n` +
     `لديك الآن: <b>${formatChildrenCountAr(childCount)}</b> · <b>${formatDevicesCountAr(deviceCount)}</b>`;
   return {
     text,
@@ -900,7 +902,7 @@ function buildOnboardingStep2View(
   return {
     text:
       `تم اعتماد صفتك: <b>${escapeHtml(relationLabel)}</b>\n\n` +
-      `<b>ربط جوجل درايف (١٥ جيجابايت مجانية)</b>\n` +
+      `<b>ربط جوجل درايف (15 جيجابايت مجانية)</b>\n` +
       `اربط حساب جوجل درايف بضغطة واحدة ليُحفظ كل مقطع أو كتاب أو صورة ترسلها هنا تلقائياً في مجلد عائلتك وتعمل المقاطع الكبيرة بسلاسة.\n` +
       `ويمكنك أيضاً لاحقاً لصق أي رابط مجلد عام من جوجل درايف مباشرة دون تسجيل دخول.`,
     reply_markup: {
@@ -942,7 +944,7 @@ function buildOnboardingWhyDriveView(): {
     text:
       `<b>لماذا نرشّح ربط جوجل درايف؟</b>\n\n` +
       `• <b>الخصوصية التامة:</b> نصل فقط إلى مجلد «حدائق» الذي ننشئه لعائلتك، ولا نطّلع على أي ملفات شخصية أخرى.\n` +
-      `• <b>المقاطع الكبيرة:</b> يعمل بسلاسة مع المقاطع الكبيرة حتى ٥٠٠ ميجابايت بمساحة ١٥ جيجابايت مجانية.\n` +
+      `• <b>المقاطع الكبيرة:</b> يعمل بسلاسة مع المقاطع الكبيرة حتى 500 ميجابايت بمساحة 15 جيجابايت مجانية.\n` +
       `• <b>طريقتان مرنتان:</b> اربط حسابك بضغطة واحدة للحفظ التلقائي من المحادثة، أو الصق رابط أي مجلد عام مباشرة دون تسجيل دخول.`,
     reply_markup: {
       inline_keyboard: [
@@ -1076,14 +1078,14 @@ function buildKidsQuickControlView(
 
   rows.push([
     {
-      text: "−١٥ د",
+      text: "−15 د",
       callback_data: fitCallbackData(`qtstep:${selectedChild.id}:-15`),
     },
     presetBtn(30),
     presetBtn(60),
     presetBtn(90),
     {
-      text: "+١٥ د",
+      text: "+15 د",
       callback_data: fitCallbackData(`qtstep:${selectedChild.id}:+15`),
     },
   ]);
@@ -1711,7 +1713,8 @@ function renderKidLinkScreen(
   const origin = cleanOriginUrl(appOrigin);
   const installUrl = origin ? `${origin}/install` : "";
   const kidUrl = origin ? `${origin}/kid/` : "";
-  const apkUrl = buildAndroidApkReleaseUrl(githubRepo);
+  const cleanBase = cleanOriginUrl(appOrigin);
+  const apkUrl = cleanBase && buildAndroidApkReleaseUrl(githubRepo) ? `${cleanBase}/download/hadaiq-kid.apk` : null;
 
   const apkLine = apkUrl
     ? `\n• <b>تطبيق أندرويد:</b> يمكنك تحميله مباشرة من زر «تطبيق أندرويد» بالأسفل وتثبيته على جهاز طفلك.`
@@ -1719,9 +1722,9 @@ function renderKidLinkScreen(
 
   const text =
     `<b>ربط جهاز الطفل وتثبيت شاشته</b>\n\n` +
-    `١. افتح شاشة الطفل على التابلت أو الهاتف عبر الزر بالأسفل.\n` +
-    `٢. اختر من قائمة المتصفح <b>«إضافة إلى الشاشة الرئيسية»</b> لتعمل الشاشة بملء الجهاز.\n` +
-    `٣. سيظهر لك <b>رمز ربط من ٦ أرقام</b> · أرسله هنا في المحادثة ليرتبط الجهاز فوراً.${apkLine}`;
+    `1. افتح شاشة الطفل على التابلت أو الهاتف عبر الزر بالأسفل.\n` +
+    `2. اختر من قائمة المتصفح <b>«إضافة إلى الشاشة الرئيسية»</b> لتعمل الشاشة بملء الجهاز.\n` +
+    `3. سيظهر لك <b>رمز ربط من 6 أرقام</b> · أرسله هنا في المحادثة ليرتبط الجهاز فوراً.${apkLine}`;
 
   const rows: TelegramInlineKeyboardButton[][] = [];
   const openKidBtn = installUrl
@@ -1760,8 +1763,8 @@ function buildDriveGuideMessage(appOrigin: string): {
   reply_markup: TelegramInlineKeyboardMarkup;
 } {
   const text =
-    `<b>جوجل درايف — مساحة مجانية ١٥ جيجابايت</b>\n\n` +
-    `• <b>ربط بضغطة واحدة:</b> اربط حساب جوجل درايف ليُحفظ كل مقطع أو كتاب أو صورة ترسلها هنا تلقائياً في مجلد عائلتك وتعمل المقاطع الكبيرة حتى ٥٠٠ ميجابايت بسلاسة.\n` +
+    `<b>جوجل درايف — مساحة مجانية 15 جيجابايت</b>\n\n` +
+    `• <b>ربط بضغطة واحدة:</b> اربط حساب جوجل درايف ليُحفظ كل مقطع أو كتاب أو صورة ترسلها هنا تلقائياً في مجلد عائلتك وتعمل المقاطع الكبيرة حتى 500 ميجابايت بسلاسة.\n` +
     `• <b>أو بدون تسجيل دخول:</b> الصق رابط أي مجلد أو ملف عام من جوجل درايف هنا مباشرة في المحادثة لإضافته فوراً.`;
 
   const rows: TelegramInlineKeyboardButton[][] = [
@@ -1846,8 +1849,8 @@ async function tryAutoUploadTelegramMediaToDrive(
       await sendMessage(
         env,
         params.chatId,
-        `<b>حجم الملف يتجاوز حد تيليجرام المباشر (٢٠ ميجابايت)</b>\n\n` +
-          `للملفات الكبيرة (حتى ٥٠٠ ميجابايت)، ارفع الملف مباشرة داخل مجلد <b>${escapeHtml(folderDisplayName)}</b> في جوجل درايف عبر الرابط أدناه، ثم اضغط «مزامنة المكتبة الآن».`,
+        `<b>حجم الملف يتجاوز حد تيليجرام المباشر (20 ميجابايت)</b>\n\n` +
+          `للملفات الكبيرة (حتى 500 ميجابايت)، ارفع الملف مباشرة داخل مجلد <b>${escapeHtml(folderDisplayName)}</b> في جوجل درايف عبر الرابط أدناه، ثم اضغط «مزامنة المكتبة الآن».`,
         { reply_markup: { inline_keyboard: rows } }
       );
       return;
@@ -1869,8 +1872,8 @@ async function tryAutoUploadTelegramMediaToDrive(
     await sendMessage(
       env,
       params.chatId,
-      `<b>حجم الملف يتجاوز حد تيليجرام المباشر (٢٠ ميجابايت)</b>\n\n` +
-        `اربط حساب جوجل درايف أولاً لتتمكن من رفع المقاطع الكبيرة (حتى ٥٠٠ ميجابايت — ١٥ جيجابايت مجانية) في مجلد <b>${escapeHtml(folderDisplayName)}</b>.`,
+      `<b>حجم الملف يتجاوز حد تيليجرام المباشر (20 ميجابايت)</b>\n\n` +
+        `اربط حساب جوجل درايف أولاً لتتمكن من رفع المقاطع الكبيرة (حتى 500 ميجابايت — 15 جيجابايت مجانية) في مجلد <b>${escapeHtml(folderDisplayName)}</b>.`,
       { reply_markup: { inline_keyboard: rows } }
     );
   };
@@ -2286,12 +2289,10 @@ async function handleIncomingMessage(
         );
         return;
       }
-      if (cmdArg && PAIRING_CODE_LINE_RE.test(cmdArg)) {
-        const digits = normalizeDigits(cmdArg).replace(/\s+/g, "");
-        if (/^\d{6}$/.test(digits)) {
-          await handleSixDigitPairingCode(env, chatId, familyId, digits);
-          return;
-        }
+      const cmdCode6 = cmdArg ? extractPairingCode6(cmdArg) : null;
+      if (cmdCode6) {
+        await handleSixDigitPairingCode(env, chatId, familyId, cmdCode6);
+        return;
       }
       const pairRows: TelegramInlineKeyboardButton[][] = [
         [
@@ -2314,7 +2315,7 @@ async function handleIncomingMessage(
         env,
         chatId,
         `<b>ربط أجهزة الأطفال في ثوانٍ</b>\n\n` +
-          `افتح شاشة الطفل على التابلت، ثم <b>أرسل الرمز المكوّن من ٦ أرقام هنا مباشرة في المحادثة</b> (مثال: <code>٤٨٢٩١٠</code>).`,
+          `افتح شاشة الطفل على التابلت، ثم <b>أرسل الرمز المكوّن من 6 أرقام هنا مباشرة في المحادثة</b> (مثال: <code>482910</code>).`,
         {
           reply_markup: {
             inline_keyboard: pairRows,
@@ -2331,9 +2332,9 @@ async function handleIncomingMessage(
       chatId,
       `<b>دليل الاستخدام السريع في «حدائق»</b>\n\n` +
         `أرسل مباشرةً في المحادثة أياً مما يلي:\n` +
-        `• <b>رمز من ٦ أرقام:</b> لربط جهاز طفلك فوراً.\n` +
+        `• <b>رمز من 6 أرقام:</b> لربط جهاز طفلك فوراً.\n` +
         `• <b>رمز مشاركة عائلية:</b> لمعاينة وتثبيت مجموعات الأهل والأصدقاء.\n` +
-        `• <b>جوجل درايف (١٥ جيجابايت مجانية):</b> اربط حسابك بضغطة واحدة للحفظ التلقائي للمقاطع الكبيرة، أو الصق رابط أي مجلد عام مباشرة.\n` +
+        `• <b>جوجل درايف (15 جيجابايت مجانية):</b> اربط حسابك بضغطة واحدة للحفظ التلقائي للمقاطع الكبيرة، أو الصق رابط أي مجلد عام مباشرة.\n` +
         `• <b>مقطع فيديو:</b> لإضافته إلى القناة التي تختارها في المسرح.\n` +
         `• <b>كتاب أو قصة:</b> لإضافته إلى قسم القراءة والحكايات.\n` +
         `• <b>لعبة تفاعلية:</b> لإضافتها إلى ركن الألعاب.\n` +
@@ -2364,7 +2365,7 @@ async function handleIncomingMessage(
           await sendMessage(
             env,
             chatId,
-            `يرجى كتابة اسم قصير للطفل (من حرف واحد إلى ٤٠ حرفاً):`,
+            `يرجى كتابة اسم قصير للطفل (من حرف واحد إلى 40 حرفاً):`,
             {
               reply_markup: {
                 inline_keyboard: [
@@ -2426,7 +2427,7 @@ async function handleIncomingMessage(
           await sendMessage(
             env,
             chatId,
-            `يرجى كتابة اسم جديد مناسب للطفل (من حرف واحد إلى ٤٠ حرفاً):`,
+            `يرجى كتابة اسم جديد مناسب للطفل (من حرف واحد إلى 40 حرفاً):`,
             {
               reply_markup: {
                 inline_keyboard: [
@@ -2470,13 +2471,10 @@ async function handleIncomingMessage(
         return;
       }
 
-      if (
-        awaiting.kind === "PAIR_CHILD" &&
-        awaiting.childId &&
-        PAIRING_CODE_LINE_RE.test(rawText)
-      ) {
-        const code6 = normalizeDigits(rawText).replace(/\s+/g, "");
-        if (/^\d{6}$/.test(code6)) {
+      const awaitingCode6 = awaiting.kind === "PAIR_CHILD" && awaiting.childId ? extractPairingCode6(rawText) : null;
+      if (awaitingCode6) {
+        const code6 = awaitingCode6;
+        if (code6) {
           await clearBotAwaitingState(env.DB, familyId, tgUser.id, chatId);
           if (!currentMember.isFamilyOwner) {
             await sendMessage(
@@ -2534,10 +2532,11 @@ async function handleIncomingMessage(
     }
   }
 
-  // 2. Triage Case 1: 6-Digit Pairing Code (^\s*[0-9٠-٩۰-۹\s]{6,9}\s*$)
-  if (rawText && PAIRING_CODE_LINE_RE.test(rawText)) {
-    const code6 = normalizeDigits(rawText).replace(/\s+/g, "");
-    if (/^\d{6}$/.test(code6)) {
+  // 2. Triage Case 1: 6-Digit Pairing Code
+  const triageCode6 = rawText ? extractPairingCode6(rawText) : null;
+  if (triageCode6) {
+    const code6 = triageCode6;
+    if (code6) {
       if (!currentMember.isFamilyOwner) {
         await sendMessage(
           env,
@@ -2704,7 +2703,7 @@ async function handleIncomingMessage(
     await sendMessage(
       env,
       chatId,
-      `وصل المقطع «<b>${escapeHtml(title)}</b>» · في أي قناة تريد وضعه لأطفالك؟\n\n<i>تلميح: اربط جوجل درايف بضغطة واحدة للحفظ التلقائي وتخزين المقاطع الكبيرة (١٥ جيجا مجانية).</i>`,
+      `وصل المقطع «<b>${escapeHtml(title)}</b>» · في أي قناة تريد وضعه لأطفالك؟\n\n<i>تلميح: اربط جوجل درايف بضغطة واحدة للحفظ التلقائي وتخزين المقاطع الكبيرة (15 جيجا مجانية).</i>`,
       { reply_markup: { inline_keyboard: rows } }
     );
     return;
@@ -2948,7 +2947,7 @@ async function handleIncomingMessage(
     env,
     chatId,
     `<b>أهلاً بك في «حدائق»</b>\n\n` +
-      `أرسل <b>رمز الربط المكوّن من ٦ أرقام</b> الظاهر على جهاز طفلك، أو رمز مشاركة عائلية، أو أي <b>مقطع فيديو أو كتاب أو صورة أو رابط جوجل درايف</b>، أو اختر من الأزرار أدناه:`,
+      `أرسل <b>رمز الربط المكوّن من 6 أرقام</b> الظاهر على جهاز طفلك، أو رمز مشاركة عائلية، أو أي <b>مقطع فيديو أو كتاب أو صورة أو رابط جوجل درايف</b>، أو اختر من الأزرار أدناه:`,
     {
       reply_markup: buildWelcomeHomeMarkup(
         appOrigin,
@@ -3347,7 +3346,7 @@ async function handleCallbackQuery(
       ]);
       const text =
         `<b>ربط جوجل درايف</b>\n\n` +
-        `اضغط الزر التالي وأكمل موافقة جوجل. تنتهي صلاحية رابط الربط بعد ١٠ دقائق ويُستخدم مرة واحدة.\n` +
+        `اضغط الزر التالي وأكمل موافقة جوجل. تنتهي صلاحية رابط الربط بعد 10 دقائق ويُستخدم مرة واحدة.\n` +
         `كما يمكنك دائماً لصق رابط أي مجلد عام من جوجل درايف هنا مباشرة دون تسجيل دخول.`;
       await answerCallbackQuery(env, cb.id, "رابط الربط جاهز");
       await renderWidget(env, chatId, messageId, text, { inline_keyboard: rows });
@@ -3607,7 +3606,7 @@ async function handleCallbackQuery(
       await answerCallbackQuery(env, cb.id);
       const origin = cleanOriginUrl(appOrigin);
       const installUrl = origin ? `${origin}/install` : "";
-      const apkUrl = buildAndroidApkReleaseUrl(env.GITHUB_REPO);
+      const apkUrl = origin && buildAndroidApkReleaseUrl(env.GITHUB_REPO) ? `${origin}/download/hadaiq-kid.apk` : null;
       const pairRows: TelegramInlineKeyboardButton[][] = [];
       const openKidBtn = installUrl
         ? safeUrlButton("فتح شاشة الطفل", installUrl, "primary")
@@ -3630,9 +3629,9 @@ async function handleCallbackQuery(
         chatId,
         messageId,
         `<b>ربط جهاز لـ «${escapeHtml(target.name)}»</b>\n\n` +
-          `١. افتح شاشة الطفل على التابلت أو الهاتف عبر الزر أدناه.\n` +
-          `٢. اختر من قائمة المتصفح <b>«إضافة إلى الشاشة الرئيسية»</b> لتعمل بملء الجهاز.\n` +
-          `٣. أرسل <b>رمز الربط المكوّن من ٦ أرقام</b> هنا في المحادثة ليرتبط الجهاز فوراً بـ «${escapeHtml(target.name)}».`,
+          `1. افتح شاشة الطفل على التابلت أو الهاتف عبر الزر أدناه.\n` +
+          `2. اختر من قائمة المتصفح <b>«إضافة إلى الشاشة الرئيسية»</b> لتعمل بملء الجهاز.\n` +
+          `3. أرسل <b>رمز الربط المكوّن من 6 أرقام</b> هنا في المحادثة ليرتبط الجهاز فوراً بـ «${escapeHtml(target.name)}».`,
         { inline_keyboard: pairRows }
       );
       return;

@@ -337,7 +337,7 @@
       <article class="gateway-card kid-gateway">
         <div>
           <h2>شاشة الطفل المستقلة</h2>
-          <p>تقترن برمز من ٦ أرقام على جهاز الطفل اللوحي، وتعمل بكامل أركانها في وضع الطيران.</p>
+          <p>تقترن برمز من 6 أرقام على جهاز الطفل اللوحي، وتعمل بكامل أركانها في وضع الطيران.</p>
         </div>
         <div class="gateway-actions">
           <a class="btn btn-brand" href="/kid/">
@@ -494,7 +494,7 @@
         apkBtn.hidden = true;
       }
 
-      fetch("/api/public/app-info", {
+      fetch("/api/public/app-info?check=1", {
         method: "GET",
         headers: { Accept: "application/json" },
         credentials: "same-origin",
@@ -510,13 +510,14 @@
             }
           }
 
-          const apkUrl = safeHttpUrl(data.apkUrl);
+          const directPath = data.apkAvailable ? (data.apkDirectUrl || "/download/hadaiq-kid.apk") : "";
+          const apkUrl = safeHttpUrl(directPath);
           const releasesUrl = normalizeGithubReleasesUrl(data.githubRepo);
 
           if (apkUrl && !isIOS && apkBtn) {
             apkBtn.hidden = false;
             apkBtn.href = apkUrl;
-            apkBtn.setAttribute("rel", "noopener noreferrer");
+            apkBtn.removeAttribute("rel");
             apkBtn.setAttribute("download", "hadaiq-kid.apk");
             if (apkMeta) {
               apkMeta.textContent = "حزمة الأندرويد المباشرة جاهزة للتنزيل";

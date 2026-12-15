@@ -179,7 +179,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // ١. فحص مقاطع الفيديو المحفوظة للمشاهدة بلا إنترنت أولاً
+  // 1. فحص مقاطع الفيديو المحفوظة للمشاهدة بلا إنترنت أولاً
   event.respondWith(
     (async () => {
       const mediaCache = await caches.open(OFFLINE_MEDIA_CACHE);
@@ -188,7 +188,7 @@ self.addEventListener("fetch", (event) => {
         return respondFromCachedMedia(request, cachedMedia);
       }
 
-      // ٢. صفحات شاشة الطفل والملفات الثابتة (Cache-First لإقلاع فوري في وضع الطيران)
+      // 2. صفحات شاشة الطفل والملفات الثابتة (Cache-First لإقلاع فوري في وضع الطيران)
       if (url.origin === self.location.origin && isStaticAssetPath(url.pathname)) {
         const staticCache = await caches.open(STATIC_CACHE);
         let lookupUrl = url.pathname;
@@ -219,14 +219,14 @@ self.addEventListener("fetch", (event) => {
         }
       }
 
-      // ٣. الوسائط والقصص الإضافية (Network-First مع الرجوع إلى الكاش عند انقطاع الشبكة)
+      // 3. الوسائط والقصص الإضافية (Network-First مع الرجوع إلى الكاش عند انقطاع الشبكة)
       const dynamicCache = await caches.open(DYNAMIC_CACHE);
       try {
         const networkRes = await fetch(request);
         if (networkRes && networkRes.ok && networkRes.status === 200) {
           const contentLength = Number(networkRes.headers.get("content-length") || "0");
           const cacheControl = (networkRes.headers.get("cache-control") || "").toLowerCase();
-          // نخزن تلقائياً الصور والملفات الخفيفة أقل من ٨ ميجابايت في الكاش الديناميكي
+          // نخزن تلقائياً الصور والملفات الخفيفة أقل من 8 ميجابايت في الكاش الديناميكي
           if (!cacheControl.includes("no-store") && (!contentLength || contentLength < 8 * 1024 * 1024)) {
             dynamicCache.put(request, networkRes.clone());
           }

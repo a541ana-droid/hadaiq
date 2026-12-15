@@ -11,7 +11,7 @@ const STORE_CATALOG_V2_DDL = `CREATE TABLE IF NOT EXISTS store_catalog_v2 (
   subtitle TEXT NOT NULL DEFAULT '',
   description TEXT NOT NULL DEFAULT '',
   category TEXT NOT NULL DEFAULT 'عام',
-  age_range TEXT NOT NULL DEFAULT '٤–١٠ سنوات',
+  age_range TEXT NOT NULL DEFAULT '4–10 سنوات',
   cover_url TEXT NOT NULL,
   drive_folder_id TEXT,
   drive_file_id TEXT,
@@ -134,7 +134,7 @@ export function buildOfficialStoreItems(
       description:
         "قصة مصوّرة مشكولة بالكامل تتتبع نمو البذرة بالماء والشمس والصبر حتى تصبح شجرة وارفة الظلال.",
       category: "طبيعة وتأمل",
-      age_range: "٣–٨ سنوات",
+      age_range: "3–8 سنوات",
       cover_url: "/assets/stories/seed-journey/p6.png",
       drive_folder_id: null,
       drive_file_id: null,
@@ -177,7 +177,7 @@ export function buildOfficialStoreItems(
       description:
         "قصة مسائية دافئة خالية من المشتتات تغرس في نفس الطفل السكينة والامتنان والمحافظة على الصلاة والأذكار.",
       category: "قيم وسكينة",
-      age_range: "٤–١٠ سنوات",
+      age_range: "4–10 سنوات",
       cover_url: "/assets/art/night.jpg",
       drive_folder_id: null,
       drive_file_id: null,
@@ -216,7 +216,7 @@ export function buildOfficialStoreItems(
       description:
         "قصة علمية وتأملية مشكولة تشرح دورة الماء في الطبيعة وأهمية ترشيد الماء والعناية بالأرض.",
       category: "علوم وبيئة",
-      age_range: "٥–١١ سنة",
+      age_range: "5–11 سنة",
       cover_url: "/assets/art/nature.jpg",
       drive_folder_id: null,
       drive_file_id: null,
@@ -257,7 +257,7 @@ export function buildOfficialStoreItems(
       description:
         "نشاط تركيز بصري هادئ لمطابقة بطاقات النباتات والثمار العربية بلا مؤقتات ضاغطة ولا نقاط تنافسية.",
       category: "تركيز وذاكرة",
-      age_range: "٤–٩ سنوات",
+      age_range: "4–9 سنوات",
       cover_url: "/assets/art/garden.jpg",
       drive_folder_id: null,
       drive_file_id: null,
@@ -277,7 +277,7 @@ export function buildOfficialStoreItems(
       description:
         "مساحة إبداعية مفتوحة للرسم وتلوين الزخارف العربية والنباتية بألوان طبيعية مريحة للعين.",
       category: "رسم وإبداع",
-      age_range: "٣–١١ سنة",
+      age_range: "3–11 سنة",
       cover_url: "/assets/art/drawing.jpg",
       drive_folder_id: null,
       drive_file_id: null,
@@ -297,7 +297,7 @@ export function buildOfficialStoreItems(
       description:
         "تمرين لغوي تفاعلي لتجميع الحروف العربية المشكولة وتكوين مفردات من الطبيعة والبيت.",
       category: "لغة عربية",
-      age_range: "٥–١٠ سنوات",
+      age_range: "5–10 سنوات",
       cover_url: "/assets/art/stories.jpg",
       drive_folder_id: null,
       drive_file_id: null,
@@ -316,7 +316,7 @@ export function buildOfficialStoreItems(
       description:
         "ألغاز هندسية هادئة تنمّي التفكير المكاني عبر تركيب المثلثات والمربعات لتشكيل عناصر معمارية وطبيعية.",
       category: "منطق وهندسة",
-      age_range: "٥–١١ سنة",
+      age_range: "5–11 سنة",
       cover_url: "/assets/art/science.jpg",
       drive_folder_id: null,
       drive_file_id: null,
@@ -337,7 +337,7 @@ export function buildOfficialStoreItems(
       description:
         "مقاطع مرئية منتقاة بعناية عن البحار والأنهار والغابات بدون موسيقى صاخبة أو إيقاع سريع.",
       category: "طبيعة وبحار",
-      age_range: "٤–١٢ سنة",
+      age_range: "4–12 سنة",
       cover_url: "/assets/art/sea.jpg",
       drive_folder_id: videosFolderId,
       drive_file_id: null,
@@ -356,7 +356,7 @@ export function buildOfficialStoreItems(
       description:
         "مقاطع تعليمية مبسطة تشرح الفيزياء والنباتات والحرف اليدوية بلغة عربية واضحة.",
       category: "علوم واكتشاف",
-      age_range: "٦–١٢ سنة",
+      age_range: "6–12 سنة",
       cover_url: "/assets/art/science.jpg",
       drive_folder_id: null,
       drive_file_id: null,
@@ -375,7 +375,7 @@ export function buildOfficialStoreItems(
       description:
         "رحلات بصرية هادئة للتعرف على القمر والنجوم والفصول الأربعة وآيات الكون.",
       category: "فلك وتأمل",
-      age_range: "٥–١٢ سنة",
+      age_range: "5–12 سنة",
       cover_url: "/assets/art/space.jpg",
       drive_folder_id: null,
       drive_file_id: null,
@@ -394,9 +394,9 @@ export function buildOfficialStoreItems(
       title: "مجموعة الأذكار والعبادات اليومية",
       subtitle: "أذكار الصباح والمساء والصلوات والورد القرآني اليومي",
       description:
-        "مجموعة تربوية هادئة تغرس المحافظة على الصلوات والأذكار وتلاوة القرآن الكريم بأسلوب مناسب للأعمار من ٤ إلى ١٦ سنة.",
+        "مجموعة تربوية هادئة تغرس المحافظة على الصلوات والأذكار وتلاوة القرآن الكريم بأسلوب مناسب للأعمار من 4 إلى 16 سنة.",
       category: "قيم وعبادات",
-      age_range: "٤–١٦ سنة",
+      age_range: "4–16 سنة",
       cover_url: "/assets/art/prayer.jpg",
       drive_folder_id: null,
       drive_file_id: null,
@@ -445,7 +445,7 @@ export function buildOfficialStoreItems(
       description:
         "مهام عملية يومية لبناء النظام الذاتي والعناية الشخصية وترتيب الغرفة ومساعدة الأسرة بهدوء.",
       category: "مهارات حياتية",
-      age_range: "٦–١٤ سنة",
+      age_range: "6–14 سنة",
       cover_url: "/assets/art/garden.jpg",
       drive_folder_id: null,
       drive_file_id: null,
@@ -494,7 +494,7 @@ export function buildOfficialStoreItems(
       description:
         "مجموعة معرفية تشجع الطفل واليافع على المطالعة اليومية وتلخيص الأفكار وتنمية مهارات التعلم الذاتي.",
       category: "علم ومعرفة",
-      age_range: "٨–١٦ سنة",
+      age_range: "8–16 سنة",
       cover_url: "/assets/art/stories.jpg",
       drive_folder_id: null,
       drive_file_id: null,

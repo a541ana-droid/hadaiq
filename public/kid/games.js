@@ -1,13 +1,11 @@
-/* حدائق — محرك الألعاب الهادئة الأربعة (١٠٠٪ بلا إنترنت، بلا وجوه أو عيون، وبلا عدادات ضغط) */
+/* حدائق — محرك الألعاب الهادئة الأربعة (100٪ بلا إنترنت، بلا وجوه أو عيون، وبلا عدادات ضغط) */
 (function () {
   "use strict";
 
-  const ARABIC_DIGITS = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"];
+  const ARABIC_DIGITS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
   function toAr(val) {
-    return String(val).replace(/\d/g, function (d) {
-      return ARABIC_DIGITS[Number(d)];
-    });
+    return String(val ?? "");
   }
 
   function shuffleArray(list) {
@@ -76,7 +74,7 @@
   };
 
   /* ============================================================================
-   * رسوم نباتية وهندسية خالية ١٠٠٪ من أي وجوه أو عيون أو شخصيات
+   * رسوم نباتية وهندسية خالية 100٪ من أي وجوه أو عيون أو شخصيات
    * ============================================================================ */
   const BOTANICAL_SVGS = {
     backPattern:
@@ -177,7 +175,7 @@
   };
 
   /* ============================================================================
-   * ١. لعبة «بستان الذاكرة» (memory-orchard)
+   * 1. لعبة «بستان الذاكرة» (memory-orchard)
    * ============================================================================ */
   function mountMemoryOrchard(container, callbacks) {
     const ALL_ITEMS = [
@@ -268,8 +266,8 @@
       let html =
         '<div class="game-toolbar">' +
         '<div class="filter-pills-row" style="margin-bottom:0">' +
-        '<button type="button" class="filter-pill ' + (cardCount === 6 ? "is-active" : "") + '" data-level="6">٦ بطاقات</button>' +
-        '<button type="button" class="filter-pill ' + (cardCount === 12 ? "is-active" : "") + '" data-level="12">١٢ بطاقة</button>' +
+        '<button type="button" class="filter-pill ' + (cardCount === 6 ? "is-active" : "") + '" data-level="6">6 بطاقات</button>' +
+        '<button type="button" class="filter-pill ' + (cardCount === 12 ? "is-active" : "") + '" data-level="12">12 بطاقة</button>' +
         "</div>" +
         '<div style="display:flex;align-items:center;gap:0.85rem;flex-wrap:wrap">' +
         '<span class="game-counter-text">الأزواج المكتشفة: ' + toAr(matchedPairs) + " من " + toAr(totalPairs) + "</span>" +
@@ -342,7 +340,7 @@
   }
 
   /* ============================================================================
-   * ٢. لعبة «مرسم الألوان والزخارف» (calm-canvas) — مع حفظ حتى ١٢ لوحة أوفلاين
+   * 2. لعبة «مرسم الألوان والزخارف» (calm-canvas) — مع حفظ حتى 12 لوحة أوفلاين
    * ============================================================================ */
   const DRAWINGS_DB_NAME = "hadaiq_drawings_db";
   const DRAWINGS_STORE = "drawings";
@@ -603,7 +601,7 @@
       "</div>" +
       "</div>" +
       "<div>" +
-      '<h3 style="margin:0.2rem 0 0.6rem;font-size:1.05rem;color:var(--text-2)">لوحاتي المحفوظة بلا إنترنت (حتى ١٢ لوحة)</h3>' +
+      '<h3 style="margin:0.2rem 0 0.6rem;font-size:1.05rem;color:var(--text-2)">لوحاتي المحفوظة بلا إنترنت (حتى 12 لوحة)</h3>' +
       '<div id="cc-gallery" class="saved-gallery-strip"></div>' +
       "</div>" +
       "</div>";
@@ -858,7 +856,7 @@
         const labelAr = "لوحة " + toAr(now.getHours() % 12 || 12) + ":" + toAr(String(now.getMinutes()).padStart(2, "0"));
         savedList = await saveDrawingEntry(dataUrl, labelAr);
         renderGallery();
-        statusEl.textContent = "حُفظت لوحتك في معرضك بلا إنترنت (" + toAr(savedList.length) + " من ١٢)";
+        statusEl.textContent = "حُفظت لوحتك في معرضك بلا إنترنت (" + toAr(savedList.length) + " من 12)";
         if (callbacks && typeof callbacks.onRoundComplete === "function") {
           callbacks.onRoundComplete("calm-canvas");
         }
@@ -889,7 +887,7 @@
   }
 
   /* ============================================================================
-   * ٣. لعبة «حديقة الحروف والكلمات» (arabic-garden)
+   * 3. لعبة «حديقة الحروف والكلمات» (arabic-garden)
    * ============================================================================ */
   function mountArabicGarden(container, callbacks) {
     const WORDS = [
@@ -1145,8 +1143,8 @@
   }
 
   /* ============================================================================
-   * ٤. لعبة «تركيب الأشكال الهندسية» (lantern-tangram)
-   *    ٥ لوحات فسيفساء: البيت، قارب الشراع، الفانوس، شجرة الصنوبر، جسر الوادي
+   * 4. لعبة «تركيب الأشكال الهندسية» (lantern-tangram)
+   *    5 لوحات فسيفساء: البيت، قارب الشراع، الفانوس، شجرة الصنوبر، جسر الوادي
    * ============================================================================ */
   function mountLanternTangram(container, callbacks) {
     const PUZZLES = [
@@ -1436,7 +1434,7 @@
       title: "بستان الذاكرة",
       subtitle: "بطاقات نباتات وفوانيس ونجوم هادئة لتقوية الملاحظة",
       category: "تركيز وملاحظة",
-      ageRange: "٤–١٠ سنوات",
+      ageRange: "4–10 سنوات",
       coverUrl: "/assets/art/garden.jpg",
       mount: mountMemoryOrchard
     },
@@ -1445,7 +1443,7 @@
       title: "مرسم الألوان والزخارف",
       subtitle: "لوحة رسم حر مع أختام هندسية ونباتية ومعرض محفوظات بلا إنترنت",
       category: "فن وإبداع",
-      ageRange: "٤–١٢ سنة",
+      ageRange: "4–12 سنة",
       coverUrl: "/assets/art/drawing.jpg",
       mount: mountCalmCanvas
     },
@@ -1454,7 +1452,7 @@
       title: "حديقة الحروف والكلمات",
       subtitle: "رتّب الحروف العربية لتزهر كلمات الطبيعة مع النطق الفصيح",
       category: "لغة عربية",
-      ageRange: "٥–١٠ سنوات",
+      ageRange: "5–10 سنوات",
       coverUrl: "/assets/art/nature.jpg",
       mount: mountArabicGarden
     },
@@ -1463,7 +1461,7 @@
       title: "تركيب الأشكال الهندسية",
       subtitle: "فسيفساء الأشكال لبناء البيت والقارب والفانوس والشجرة والجسر",
       category: "هندسة وتفكير",
-      ageRange: "٤–١١ سنة",
+      ageRange: "4–11 سنة",
       coverUrl: "/assets/art/space.jpg",
       mount: mountLanternTangram
     }

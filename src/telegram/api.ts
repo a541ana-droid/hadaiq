@@ -149,7 +149,7 @@ export const HADAIQ_ARABIC_COMMANDS: readonly BotCommandSpec[] = [
   { command: "quiet", description: "تفعيل أو إيقاف وضع الهدوء الفوري" },
   { command: "store", description: "متجر حدائق ومكتبة العائلة" },
   { command: "drive", description: "ربط مجلد جوجل درايف المجاني" },
-  { command: "pair", description: "ربط أجهزة الأطفال برمز ٦ أرقام" },
+  { command: "pair", description: "ربط أجهزة الأطفال برمز 6 أرقام" },
   { command: "help", description: "دليل الاستخدام السريع" },
 ] as const;
 
@@ -411,7 +411,7 @@ export async function downloadTelegramFile(
       JSON.stringify({
         ok: false,
         error: isTooBig
-          ? "يتجاوز الملف حد التحميل المباشر في تيليجرام (٢٠ ميجابايت). يُنصح برفعه على مجلد جوجل درايف المجاني (١٥ جيجابايت)."
+          ? "يتجاوز الملف حد التحميل المباشر في تيليجرام (20 ميجابايت). يُنصح برفعه على مجلد جوجل درايف المجاني (15 جيجابايت)."
           : "تعذر العثور على الملف المطلوب.",
       }),
       {
@@ -522,7 +522,7 @@ export async function configureHadaiqBotProfile(
     tgCall<boolean>(tokenOrEnv, "setMyDescription", {
       description:
         "مرحباً بك في «حدائق · قنوات البيت الآمنة»\n" +
-        "مساحة عائلية هادئة وبلا إعلانات للأعمار من ٤ إلى ١٦ سنة: مقاطع منتقاة، قراءة وحكايات، ألعاب نافعة، ومهام يومية منظمة مع متابعة الأهل.\n" +
+        "مساحة عائلية هادئة وبلا إعلانات للأعمار من 4 إلى 16 سنة: مقاطع منتقاة، قراءة وحكايات، ألعاب نافعة، ومهام يومية منظمة مع متابعة الأهل.\n" +
         "اضغط «بدء» لتهيئة مساحة عائلتك في ثوانٍ.",
     }),
   ]);

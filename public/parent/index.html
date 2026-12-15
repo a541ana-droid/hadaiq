@@ -55,11 +55,11 @@
                 <circle class="progress-ring-track" cx="28" cy="28" r="23" fill="none" stroke-width="4" />
                 <circle class="progress-ring-fill" id="todayProgressRingFill" cx="28" cy="28" r="23" fill="none" stroke-width="4" stroke-dasharray="144.51" stroke-dashoffset="144.51" stroke-linecap="round" transform="rotate(-90 28 28)" />
               </svg>
-              <span class="progress-ring-label" id="todayProgressRingLabel">٠/٠</span>
+              <span class="progress-ring-label" id="todayProgressRingLabel">0/0</span>
             </div>
             <div class="summary-text">
               <h1 class="page-title" id="activeChildNameHeading">اليوم</h1>
-              <p class="meta-line" id="todayQuotaSummary">المشاهدة اليوم: ٠ من ٩٠ دقيقة</p>
+              <p class="meta-line" id="todayQuotaSummary">المشاهدة اليوم: 0 من 90 دقيقة</p>
               <div class="quota-progress-track" aria-hidden="true">
                 <div class="quota-progress-fill" id="todayQuotaBarFill"></div>
               </div>
@@ -220,7 +220,7 @@
 
             <div class="section-header-row">
               <h2 class="section-title">ملفات العائلة</h2>
-              <span class="meta-line" id="familyItemsCountBadge">٠ مواد</span>
+              <span class="meta-line" id="familyItemsCountBadge">0 مواد</span>
             </div>
             <div class="inset-group" id="familyLibraryList">
               <!-- Populated dynamically -->
@@ -274,7 +274,7 @@
           <!-- 6-Digit Pairing Block (OWNER only; calm note for others) -->
           <section class="group-section" aria-labelledby="headingPairDevice">
             <div class="inset-group form-group-box" id="pairingOwnerCard">
-              <h2 class="section-title" id="headingPairDevice">ربط جهاز برمز ٦ أرقام</h2>
+              <h2 class="section-title" id="headingPairDevice">ربط جهاز برمز 6 أرقام</h2>
               <p class="meta-line">أدخل الرمز الظاهر على شاشة الطفل ليرتبط بملف <strong id="pairTargetChildName">طفلك</strong>.</p>
               <form id="pairingForm" class="pair-form" autocomplete="off">
                 <label for="pairingCodeInput" class="sr-only">رمز الربط المكوّن من ستة أرقام</label>
@@ -282,9 +282,10 @@
                   id="pairingCodeInput"
                   name="code"
                   type="text"
+                  dir="ltr"
                   inputmode="numeric"
-                  maxlength="16"
-                  placeholder="أدخل الرمز المكون من ٦ أرقام"
+                  maxlength="32"
+                  placeholder="123 456"
                   class="pairing-code-input"
                   required
                 />
@@ -302,7 +303,7 @@
           <section class="group-section" aria-labelledby="headingLinkedDevices">
             <div class="section-header-row">
               <h2 class="section-title" id="headingLinkedDevices">الأجهزة المرتبطة</h2>
-              <span class="meta-line" id="devicesCountBadge">٠ أجهزة</span>
+              <span class="meta-line" id="devicesCountBadge">0 أجهزة</span>
             </div>
             <div class="inset-group" id="linkedDevicesList">
               <!-- Populated dynamically -->
@@ -343,18 +344,18 @@
             </div>
             <div class="inset-group quota-block">
               <div class="quota-stepper-row">
-                <button type="button" class="stepper-btn" id="btnQuotaDec" aria-label="إنقاص ١٥ دقيقة">−١٥</button>
+                <button type="button" class="stepper-btn" id="btnQuotaDec" aria-label="إنقاص 15 دقيقة">−15</button>
                 <div class="quota-value-center">
-                  <strong class="quota-num" id="quotaMinutesValue">٩٠ دقيقة</strong>
+                  <strong class="quota-num" id="quotaMinutesValue">90 دقيقة</strong>
                   <span class="meta-line">الحد اليومي</span>
                 </div>
-                <button type="button" class="stepper-btn" id="btnQuotaInc" aria-label="زيادة ١٥ دقيقة">+١٥</button>
+                <button type="button" class="stepper-btn" id="btnQuotaInc" aria-label="زيادة 15 دقيقة">+15</button>
               </div>
               <div class="segmented-presets" id="quotaPresetsRow" role="group" aria-label="اختصارات حصة الشاشة">
-                <button type="button" class="seg-preset-btn" data-minutes="30">٣٠ د</button>
-                <button type="button" class="seg-preset-btn" data-minutes="60">٦٠ د</button>
-                <button type="button" class="seg-preset-btn" data-minutes="90">٩٠ د</button>
-                <button type="button" class="seg-preset-btn" data-minutes="120">١٢٠ د</button>
+                <button type="button" class="seg-preset-btn" data-minutes="30">30 د</button>
+                <button type="button" class="seg-preset-btn" data-minutes="60">60 د</button>
+                <button type="button" class="seg-preset-btn" data-minutes="90">90 د</button>
+                <button type="button" class="seg-preset-btn" data-minutes="120">120 د</button>
               </div>
             </div>
 
@@ -1004,7 +1005,7 @@
                 type="text"
                 class="text-input"
                 maxlength="40"
-                placeholder="٤–١٢ سنة"
+                placeholder="4–12 سنة"
               />
             </div>
           </div>
@@ -1147,7 +1148,7 @@
         <div class="section-header-row">
           <h3 class="section-title" id="headingStudioItems">عناصر المتجر الرسمي</h3>
           <div class="studio-list-tools">
-            <span class="meta-line" id="studioItemsCountBadge">٠ عناصر</span>
+            <span class="meta-line" id="studioItemsCountBadge">0 عناصر</span>
             <button type="button" class="btn-secondary-sm" id="btnStudioRefresh">تحديث</button>
           </div>
         </div>

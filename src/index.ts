@@ -372,22 +372,26 @@ function requirePermission(
   return errJson(403, "FORBIDDEN_PERMISSION", msg);
 }
 
+function resolveApkReleaseUrl(env: Env): { githubRepo: string; apkUrl: string } {
+  const githubRepo = (env.GITHUB_REPO || "").trim();
+  const ghPrefix = "https" + "://github.com/";
+  const repoBase = githubRepo
+    ? githubRepo.startsWith("https" + "://") || githubRepo.startsWith("http" + "://")
+      ? githubRepo.replace(/\/+$/, "")
+      : `${ghPrefix}${githubRepo.replace(/^\/+|\/+$/g, "")}`
+    : "";
+  const apkUrl = repoBase ? `${repoBase}/releases/latest/download/hadaiq-kid.apk` : "";
+  return { githubRepo, apkUrl };
+}
+
 function renderSmartInstallPage(appOrigin: string, env: Env): Response {
   const cleanOrigin = appOrigin.replace(/\/+$/, "");
   const kidWebUrl = `${cleanOrigin}/kid/`;
-  const githubRepo = (env.GITHUB_REPO || "").trim();
-  const repoBase = githubRepo
-    ? githubRepo.startsWith("https://") || githubRepo.startsWith("http://")
-      ? githubRepo.replace(/\/+$/, "")
-      : `https://github.com/${githubRepo.replace(/^\/+|\/+$/g, "")}`
-    : "";
-  const apkUrl = repoBase ? `${repoBase}/releases/latest/download/hadaiq-kid.apk` : "";
+  const { apkUrl } = resolveApkReleaseUrl(env);
   const botUsername = (env.BOT_USERNAME || "hadaiq_home_bot").trim().replace(/^@/, "");
   const nonce = generateDeviceToken43();
 
-  const apkButtonHtml = apkUrl
-    ? `<a class="btn" id="apkBtn" href="${escapeHtml(apkUrl)}">تحميل تطبيق الأندرويد المباشر (APK)</a>`
-    : "";
+  const apkButtonHtml = `<a class="btn" id="apkBtn" href="/download/hadaiq-kid.apk" hidden>تحميل تطبيق الأندرويد المباشر (APK)</a>`;
 
   const html = `<!DOCTYPE html>
 <html lang="ar" dir="rtl">
@@ -494,12 +498,12 @@ function renderSmartInstallPage(appOrigin: string, env: Env): Response {
     <p>افتح هذا الرابط على تابلت أو هاتف الطفل لتشغيل مساحة حدائق الآمنة بلا إعلانات.</p>
     <div class="actions">
       ${apkButtonHtml}
-      <a class="btn ${apkUrl ? "secondary" : ""}" id="kidWebBtn" href="${escapeHtml(kidWebUrl)}">فتح شاشة الطفل مباشرة في المتصفح</a>
+      <a class="btn" id="kidWebBtn" href="${escapeHtml(kidWebUrl)}">فتح شاشة الطفل مباشرة في المتصفح</a>
     </div>
     <ol class="steps">
       <li>افتح شاشة الطفل من الزر أعلاه (أو ثبّت تطبيق الأندرويد على أجهزة أندرويد).</li>
       <li>من قائمة المتصفح اختر «إضافة إلى الشاشة الرئيسية» لتعمل الشاشة بملء الجهاز ودون إنترنت للقصص المحفوظة.</li>
-      <li>سيظهر على الشاشة رمز ربط من ٦ أرقام — أرسله في بوت @${escapeHtml(botUsername)} أو في بوابة ولي الأمر للربط الفوري.</li>
+      <li>سيظهر على الشاشة رمز ربط من 6 أرقام — أرسله في بوت @${escapeHtml(botUsername)} أو في بوابة ولي الأمر للربط الفوري.</li>
     </ol>
     <div class="hint" id="osHint">يعمل على أجهزة أندرويد وآيفون وآيباد والمتصفحات الحديثة مجاناً.</div>
   </main>
@@ -526,7 +530,19 @@ function renderSmartInstallPage(appOrigin: string, env: Env): Response {
         if (hint) hint.textContent = "افتح شاشة الطفل في متصفح Safari ثم اضغط زر المشاركة واختر «إضافة إلى الشاشة الرئيسية».";
       } else if (isAndroid) {
         if (badge) badge.textContent = "جهاز أندرويد";
-        if (hint) hint.textContent = "ننصح بتحميل تطبيق الأندرويد (APK) أو فتح المتصفح وإضافته للشاشة الرئيسية.";
+        if (hint) hint.textContent = "افتح شاشة الطفل في المتصفح وأضفها للشاشة الرئيسية في خطوة واحدة.";
+        fetch("/api/public/app-info?check=1", { headers: { Accept: "application/json" } })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (d) {
+            if (d && d.apkAvailable && apkBtn) {
+              apkBtn.href = d.apkDirectUrl || "/download/hadaiq-kid.apk";
+              apkBtn.hidden = false;
+              apkBtn.style.display = "block";
+              if (kidWebBtn) kidWebBtn.classList.add("secondary");
+              if (hint) hint.textContent = "يمكنك تحميل تطبيق الأندرويد المباشر (APK) أو فتح المتصفح وإضافته للشاشة الرئيسية.";
+            }
+          })
+          .catch(function () {});
       }
     })();
   </script>
@@ -625,21 +641,57 @@ export default {
       }
 
       if (path === "/api/public/app-info" && req.method === "GET") {
-        const githubRepo = (env.GITHUB_REPO || "").trim();
-        const repoBase = githubRepo
-          ? githubRepo.startsWith("https://") || githubRepo.startsWith("http://")
-            ? githubRepo.replace(/\/+$/, "")
-            : `https://github.com/${githubRepo.replace(/^\/+|\/+$/g, "")}`
-          : "";
-        const apkUrl = repoBase
-          ? `${repoBase}/releases/latest/download/hadaiq-kid.apk`
-          : "";
+        const { githubRepo, apkUrl } = resolveApkReleaseUrl(env);
+        const botUsername = (env.BOT_USERNAME || "hadaiq_home_bot").trim();
+        if (url.searchParams.get("check") === "1") {
+          let apkAvailable = false;
+          if (apkUrl) {
+            try {
+              const probe = await fetch(apkUrl, { method: "HEAD", redirect: "follow" });
+              await probe.body?.cancel().catch(() => {});
+              apkAvailable = probe.ok && probe.status < 400;
+            } catch {
+              apkAvailable = false;
+            }
+          }
+          return json({
+            ok: true,
+            apkUrl,
+            apkAvailable,
+            apkDirectUrl: apkAvailable ? "/download/hadaiq-kid.apk" : "",
+            githubRepo,
+            botUsername,
+          });
+        }
         return json({
           ok: true,
           apkUrl,
           githubRepo,
-          botUsername: (env.BOT_USERNAME || "hadaiq_home_bot").trim(),
+          botUsername,
         });
+      }
+
+      if ((path === "/download/hadaiq-kid.apk" || path === "/api/public/apk") && req.method === "GET") {
+        const { apkUrl } = resolveApkReleaseUrl(env);
+        if (!apkUrl) {
+          return Response.redirect(`${appOrigin}/install?apk=unavailable`, 302);
+        }
+        try {
+          const upstream = await fetch(apkUrl, { redirect: "follow" });
+          if (!upstream.ok || upstream.status >= 400 || !upstream.body) {
+            await upstream.body?.cancel().catch(() => {});
+            return Response.redirect(`${appOrigin}/install?apk=unavailable`, 302);
+          }
+          const headers = new Headers(CORS_HEADERS);
+          headers.set("Content-Type", "application/vnd.android.package-archive");
+          headers.set("Content-Disposition", "attachment; filename=\"hadaiq-kid.apk\"");
+          headers.set("Cache-Control", "public, max-age=300");
+          const cl = upstream.headers.get("content-length");
+          if (cl) headers.set("Content-Length", cl);
+          return new Response(upstream.body, { status: 200, headers });
+        } catch {
+          return Response.redirect(`${appOrigin}/install?apk=unavailable`, 302);
+        }
       }
 
       if ((path === "/install" || path === "/install/") && req.method === "GET") {
@@ -818,7 +870,7 @@ export default {
               dl.status === 413 ? 413 : 502,
               "TG_MEDIA_ERROR",
               dl.status === 413
-                ? "يتجاوز الملف حد التحميل المباشر في تيليجرام (٢٠ ميجابايت). يُنصح برفعه على جوجل درايف."
+                ? "يتجاوز الملف حد التحميل المباشر في تيليجرام (20 ميجابايت). يُنصح برفعه على جوجل درايف."
                 : "تعذر تحميل الملف من تيليجرام.",
             );
           }
@@ -881,7 +933,7 @@ export default {
         if (!stateCheck.ok) {
           const reasonMsg =
             stateCheck.reason === "expired"
-              ? "انتهت صلاحية جلسة الربط (١٠ دقائق). يرجى إعادة المحاولة."
+              ? "انتهت صلاحية جلسة الربط (10 دقائق). يرجى إعادة المحاولة."
               : "رمز التحقق غير صالح أو تم استخدامه مسبقاً.";
           return htmlPage(
             "انتهت صلاحية التفويض",

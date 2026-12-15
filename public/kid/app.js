@@ -11,10 +11,10 @@
   const LS_MEDIA_META = "hadaiq_kid_media_meta_v1";
 
   const OFFLINE_MEDIA_CACHE = "hadaiq-offline-media-v1";
-  const MAX_MEDIA_CACHE_BYTES = 120 * 1024 * 1024; // ١٢٠ ميجابايت حد آمن
-  const MAX_AUTO_ASSET_BYTES = 25 * 1024 * 1024; // ٢٥ ميجابايت حد أقصى لكل كتاب PDF أو غلاف تلقائي
+  const MAX_MEDIA_CACHE_BYTES = 120 * 1024 * 1024; // 120 ميجابايت حد آمن
+  const MAX_AUTO_ASSET_BYTES = 25 * 1024 * 1024; // 25 ميجابايت حد أقصى لكل كتاب PDF أو غلاف تلقائي
 
-  const ARABIC_DIGITS = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"];
+  const ARABIC_DIGITS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
   const ROOM_ORDER = ["watch", "stories", "games", "seeds"];
   const NAV_ORDER = ["watch", "stories", "games", "seeds", "settings"];
@@ -203,9 +203,7 @@
    * أدوات الأرقام الشرقية والتوقيت والألوان والهويات الآمنة
    * ============================================================================ */
   function toAr(val) {
-    return String(val).replace(/\d/g, function (d) {
-      return ARABIC_DIGITS[Number(d)];
-    });
+    return String(val ?? "");
   }
 
   function escapeHtml(str) {
@@ -523,7 +521,7 @@
             title: "بستان الذاكرة",
             subtitle: "مطابقة النباتات والفوانيس والنجوم بهدوء",
             category: "تركيز وذاكرة",
-            ageRange: "٤–٩ سنوات",
+            ageRange: "4–9 سنوات",
             coverUrl: "/assets/art/garden.jpg",
             config: {}
           },
@@ -533,7 +531,7 @@
             title: "مرسم الألوان والزخارف",
             subtitle: "رسم حر وأختام زخارف هندسية ونباتية مع معرض لوحاتك",
             category: "رسم وإبداع",
-            ageRange: "٣–١١ سنة",
+            ageRange: "3–11 سنة",
             coverUrl: "/assets/art/drawing.jpg",
             config: {}
           },
@@ -543,7 +541,7 @@
             title: "حديقة الحروف والكلمات",
             subtitle: "تكوين كلمات الطبيعة العربية المشكولة لتزهر النبتة",
             category: "لغة عربية",
-            ageRange: "٥–١٠ سنوات",
+            ageRange: "5–10 سنوات",
             coverUrl: "/assets/art/stories.jpg",
             config: {}
           },
@@ -553,7 +551,7 @@
             title: "تركيب الأشكال الهندسية",
             subtitle: "فسيفساء البيت والقارب والفانوس والشجرة والجسر",
             category: "منطق وهندسة",
-            ageRange: "٥–١١ سنة",
+            ageRange: "5–11 سنة",
             coverUrl: "/assets/art/science.jpg",
             config: {}
           }
@@ -816,7 +814,7 @@
   }
 
   /* ============================================================================
-   * شاشة الاقتران برمز ٦ أرقام (بدون أي إعدادات لولي الأمر على جهاز الطفل)
+   * شاشة الاقتران برمز 6 أرقام (بدون أي إعدادات لولي الأمر على جهاز الطفل)
    * ============================================================================ */
   function stopPairingPoll() {
     if (state.pairPollTimer) {
@@ -863,7 +861,7 @@
       return;
     }
 
-    codeText.textContent = "٠٠٠ ٠٠٠";
+    codeText.textContent = "000 000";
     statusText.textContent = "جاري إصدار رمز اقتران جديد...";
 
     try {
@@ -930,7 +928,7 @@
         setTimeout(startNewPairingCode, 1200);
       }
     } catch (_err) {
-      // يستمر الفحص الهادئ كل ٥ ثوانٍ
+      // يستمر الفحص الهادئ كل 5 ثوانٍ
     }
   }
 
@@ -1326,7 +1324,7 @@
   }
 
   /* ============================================================================
-   * ٠. خريطة الحديقة التفاعلية («الحديقة» — المكان هو القائمة)
+   * 0. خريطة الحديقة التفاعلية («الحديقة» — المكان هو القائمة)
    * ============================================================================ */
   function getBestGardenSproutStage() {
     const cfg = state.config;
@@ -1451,7 +1449,7 @@
   }
 
   /* ============================================================================
-   * ١. تبويب «المسرح والمشاهدة» + الحصة اليومية + الحفظ بلا إنترنت (١٢٠ ميجابايت)
+   * 1. تبويب «المسرح والمشاهدة» + الحصة اليومية + الحفظ بلا إنترنت (120 ميجابايت)
    * ============================================================================ */
   function getWatchedTodayKey() {
     const childId = (state.config && state.config.id) || "default";
@@ -1608,7 +1606,7 @@
       const usedBytes = getTotalCachedMediaBytes();
 
       if (usedBytes + byteLen > MAX_MEDIA_CACHE_BYTES) {
-        showToast("المساحة المخصصة للمحفوظات (١٢٠ ميجابايت) ممتلئة، احذف مقطعاً قديماً أولاً");
+        showToast("المساحة المخصصة للمحفوظات (120 ميجابايت) ممتلئة، احذف مقطعاً قديماً أولاً");
         return;
       }
 
@@ -1864,7 +1862,7 @@
 
     let html = '<div class="room-container yt-platform">';
 
-    // ١. شريط القنوات والاشتراكات العلوي بنمط YouTube + عداد الوقت المتبقي
+    // 1. شريط القنوات والاشتراكات العلوي بنمط YouTube + عداد الوقت المتبقي
     const channelsMap = {};
     const channelNames = [];
     videos.forEach(function (v) {
@@ -1901,7 +1899,7 @@
       "</div>";
     html += "</header>";
 
-    // ٢. بطاقة العرض الرئيسي العريضة (Featured Stream) بنمط منصات الفيديو الاحترافية
+    // 2. بطاقة العرض الرئيسي العريضة (Featured Stream) بنمط منصات الفيديو الاحترافية
     if (featured) {
       const fDur = Number(featured.durationSec || 0);
       const fCh = featured.channelTitle || "قنوات حدائق";
@@ -1934,7 +1932,7 @@
         "</section>";
     }
 
-    // ٣. شبكة المقاطع بنمط YouTube الأصيل (صورة 16:9 + شارة المدة + صورة القناة الدائرية + العنوان + زر التنزيل)
+    // 3. شبكة المقاطع بنمط YouTube الأصيل (صورة 16:9 + شارة المدة + صورة القناة الدائرية + العنوان + زر التنزيل)
     if (filteredVideos.length === 0) {
       html +=
         '<div class="empty-garden-box">' +
@@ -2254,7 +2252,7 @@
   }
 
   /* ============================================================================
-   * ٢. تبويب «شجرة الحكايات المصورة» + قارئ الكتاب المفتوح وأزرار ٩٦×٩٦ + القارئ الصوتي
+   * 2. تبويب «شجرة الحكايات المصورة» + قارئ الكتاب المفتوح وأزرار 96×96 + القارئ الصوتي
    * ============================================================================ */
   function getInstalledStories() {
     const raw =
@@ -2328,7 +2326,7 @@
         "<p>تظهر هنا الكتب والملفات الرقمية المضافة من المكتبة المشتركة أو جوجل درايف.</p>" +
         "</div>";
     } else {
-      // تقسيم الكتب إلى رفوف مكتبية احترافية (٤ كتب تقف مباشرة فوق لوح الرف، والعناوين أسفل الرف بوضوح)
+      // تقسيم الكتب إلى رفوف مكتبية احترافية (4 كتب تقف مباشرة فوق لوح الرف، والعناوين أسفل الرف بوضوح)
       const shelfSize = 4;
       for (let i = 0; i < stories.length; i += shelfSize) {
         const chunk = stories.slice(i, i + shelfSize);
@@ -2582,7 +2580,7 @@
   }
 
   /* ============================================================================
-   * ٣. تبويب «ركن الألعاب الهادئة» (تُعرض فقط الألعاب المفعّلة وتُوقف في وضع السكينة)
+   * 3. تبويب «ركن الألعاب الهادئة» (تُعرض فقط الألعاب المفعّلة وتُوقف في وضع السكينة)
    * ============================================================================ */
   function renderGamesTab() {
     const stage = document.getElementById("main-stage");
@@ -2615,7 +2613,7 @@
       const heroIdx = state.selectedGameHeroIdx && enabledGames[state.selectedGameHeroIdx] ? state.selectedGameHeroIdx : 0;
       const spotlight = enabledGames[heroIdx] || enabledGames[0];
 
-      // ١. بانر المنصة السينمائي العريض بنمط PlayStation / Steam Deck
+      // 1. بانر المنصة السينمائي العريض بنمط PlayStation / Steam Deck
       html +=
         '<section class="console-hero-banner">' +
         '<img class="console-hero-bg" src="' + escapeHtml(safeAssetUrl(spotlight.coverUrl, "/assets/art/garden.jpg")) + '" alt="">' +
@@ -2624,7 +2622,7 @@
         '<div class="console-meta-tags">' +
         '<span class="console-tag is-live">مثبّتة · جاهزة للتشغيل</span>' +
         '<span class="console-tag">' + escapeHtml(spotlight.category || "ذكاء ومنطق") + "</span>" +
-        '<span class="console-tag">' + escapeHtml(toAr(spotlight.ageRange || "٤–١٦ سنة")) + "</span>" +
+        '<span class="console-tag">' + escapeHtml(toAr(spotlight.ageRange || "4–16 سنة")) + "</span>" +
         "</div>" +
         '<h1 class="console-hero-title">' + escapeHtml(spotlight.title) + "</h1>" +
         '<p class="console-hero-desc">' + escapeHtml(spotlight.subtitle || "تجربة تفاعلية كاملة تعمل محلياً بدون إعلانات أو انقطاع.") + "</p>" +
@@ -2636,7 +2634,7 @@
         "</div>" +
         "</section>";
 
-      // ٢. مكتبة الألعاب ببلاطات الأغلفة العمودية (3:4 Console Storefront Grid)
+      // 2. مكتبة الألعاب ببلاطات الأغلفة العمودية (3:4 Console Storefront Grid)
       html +=
         '<div class="console-section-bar">' +
         '<h2 class="console-section-title">مكتبة الألعاب (' + toAr(enabledGames.length) + ")</h2>" +
@@ -2754,7 +2752,7 @@
   }
 
   /* ============================================================================
-   * ٤. تبويب «أحواض بذوري» (استجابة ٠ ملي ثانية + نمو دائم لا يذبل أبداً!)
+   * 4. تبويب «أحواض بذوري» (استجابة 0 ملي ثانية + نمو دائم لا يذبل أبداً!)
    * ============================================================================ */
   function getSproutMapKey(childId) {
     return "hadaiq_kid_sprouts_" + childId;
@@ -2912,7 +2910,7 @@
       '<p class="room-hero-sub">' +
       (allDone
         ? "أتممت جميع مهامك اليوم بنجاح! وقتك الآن حر وممتع."
-        : "كل مهمة تنجزها تضيء محطة جديدة على مسار اليوم وتضيف ١٠ نقاط إلى رصيدك.") +
+        : "كل مهمة تنجزها تضيء محطة جديدة على مسار اليوم وتضيف 10 نقاط إلى رصيدك.") +
       "</p>" +
       "</div>" +
       '<div class="quest-trophy-orb ' + (allDone ? "is-lit" : "") + '" aria-hidden="true">' +
@@ -2971,7 +2969,7 @@
           '<span class="quest-reward-pill ' +
           (isDone ? "is-earned" : "") +
           '">' +
-          (isDone ? phIcon("check-circle", 20) + "<span>+١٠</span>" : "+١٠ نقاط") +
+          (isDone ? phIcon("check-circle", 20) + "<span>+10</span>" : "+10 نقاط") +
           "</span>" +
           "</button>";
       });
@@ -3093,7 +3091,7 @@
       }
     });
 
-    // أزرار قارئ الحكايات (٩٦×٩٦ بكسل)
+    // أزرار قارئ الحكايات (96×96 بكسل)
     document.getElementById("btn-close-story").addEventListener("click", closeStoryModal);
     document.getElementById("btn-narrate-story").addEventListener("click", toggleStoryNarration);
     document.getElementById("btn-story-prev").addEventListener("click", function () {
@@ -3178,7 +3176,7 @@
       }
     }, 60000);
 
-    // إذا كان مقترناً ولديه نسخة محفوظة محلياً، يقلع فوراً في ٠ ملي ثانية حتى في وضع الطيران
+    // إذا كان مقترناً ولديه نسخة محفوظة محلياً، يقلع فوراً في 0 ملي ثانية حتى في وضع الطيران
     if (state.token) {
       const cachedCfg = readJsonLS(LS_CONFIG, null);
       if (cachedCfg && cachedCfg.paired !== false) {

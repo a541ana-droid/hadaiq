@@ -15,7 +15,7 @@
   <link rel="stylesheet" href="/kid/styles.css">
 </head>
 <body>
-  <!-- ١. شاشة الاقتران الهادئة (تظهر فقط عند عدم الاقتران — بلا أي إعدادات مخفية) -->
+  <!-- 1. شاشة الاقتران الهادئة (تظهر فقط عند عدم الاقتران — بلا أي إعدادات مخفية) -->
   <section id="pairing-screen" class="pairing-screen" hidden aria-labelledby="pairing-heading">
     <div class="pairing-backdrop" aria-hidden="true">
       <img class="pairing-bg-img" src="/assets/art/night.jpg" alt="">
@@ -72,7 +72,7 @@
     </div>
   </section>
 
-  <!-- ٢. هيكل المنصة الاحترافية (شريط تنقل جانبي + مساحة العرض الرئيسية + شريط رسائل الأسرة) -->
+  <!-- 2. هيكل المنصة الاحترافية (شريط تنقل جانبي + مساحة العرض الرئيسية + شريط رسائل الأسرة) -->
   <div id="app-shell" class="app-shell" data-theme="daylight" hidden>
     <aside id="kid-rail" class="kid-rail" aria-label="التنقل الرئيسي">
       <div id="child-monogram" class="child-monogram" aria-label="ملف المستخدم">ح</div>
@@ -123,7 +123,7 @@
     </footer>
   </div>
 
-  <!-- ٣. مشغّل الفيديو المدمج الخالي من المشتتات -->
+  <!-- 3. مشغّل الفيديو المدمج الخالي من المشتتات -->
   <section id="video-modal" class="fullscreen-overlay" hidden aria-label="مشغّل المشاهدة الهادئة">
     <div class="overlay-topbar">
       <button id="btn-close-video" type="button" class="kid-btn kid-btn-surface">
@@ -155,7 +155,7 @@
             <path d="M11 19l-7-7 7-7"/>
             <path d="M20 19l-7-7 7-7"/>
           </svg>
-          <span>١٠ ث</span>
+          <span>10 ث</span>
         </button>
         <button id="btn-video-play" type="button" class="kid-btn kid-btn-brand btn-play-main">
           <span id="btn-video-play-icon" class="btn-icon-slot" aria-hidden="true">
@@ -166,7 +166,7 @@
           <span id="btn-video-play-label">تشغيل</span>
         </button>
         <button id="btn-video-ff" type="button" class="kid-btn kid-btn-surface" aria-label="تقديم عشر ثوانٍ">
-          <span>١٠ ث</span>
+          <span>10 ث</span>
           <svg class="i-stroke" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
             <path d="M13 19l7-7-7-7"/>
             <path d="M4 19l7-7-7-7"/>
@@ -175,14 +175,14 @@
       </div>
 
       <div class="video-timeline-row">
-        <span id="video-time-current" class="video-time-label">٠٠:٠٠</span>
+        <span id="video-time-current" class="video-time-label">00:00</span>
         <input id="video-seek-slider" type="range" min="0" max="1000" value="0" class="video-seek-slider" aria-label="موضع المقطع">
-        <span id="video-time-total" class="video-time-label">٠٠:٠٠</span>
+        <span id="video-time-total" class="video-time-label">00:00</span>
       </div>
     </div>
   </section>
 
-  <!-- ٤. قارئ الحكايات المصورة بملء الشاشة وأزرار تقليب ٩٦×٩٦ بكسل -->
+  <!-- 4. قارئ الحكايات المصورة بملء الشاشة وأزرار تقليب 96×96 بكسل -->
   <section id="story-modal" class="fullscreen-overlay story-modal-shell" hidden aria-label="قارئ الحكايات المصورة">
     <div class="overlay-topbar">
       <button id="btn-close-story" type="button" class="kid-btn kid-btn-surface">
@@ -219,7 +219,7 @@
         <iframe id="story-pdf-frame" class="story-pdf-frame" hidden title="ملف القصة المصورة" sandbox="allow-scripts allow-same-origin"></iframe>
         <div class="story-prose-panel">
           <p id="story-page-text" class="story-page-text"></p>
-          <div id="story-page-counter" class="story-page-counter">صفحة ١ من ١</div>
+          <div id="story-page-counter" class="story-page-counter">صفحة 1 من 1</div>
         </div>
       </article>
 
@@ -232,7 +232,7 @@
     </div>
   </section>
 
-  <!-- ٥. مسرح الألعاب الهادئة بملء الشاشة -->
+  <!-- 5. مسرح الألعاب الهادئة بملء الشاشة -->
   <section id="game-modal" class="fullscreen-overlay" hidden aria-label="مسرح اللعب الهادئ">
     <div class="overlay-topbar overlay-topbar-game">
       <button id="btn-close-game" type="button" class="kid-btn kid-btn-surface">

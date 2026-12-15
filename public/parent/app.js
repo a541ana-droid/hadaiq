@@ -243,9 +243,8 @@
     return out;
   }
 
-  const ARABIC_DIGITS = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"];
   function toArabicDigits(value) {
-    return String(value ?? "").replace(/[0-9]/g, (d) => ARABIC_DIGITS[Number(d)]);
+    return String(value ?? "");
   }
 
   function parseJsonSafe(raw, fallback) {
@@ -266,7 +265,7 @@
     const dt = new Date(isoStr);
     if (Number.isNaN(dt.getTime())) return "منذ قليل";
     try {
-      return new Intl.DateTimeFormat("ar-SA-u-ca-gregory", {
+      return new Intl.DateTimeFormat("ar-SA-u-ca-gregory-nu-latn", {
         weekday: "short",
         day: "numeric",
         month: "short",
@@ -977,7 +976,7 @@
       const ringFillEmpty = document.getElementById("todayProgressRingFill");
       const ringLabelEmpty = document.getElementById("todayProgressRingLabel");
       if (ringFillEmpty) ringFillEmpty.setAttribute("stroke-dashoffset", "144.51");
-      if (ringLabelEmpty) ringLabelEmpty.textContent = "٠/٠";
+      if (ringLabelEmpty) ringLabelEmpty.textContent = "0/0";
       if (quietBtn) quietBtn.hidden = true;
       if (pendingBadge) pendingBadge.hidden = true;
       if (msgPreviewEl) msgPreviewEl.textContent = "أرسل كلمة دافئة تظهر أعلى شاشة طفلك";
@@ -2282,7 +2281,7 @@
       descEl.textContent = "";
       delBtn.hidden = !canManageContent();
     } else {
-      const ageRange = String(item.age_range || item.ageRange || "٤–١٠ سنوات");
+      const ageRange = String(item.age_range || item.ageRange || "4–10 سنوات");
       metaEl.textContent = [ageRange, category, kindLabel].filter(Boolean).join(" · ");
       let desc = String(item.description || item.subtitle || "").trim();
       if (kind === "TASK_PACK" && Array.isArray(payload?.tasks) && payload.tasks.length > 0) {
@@ -3448,9 +3447,10 @@
         return;
       }
       const input = document.getElementById("pairingCodeInput");
-      const digitsOnly = normalizeDigits(input?.value || "").replace(/\D+/g, "");
+      const cleanedRaw = String(input?.value || "").replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\u061C\uFEFF]/g, "");
+      const digitsOnly = normalizeDigits(cleanedRaw).replace(/\D+/g, "");
       if (digitsOnly.length !== 6) {
-        showToast("أدخل رمز الربط المكوّن من ٦ أرقام.", true);
+        showToast("أدخل رمز الربط المكوّن من 6 أرقام.", true);
         input?.focus();
         return;
       }
@@ -3512,7 +3512,7 @@
       const subtitle = String(document.getElementById("studioItemSubtitle")?.value || "").trim();
       const description = String(document.getElementById("studioItemDescription")?.value || "").trim();
       const category = String(document.getElementById("studioItemCategory")?.value || "").trim() || "عام";
-      const ageRange = String(document.getElementById("studioItemAgeRange")?.value || "").trim() || "٤–١٢ سنة";
+      const ageRange = String(document.getElementById("studioItemAgeRange")?.value || "").trim() || "4–12 سنة";
       const coverUrl = String(document.getElementById("studioItemCoverUrl")?.value || "").trim();
 
       if (!title) {
