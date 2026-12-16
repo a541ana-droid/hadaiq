@@ -1,15 +1,16 @@
 {
-  "name": "حدائق · واحة الطفل الآمنة",
+  "id": "/kid/",
+  "name": "حدائق",
   "short_name": "حدائق",
-  "description": "قنوات البيت الآمنة والحكايات المصورة والألعاب الهادئة وبستان المهام اليومية بلا إنترنت.",
+  "description": "واحة الطفل الآمنة للقراءة والمشاهدة الهادئة والألعاب والمهام اليومية بلا إعلانات.",
   "lang": "ar",
   "dir": "rtl",
   "start_url": "/kid/",
-  "scope": "/kid/",
+  "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#17120F",
-  "theme_color": "#17120F",
+  "background_color": "#F5EFE5",
+  "theme_color": "#1D4435",
   "icons": [
     {
       "src": "/assets/icons/icon-192.png",

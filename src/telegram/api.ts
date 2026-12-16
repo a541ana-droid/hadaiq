@@ -498,7 +498,7 @@ export async function configureHadaiqBotProfile(
   const cleanOrigin = appOrigin.replace(/\/+$/, "");
   const parentPortalUrl = `${cleanOrigin}/parent/`;
 
-  const [defaultCmds, arCmds, menuBtn, shortDesc, fullDesc] = await Promise.all([
+  const [defaultCmds, arCmds, menuBtn, _nameDef, _nameAr, shortDesc, fullDesc] = await Promise.all([
     tgCall<boolean>(tokenOrEnv, "setMyCommands", {
       commands: HADAIQ_ARABIC_COMMANDS,
     }),
@@ -515,13 +515,20 @@ export async function configureHadaiqBotProfile(
           }
         : { type: "commands" },
     }),
+    tgCall<boolean>(tokenOrEnv, "setMyName", {
+      name: "حدائق",
+    }),
+    tgCall<boolean>(tokenOrEnv, "setMyName", {
+      name: "حدائق",
+      language_code: "ar",
+    }),
     tgCall<boolean>(tokenOrEnv, "setMyShortDescription", {
       short_description:
-        "حدائق · قنوات البيت الآمنة لأطفالك مجاناً وبلا إعلانات، مع عملٍ دون إنترنت للقصص والألعاب المحفوظة.",
+        "حدائق · واحة أطفالك الآمنة مجاناً وبلا إعلانات، مع عملٍ دون إنترنت للقصص والألعاب المحفوظة.",
     }),
     tgCall<boolean>(tokenOrEnv, "setMyDescription", {
       description:
-        "مرحباً بك في «حدائق · قنوات البيت الآمنة»\n" +
+        "مرحباً بك في «حدائق»\n" +
         "مساحة عائلية هادئة وبلا إعلانات للأعمار من 4 إلى 16 سنة: مقاطع منتقاة، قراءة وحكايات، ألعاب نافعة، ومهام يومية منظمة مع متابعة الأهل.\n" +
         "اضغط «بدء» لتهيئة مساحة عائلتك في ثوانٍ.",
     }),

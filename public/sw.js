@@ -1,8 +1,8 @@
 /* حدائق — عامل الخدمة للعمل الكامل بلا إنترنت (Service Worker) */
 "use strict";
 
-const STATIC_CACHE = "hadaiq-static-v10";
-const DYNAMIC_CACHE = "hadaiq-dynamic-v10";
+const STATIC_CACHE = "hadaiq-static-v11";
+const DYNAMIC_CACHE = "hadaiq-dynamic-v11";
 const OFFLINE_MEDIA_CACHE = "hadaiq-offline-media-v1";
 
 const PRECACHE_URLS = [
@@ -14,6 +14,10 @@ const PRECACHE_URLS = [
   "/kid/app.js",
   "/kid/games.js",
   "/kid/manifest.webmanifest",
+  "/assets/icons/icon-192.png",
+  "/assets/icons/icon-512.png",
+  "/assets/icons/icon-512-maskable.png",
+  "/assets/icons/apple-touch-icon-180.png",
   "/assets/fonts/ReadexPro-Regular.ttf",
   "/assets/fonts/ReadexPro-Medium.ttf",
   "/assets/fonts/ReadexPro-SemiBold.ttf",
