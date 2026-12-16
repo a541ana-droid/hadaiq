@@ -294,8 +294,33 @@
     tidy: { icon: "broom", tone: "q-teal" },
     help: { icon: "hand-heart", tone: "q-rose" },
     water: { icon: "drop", tone: "q-sky" },
-    care: { icon: "sparkle", tone: "q-violet" }
+    care: { icon: "sparkle", tone: "q-violet" },
+    sport: { icon: "lightning", tone: "q-terra" },
+    art: { icon: "palette", tone: "q-violet" },
+    study: { icon: "graduation-cap", tone: "q-indigo" }
   };
+
+  function resolveTaskQuestMeta(task) {
+    const rawIcon = task && typeof task.icon === "string" ? task.icon.trim() : "";
+    const title = String((task && task.title) || "");
+    if (rawIcon && TASK_QUEST_META[rawIcon] && rawIcon !== "tidy") {
+      return TASK_QUEST_META[rawIcon];
+    }
+    if (/صلاة|صلوات|وضوء|أذكار|مسجد|فجر|ظهر|عصر|مغرب|عشاء|قرآن|سورة|تلاوة|آية/.test(title)) {
+      return /قرآن|سورة|تلاوة|آية/.test(title) ? TASK_QUEST_META.book : TASK_QUEST_META.pray;
+    }
+    if (/قراءة|كتاب|قصة|مطالعة|مكتبة|حفظ/.test(title)) return TASK_QUEST_META.book;
+    if (/مذاكرة|واجب|مدرسة|درس|رياضيات|علوم|إملاء|دراسة/.test(title)) return TASK_QUEST_META.study;
+    if (/رياضة|مشي|جري|كرة|سباحة|تمارين|تمرين|دراجة/.test(title)) return TASK_QUEST_META.sport;
+    if (/رسم|تلوين|خط|أشغال|تشكيل|لوحة/.test(title)) return TASK_QUEST_META.art;
+    if (/سرير|نوم|استيقاظ|فراش|غرفة النوم/.test(title)) return TASK_QUEST_META.bed;
+    if (/ماء|سقي|نبتة|زرع|حديقة|شرب/.test(title)) return TASK_QUEST_META.water;
+    if (/مساعدة|أمي|أبي|والدي|أسرة|إخوتي|تعاون|بر/.test(title)) return TASK_QUEST_META.help;
+    if (/أسنان|نظافة|استحمام|صحة|عناية|شعر|وضوء/.test(title)) return TASK_QUEST_META.care;
+    if (/ترتيب|تنظيف|ألعاب|مكتب|غرفة/.test(title)) return TASK_QUEST_META.tidy;
+    if (rawIcon && TASK_QUEST_META[rawIcon]) return TASK_QUEST_META[rawIcon];
+    return TASK_QUEST_META.care;
+  }
 
   const WEEKDAY_NAMES_AR = {
     sat: "السبت",
@@ -3382,8 +3407,7 @@
       tasks.forEach(function (task) {
         const isConfirmed = confirmedToday.indexOf(task.id) !== -1;
         const isDone = Boolean(doneMap[task.id]) || isConfirmed;
-        const iconKey = VALID_TASK_ICONS[task.icon] ? task.icon : "tidy";
-        const qMeta = TASK_QUEST_META[iconKey] || TASK_QUEST_META.tidy;
+        const qMeta = resolveTaskQuestMeta(task);
         const statusLabel = isConfirmed
           ? "مؤكدة من الأهل"
           : isDone
@@ -3472,6 +3496,15 @@
         if (state.activeTab === "settings") {
           renderSettingsTab();
         }
+      });
+    }
+    const pairThemeBtn = document.getElementById("btn-pairing-theme");
+    if (pairThemeBtn) {
+      pairThemeBtn.addEventListener("click", function () {
+        const cur = getKidPrefs();
+        const nextMode = cur.mode === "dark" ? "light" : "dark";
+        saveKidPrefs({ mode: nextMode });
+        pairThemeBtn.innerHTML = nextMode === "dark" ? ICONS.sun : ICONS.moon;
       });
     }
     document.getElementById("btn-refresh-pair").addEventListener("click", function () {
@@ -3622,8 +3655,21 @@
 
   function registerServiceWorker() {
     if ("serviceWorker" in navigator) {
+      let swRefreshing = false;
+      navigator.serviceWorker.addEventListener("controllerchange", function () {
+        if (swRefreshing) return;
+        swRefreshing = true;
+        window.location.reload();
+      });
       window.addEventListener("load", function () {
-        navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(function () {});
+        navigator.serviceWorker
+          .register("/sw.js", { scope: "/" })
+          .then(function (reg) {
+            if (reg && typeof reg.update === "function") {
+              reg.update().catch(function () {});
+            }
+          })
+          .catch(function () {});
       });
     }
   }

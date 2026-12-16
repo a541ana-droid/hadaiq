@@ -15,31 +15,46 @@
   <link rel="stylesheet" href="/kid/styles.css">
 </head>
 <body>
-  <!-- 1. شاشة الاقتران الهادئة (تظهر فقط عند عدم الاقتران — بلا أي إعدادات مخفية) -->
+  <!-- 1. شاشة الاقتران الخزفية الهادئة — الواحة 2.0 (جيل النحت الحريري) -->
   <section id="pairing-screen" class="pairing-screen" hidden aria-labelledby="pairing-heading">
-    <div class="pairing-backdrop" aria-hidden="true">
-      <img class="pairing-bg-img" src="/assets/art/night.jpg" alt="">
-      <div class="pairing-bg-vignette"></div>
-    </div>
-
     <div class="pairing-card">
-      <div class="pairing-gate-hero">
-        <img class="pairing-gate-img" src="/assets/art/hero.jpg" alt="بوابة واحة حدائق">
-        <div class="pairing-gate-scrim" aria-hidden="true"></div>
-        <div class="pairing-crest-badge" aria-hidden="true">
-          <svg class="i-stroke" viewBox="0 0 24 24" width="32" height="32">
-            <path d="M12 21v-9"/>
-            <path d="M12 12c-4.5 0-7-3.2-7-6.5 3.6 0 6.2 2.2 7 6.5Z"/>
-            <path d="M12 14c4.5 0 7-3.2 7-6.5-3.6 0-6.2 2.2-7 6.5Z"/>
-            <path d="M6 21h12"/>
+      <div class="pairing-oasis-header">
+        <div class="pairing-arch-emblem" aria-hidden="true">
+          <svg width="76" height="76" viewBox="0 0 120 116" aria-hidden="true">
+            <defs>
+              <linearGradient id="pairPotG" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#EE9B70"/>
+                <stop offset="100%" stop-color="#BA5C31"/>
+              </linearGradient>
+              <linearGradient id="pairRimG" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#F6B48F"/>
+                <stop offset="100%" stop-color="#D97A4B"/>
+              </linearGradient>
+            </defs>
+            <circle cx="60" cy="36" r="28" fill="#F5CB76" opacity="0.22"/>
+            <path d="M60 78V34" stroke="#3B8762" stroke-width="4" stroke-linecap="round"/>
+            <path d="M60 64C60 54 70 47 81 47C81 57 71 64 60 64Z" fill="#5BB588"/>
+            <path d="M60 68C60 59 50 53 39 53C39 62 49 68 60 68Z" fill="#36815D"/>
+            <path d="M60 48C60 39 69 32 79 32C79 41 70 48 60 48Z" fill="#8CD8AC"/>
+            <path d="M60 50C60 41 51 35 41 35C41 44 50 50 60 50Z" fill="#5BB588"/>
+            <circle cx="60" cy="27" r="6" fill="#F5CB76"/>
+            <ellipse cx="60" cy="79" rx="22" ry="5.5" fill="#5A4032"/>
+            <path d="M36 81H84L78.5 104C77.8 107 75.2 109 72.2 109H47.8C44.8 109 42.2 107 41.5 104L36 81Z" fill="url(#pairPotG)"/>
+            <rect x="31" y="74" width="58" height="9.5" rx="4.75" fill="url(#pairRimG)"/>
           </svg>
         </div>
+        <span class="pairing-brand-pill">حدائق · الواحة 2.0</span>
+        <button id="btn-pairing-theme" type="button" class="pairing-theme-toggle" aria-label="تبديل الإضاءة" title="تبديل الإضاءة">
+          <svg class="i-stroke" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/>
+          </svg>
+        </button>
       </div>
 
       <div class="pairing-body">
         <h1 id="pairing-heading" class="pairing-title">ربط جهاز الحديقة</h1>
         <p class="pairing-desc">
-          أظهر هذا الرمز للشخص الذي يدير أسرتك لإدخاله فتفتح حديقتك الخاصة.
+          أظهر هذا الرمز لولي الأمر لإدخاله في لوحة الأسرة أو بوت تليجرام فتفتح حديقتك الخاصة فوراً.
         </p>
 
         <div id="pairing-code-box" class="pairing-code-box" aria-live="polite">
@@ -52,15 +67,15 @@
         </p>
 
         <div class="pairing-actions">
-          <button id="btn-refresh-pair" type="button" class="kid-btn kid-btn-secondary">
-            <svg class="i-stroke" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+          <button id="btn-refresh-pair" type="button" class="kid-btn kid-btn-brand">
+            <svg class="i-stroke" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
               <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
               <path d="M21 3v6h-6"/>
             </svg>
             <span>إصدار رمز جديد</span>
           </button>
           <button id="btn-preview-offline" type="button" class="kid-btn kid-btn-preview" hidden>
-            <svg class="i-stroke" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <svg class="i-stroke" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
               <path d="M12 20v-8"/>
               <path d="M12 12c-4 0-6.5-2.8-6.5-6 3.2 0 5.6 1.8 6.5 6Z"/>
               <path d="M12 14c4 0 6.5-2.8 6.5-6-3.2 0-5.6 1.8-6.5 6Z"/>

@@ -438,39 +438,48 @@ input:focus-visible {
   overflow: hidden;
 }
 
-.pairing-gate-hero {
+.pairing-oasis-header {
   position: relative;
-  height: 170px;
-  overflow: hidden;
-  background: #244339;
+  padding: 26px 24px 20px;
+  background: var(--terrarium-card-bg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
 }
 
-.pairing-gate-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  opacity: 0.84;
-}
-
-.pairing-gate-scrim {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(180deg, rgba(24, 19, 15, 0.12) 0%, rgba(24, 19, 15, 0.65) 100%);
-}
-
-.pairing-crest-badge {
-  position: absolute;
-  bottom: 16px;
-  right: 20px;
-  width: 60px;
-  height: 60px;
-  border-radius: 20px;
-  background: var(--surface);
-  color: var(--sage);
+.pairing-arch-emblem {
+  width: 104px;
+  height: 104px;
+  border-radius: 52px 52px 22px 22px;
+  background: var(--terrarium-arch-bg);
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: var(--silk-pill);
+  box-shadow: inset 0 4px 10px rgba(42, 32, 24, 0.14), 0 8px 20px rgba(0, 0, 0, 0.24);
+}
+
+.pairing-brand-pill {
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(255, 253, 245, 0.16);
+  color: #FFFDF9;
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.pairing-theme-toggle {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: rgba(255, 253, 245, 0.16);
+  color: #FFFDF9;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .pairing-body {
@@ -1334,13 +1343,19 @@ input:focus-visible {
 }
 
 .book-3d-wrap {
+  position: relative;
+  width: 100%;
+  height: 100%;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: stretch;
 }
 
 .book-volume-btn {
   position: relative;
+  display: block;
+  padding: 0;
+  border: 0;
   width: 146px;
   height: 196px;
   border-radius: 8px 14px 14px 8px;
@@ -1401,10 +1416,14 @@ input:focus-visible {
   color: #FFFDF9;
 }
 
-.book-cover-jacket.emerald { background: linear-gradient(155deg, #3D8A66 0%, #245940 100%); }
-.book-cover-jacket.indigo  { background: linear-gradient(155deg, #4B6A9B 0%, #2A3F66 100%); }
-.book-cover-jacket.ochre   { background: linear-gradient(155deg, #C9863D 0%, #8E5620 100%); }
-.book-cover-jacket.burgundy{ background: linear-gradient(155deg, #9A4856 0%, #642A35 100%); }
+.book-cover-jacket.emerald,
+.book-jacket-emerald { background: linear-gradient(155deg, #3D8A66 0%, #245940 100%); }
+.book-cover-jacket.indigo,
+.book-jacket-indigo  { background: linear-gradient(155deg, #4B6A9B 0%, #2A3F66 100%); }
+.book-cover-jacket.ochre,
+.book-jacket-ochre   { background: linear-gradient(155deg, #C9863D 0%, #8E5620 100%); }
+.book-cover-jacket.burgundy,
+.book-jacket-burgundy{ background: linear-gradient(155deg, #9A4856 0%, #642A35 100%); }
 
 .book-jacket-frame {
   flex: 1;
@@ -1851,6 +1870,8 @@ input:focus-visible {
 .seed-bed-card.q-rose    .seed-task-icon-box { background: var(--rose-soft); color: var(--rose); }
 .seed-bed-card.q-sky     .seed-task-icon-box { background: var(--teal-soft); color: var(--teal); }
 .seed-bed-card.q-violet  .seed-task-icon-box { background: var(--plum-soft); color: var(--plum); }
+.seed-bed-card.q-terra   .seed-task-icon-box { background: var(--terracotta-soft); color: var(--terracotta-deep); }
+.seed-bed-card.q-forest  .seed-task-icon-box { background: var(--sage-soft); color: var(--sage-deep); }
 
 .seed-bed-info {
   flex: 1;
