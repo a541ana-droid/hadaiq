@@ -1,12 +1,12 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html lang="ar" dir="rtl" data-mode="light" data-accent="classic" data-font-size="normal">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#17120F">
+  <meta name="theme-color" content="#F5EFE5">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="حدائق">
   <title>حدائق</title>
   <link rel="manifest" href="/kid/manifest.webmanifest">
@@ -72,18 +72,25 @@
     </div>
   </section>
 
-  <!-- 2. هيكل المنصة الاحترافية (شريط تنقل جانبي + مساحة العرض الرئيسية + شريط رسائل الأسرة) -->
-  <div id="app-shell" class="app-shell" data-theme="daylight" hidden>
+  <!-- 2. هيكل واحة النحت الحريري (شريط جانبي للتابلت + شريط سفلي عائم للهاتف + شريط رسائل الأسرة) -->
+  <div id="app-shell" class="app-shell" data-mode="light" data-accent="classic" data-font-size="normal" hidden>
     <aside id="kid-rail" class="kid-rail" aria-label="التنقل الرئيسي">
-      <div id="child-monogram" class="child-monogram" aria-label="ملف المستخدم">ح</div>
+      <button id="child-monogram" type="button" class="child-monogram" aria-label="الرئيسية · ملف المستخدم" title="العودة إلى الرئيسية">ح</button>
       <nav id="kid-nav" class="kid-nav" aria-label="أقسام المنصة"></nav>
+      <button id="btn-rail-theme" type="button" class="rail-theme-btn" aria-label="التبديل إلى سهرة دافئة" title="تبديل الإضاءة">
+        <span id="rail-theme-icon" class="nav-ic" aria-hidden="true">
+          <svg class="i-stroke" viewBox="0 0 24 24" width="22" height="22">
+            <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/>
+          </svg>
+        </span>
+      </button>
     </aside>
 
     <main id="main-stage" class="main-stage" tabindex="-1">
       <!-- يُعرض القسم المختار هنا -->
     </main>
 
-    <!-- شريط رسائل الأسرة السفلي في العرض / العلوي في الطول -->
+    <!-- شريط رسائل الأسرة والحالة والوقت -->
     <footer id="family-ticker" class="family-ticker" role="contentinfo" aria-label="رسائل الأسرة والوقت">
       <span class="ticker-prefix">
         <svg class="i-stroke" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
@@ -95,21 +102,23 @@
 
       <p id="ticker-text" class="ticker-text">مرحباً بك في حديقتك الهادئة</p>
 
-      <button id="btn-speak-ticker" type="button" class="ticker-speak-btn" aria-label="استماع لرسالة أسرتك">
-        <svg class="i-stroke" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-          <polygon points="11 5 6 9 3 9 3 15 6 15 11 19 11 5"/>
-          <path d="M15.5 8.5a5 5 0 0 1 0 7"/>
-          <path d="M18.5 6a9 9 0 0 1 0 12"/>
-        </svg>
-        <span>استماع</span>
-      </button>
+      <div class="ticker-actions-cluster">
+        <button id="btn-speak-ticker" type="button" class="ticker-speak-btn" aria-label="استماع لرسالة أسرتك">
+          <svg class="i-stroke" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+            <polygon points="11 5 6 9 3 9 3 15 6 15 11 19 11 5"/>
+            <path d="M15.5 8.5a5 5 0 0 1 0 7"/>
+            <path d="M18.5 6a9 9 0 0 1 0 12"/>
+          </svg>
+          <span>استماع</span>
+        </button>
 
-      <button id="btn-dismiss-ticker" type="button" class="ticker-ack-btn" hidden aria-label="تأكيد قراءة الرسالة">
-        <svg class="i-stroke" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-          <path d="M20 6 9 17l-5-5"/>
-        </svg>
-        <span>قرأتها</span>
-      </button>
+        <button id="btn-dismiss-ticker" type="button" class="ticker-ack-btn" hidden aria-label="تأكيد قراءة الرسالة">
+          <svg class="i-stroke" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+            <path d="M20 6 9 17l-5-5"/>
+          </svg>
+          <span>قرأتها</span>
+        </button>
+      </div>
 
       <div class="ticker-meta-cluster">
         <span id="offline-indicator" class="ticker-state-pill is-ready" hidden>
@@ -182,7 +191,7 @@
     </div>
   </section>
 
-  <!-- 4. قارئ الحكايات المصورة بملء الشاشة وأزرار تقليب 96×96 بكسل -->
+  <!-- 4. قارئ الحكايات المصورة بملء الشاشة وأزرار تقليب 96x96 بكسل -->
   <section id="story-modal" class="fullscreen-overlay story-modal-shell" hidden aria-label="قارئ الحكايات المصورة">
     <div class="overlay-topbar">
       <button id="btn-close-story" type="button" class="kid-btn kid-btn-surface">

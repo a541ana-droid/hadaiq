@@ -17,7 +17,7 @@
   const ARABIC_DIGITS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
   const ROOM_ORDER = ["watch", "stories", "games", "seeds"];
-  const NAV_ORDER = ["watch", "stories", "games", "seeds", "settings"];
+  const NAV_ORDER = ["home", "watch", "stories", "games", "seeds", "settings"];
 
   function svgStroke(paths, size) {
     const s = size || 24;
@@ -47,7 +47,8 @@
     stop: svgStroke('<rect x="6" y="6" width="12" height="12" rx="2"/>', 20),
     clock: svgStroke('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', 18),
     star: svgStroke('<polygon points="12 3 14.9 8.9 21.4 9.8 16.7 14.4 17.8 20.9 12 17.8 6.2 20.9 7.3 14.4 2.6 9.8 9.1 8.9 12 3"/>', 16),
-    moon: svgStroke('<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/>', 20)
+    moon: svgStroke('<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/>', 20),
+    sun: svgStroke('<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>', 20)
   };
 
   function phIcon(name, size) {
@@ -58,19 +59,20 @@
   }
 
   function getKidPrefs() {
-    const cid = (state.config && state.config.child && state.config.child.id) || "default";
-    const def = { mode: "light", accent: "classic", sound: true, speechRate: "normal" };
+    const cid = (state.config && state.config.id) || (state.config && state.config.child && state.config.child.id) || "default";
+    const def = { mode: "light", accent: "classic", sound: true, speechRate: "normal", fontSize: "normal" };
     const saved = readJsonLS("hadaiq_kid_prefs_" + cid, def);
     return {
       mode: saved && saved.mode === "dark" ? "dark" : "light",
       accent: saved && ["classic", "blue", "emerald", "neutral"].indexOf(saved.accent) !== -1 ? saved.accent : "classic",
       sound: saved && typeof saved.sound === "boolean" ? saved.sound : true,
-      speechRate: saved && ["slow", "normal", "fast"].indexOf(saved.speechRate) !== -1 ? saved.speechRate : "normal"
+      speechRate: saved && ["slow", "normal", "fast"].indexOf(saved.speechRate) !== -1 ? saved.speechRate : "normal",
+      fontSize: saved && ["normal", "medium", "large"].indexOf(saved.fontSize) !== -1 ? saved.fontSize : "normal"
     };
   }
 
   function saveKidPrefs(nextPrefs) {
-    const cid = (state.config && state.config.child && state.config.child.id) || "default";
+    const cid = (state.config && state.config.id) || (state.config && state.config.child && state.config.child.id) || "default";
     const merged = Object.assign(getKidPrefs(), nextPrefs || {});
     writeJsonLS("hadaiq_kid_prefs_" + cid, merged);
     applyKidAppearance(merged);
@@ -79,28 +81,52 @@
 
   function applyKidAppearance(prefsObj) {
     const p = prefsObj || getKidPrefs();
-    const themeAttr = p.mode + "-" + p.accent;
+    const themeAttr = p.mode === "dark" ? "evening" : "daylight";
     document.documentElement.setAttribute("data-mode", p.mode);
     document.documentElement.setAttribute("data-accent", p.accent);
+    document.documentElement.setAttribute("data-font-size", p.fontSize || "normal");
     document.documentElement.setAttribute("data-theme", themeAttr);
     const shell = document.getElementById("app-shell");
     if (shell) {
       shell.setAttribute("data-mode", p.mode);
       shell.setAttribute("data-accent", p.accent);
+      shell.setAttribute("data-font-size", p.fontSize || "normal");
       shell.setAttribute("data-theme", themeAttr);
     }
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute("content", p.mode === "dark" ? "#12151A" : "#F5F6F8");
+      metaTheme.setAttribute("content", p.mode === "dark" ? "#181310" : "#F5EFE5");
+    }
+    const railThemeBtn = document.getElementById("btn-rail-theme");
+    const railThemeIcon = document.getElementById("rail-theme-icon");
+    if (railThemeBtn) {
+      railThemeBtn.setAttribute(
+        "aria-label",
+        p.mode === "dark" ? "التبديل إلى نهار الواحة" : "التبديل إلى سهرة دافئة"
+      );
+      railThemeBtn.setAttribute(
+        "title",
+        p.mode === "dark" ? "نهار الواحة" : "سهرة دافئة"
+      );
+    }
+    if (railThemeIcon) {
+      railThemeIcon.innerHTML = p.mode === "dark" ? ICONS.sun : ICONS.moon;
     }
   }
 
+  let sharedAudioCtx = null;
   function playQuestChime() {
     if (!getKidPrefs().sound) return;
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
-      const ctx = new AC();
+      if (!sharedAudioCtx || sharedAudioCtx.state === "closed") {
+        sharedAudioCtx = new AC();
+      }
+      if (sharedAudioCtx.state === "suspended" && typeof sharedAudioCtx.resume === "function") {
+        sharedAudioCtx.resume().catch(function () {});
+      }
+      const ctx = sharedAudioCtx;
       const notes = [523.25, 659.25, 783.99];
       notes.forEach(function (freq, idx) {
         const osc = ctx.createOscillator();
@@ -122,11 +148,143 @@
   }
 
   const TAB_META = {
+    home: { icon: ICONS.garden, label: "الرئيسية" },
     watch: { icon: phIcon("television", 26), label: "المسرح" },
     stories: { icon: phIcon("books", 26), label: "المكتبة" },
     games: { icon: phIcon("game-controller", 26), label: "الألعاب" },
-    seeds: { icon: phIcon("trophy", 26), label: "المهام" },
+    seeds: { icon: ICONS.seeds, label: "المهام" },
     settings: { icon: phIcon("gear-six", 26), label: "الإعدادات" }
+  };
+
+  const BOTANICAL_STAGES = [
+    "بذرة هادئة مستعدة للنمو",
+    "نبتة خضراء ناشئة",
+    "أوراق متجددة في الواحة",
+    "براعم متفتحة بانتظام",
+    "غصن مزدهر وحيوي",
+    "زهرة الواحة الكاملة"
+  ];
+
+  function computeBotanicalStage(completedCount, totalCount) {
+    if (!totalCount || totalCount <= 0 || completedCount <= 0) return 0;
+    if (completedCount >= totalCount) return 5;
+    const scaled = Math.round((completedCount / totalCount) * 5);
+    return Math.max(1, Math.min(4, scaled));
+  }
+
+  function renderTerrariumPlant(stage, uid, sizePx) {
+    const s = Math.max(0, Math.min(5, Number(stage) || 0));
+    const size = sizePx || 104;
+    const gPot = "tPotG_" + uid;
+    const gRim = "tRimG_" + uid;
+    let rays = "";
+    let foliage = "";
+
+    if (s >= 2) {
+      rays += '<circle cx="60" cy="36" r="' + (18 + s * 4) + '" fill="#F5CB76" opacity="' + (0.09 + s * 0.03).toFixed(2) + '"/>';
+    }
+    if (s >= 4) {
+      rays += '<path d="M60 6V14M28 18L34 23M92 18L86 23" stroke="#F4C46D" stroke-width="2.4" stroke-linecap="round" opacity="0.72"/>';
+    }
+    if (s === 0) {
+      foliage =
+        '<ellipse cx="60" cy="76" rx="8" ry="5" fill="#7ED4A3"/>' +
+        '<path d="M60 76V67" stroke="#459870" stroke-width="3" stroke-linecap="round"/>';
+    }
+    if (s >= 1) {
+      foliage +=
+        '<path d="M60 78V54" stroke="#3B8762" stroke-width="4" stroke-linecap="round"/>' +
+        '<path d="M60 67C60 58 69 52 79 52C79 61 70 67 60 67Z" fill="#5BB588"/>' +
+        '<path d="M60 70C60 62 51 56 41 56C41 65 50 70 60 70Z" fill="#459870"/>';
+    }
+    if (s >= 2) {
+      foliage +=
+        '<path d="M60 56V41" stroke="#459870" stroke-width="3.6" stroke-linecap="round"/>' +
+        '<path d="M60 54C60 44 71 36 83 36C83 47 72 54 60 54Z" fill="#78CE9F"/>' +
+        '<path d="M60 56C60 46 49 39 37 39C37 49 48 56 60 56Z" fill="#59B386"/>';
+    }
+    if (s >= 3) {
+      foliage +=
+        '<path d="M60 43V28" stroke="#5BB588" stroke-width="3.4" stroke-linecap="round"/>' +
+        '<path d="M60 40C60 31 69 24 80 24C80 34 71 40 60 40Z" fill="#98E0B3"/>' +
+        '<path d="M60 42C60 33 51 26 40 26C40 36 49 42 60 42Z" fill="#6FC799"/>' +
+        '<circle cx="60" cy="25" r="5.5" fill="#F4C46D"/>';
+    }
+    if (s >= 4) {
+      foliage +=
+        '<path d="M60 28C54 20 54 13 60 9C66 13 66 20 60 28Z" fill="#F8D486"/>' +
+        '<path d="M60 27C67 22 73 23 76 28C71 31 65 31 60 27Z" fill="#EA9B5A"/>' +
+        '<path d="M60 27C53 22 47 23 44 28C49 31 55 31 60 27Z" fill="#EA9B5A"/>';
+    }
+    if (s >= 5) {
+      foliage +=
+        '<circle cx="60" cy="22" r="4.5" fill="#FFFDF9"/>' +
+        '<polygon points="24,25 26.5,29.5 31,32 26.5,34.5 24,39 21.5,34.5 17,32 21.5,29.5" fill="#F5CB76"/>' +
+        '<polygon points="95,21 97,24.5 100.5,26.5 97,28.5 95,32 93,28.5 89.5,26.5 93,24.5" fill="#7ED4A3"/>';
+    }
+
+    return (
+      '<svg width="' + size + '" height="' + size + '" viewBox="0 0 120 116" aria-hidden="true">' +
+      "<defs>" +
+      '<linearGradient id="' + gPot + '" x1="0" y1="0" x2="1" y2="1">' +
+      '<stop offset="0%" stop-color="#EE9B70"/>' +
+      '<stop offset="100%" stop-color="#BA5C31"/>' +
+      "</linearGradient>" +
+      '<linearGradient id="' + gRim + '" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0%" stop-color="#F6B48F"/>' +
+      '<stop offset="100%" stop-color="#D97A4B"/>' +
+      "</linearGradient>" +
+      "</defs>" +
+      rays +
+      foliage +
+      '<ellipse cx="60" cy="79" rx="22" ry="5.5" fill="#5A4032"/>' +
+      '<path d="M36 81H84L78.5 104C77.8 107 75.2 109 72.2 109H47.8C44.8 109 42.2 107 41.5 104L36 81Z" fill="url(#' + gPot + ')"/>' +
+      '<rect x="31" y="74" width="58" height="9.5" rx="4.75" fill="url(#' + gRim + ')"/>' +
+      '<path d="M44 93H76" stroke="#FFFDF9" stroke-width="2" stroke-linecap="round" opacity="0.30"/>' +
+      "</svg>"
+    );
+  }
+
+  const PORTAL_MEDALLIONS = {
+    watch:
+      '<svg width="52" height="52" viewBox="0 0 56 56" aria-hidden="true">' +
+      '<defs><linearGradient id="pTheaterG" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#F2A479"/><stop offset="100%" stop-color="#C05F32"/></linearGradient></defs>' +
+      '<rect x="6" y="10" width="44" height="36" rx="13" fill="url(#pTheaterG)"/>' +
+      '<rect x="10" y="13" width="36" height="6" rx="3" fill="#FFFDF9" opacity="0.28"/>' +
+      '<circle cx="28" cy="28" r="11" fill="#FFFDF9" opacity="0.18"/>' +
+      '<path d="M24.5 22.2L35.5 28L24.5 33.8V22.2Z" fill="#FFFDF9"/>' +
+      "</svg>",
+    stories:
+      '<svg width="52" height="52" viewBox="0 0 56 56" aria-hidden="true">' +
+      '<defs><linearGradient id="pLibG" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#60B6D6"/><stop offset="100%" stop-color="#256D8B"/></linearGradient></defs>' +
+      '<path d="M7 15C7 12.2 9.2 10 12 10H27V45H12C9.2 45 7 42.8 7 40V15Z" fill="url(#pLibG)"/>' +
+      '<path d="M49 15C49 12.2 46.8 10 44 10H29V45H44C46.8 45 49 42.8 49 40V15Z" fill="url(#pLibG)" opacity="0.86"/>' +
+      '<rect x="12.5" y="17" width="9.5" height="2.6" rx="1.3" fill="#FFFDF9" opacity="0.78"/>' +
+      '<rect x="12.5" y="23" width="9.5" height="2.6" rx="1.3" fill="#FFFDF9" opacity="0.52"/>' +
+      '<rect x="34" y="17" width="9.5" height="2.6" rx="1.3" fill="#FFFDF9" opacity="0.78"/>' +
+      '<rect x="34" y="23" width="9.5" height="2.6" rx="1.3" fill="#FFFDF9" opacity="0.52"/>' +
+      '<path d="M35 10H40.5V22.5L37.75 20L35 22.5V10Z" fill="#F5CB76"/>' +
+      "</svg>",
+    games:
+      '<svg width="52" height="52" viewBox="0 0 56 56" aria-hidden="true">' +
+      '<defs>' +
+      '<linearGradient id="pGameTopG" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#9A8AE6"/><stop offset="100%" stop-color="#5B48B0"/></linearGradient>' +
+      '<linearGradient id="pGameRightG" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#F7CF82"/><stop offset="100%" stop-color="#D49232"/></linearGradient>' +
+      "</defs>" +
+      '<polygon points="28,7 47,18 28,29 9,18" fill="url(#pGameTopG)"/>' +
+      '<polygon points="9,21 27,31.5 27,48 9,37.5" fill="#6856BE"/>' +
+      '<polygon points="47,21 29,31.5 29,48 47,37.5" fill="url(#pGameRightG)"/>' +
+      '<polygon points="28,12 39,18 28,24 17,18" fill="#FFFDF9" opacity="0.22"/>' +
+      "</svg>",
+    seeds:
+      '<svg width="52" height="52" viewBox="0 0 56 56" aria-hidden="true">' +
+      '<defs><linearGradient id="pQuestLeafG" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#6FC79B"/><stop offset="100%" stop-color="#317B56"/></linearGradient></defs>' +
+      '<circle cx="28" cy="28" r="20" fill="#459870" opacity="0.18"/>' +
+      '<circle cx="28" cy="28" r="16" fill="none" stroke="#459870" stroke-width="2.4" stroke-dasharray="78 24" stroke-linecap="round"/>' +
+      '<path d="M28 40V22" stroke="#317B56" stroke-width="3" stroke-linecap="round"/>' +
+      '<path d="M28 28C28 19.5 34.5 14 42 14C42 22.5 35.5 28 28 28Z" fill="url(#pQuestLeafG)"/>' +
+      '<path d="M28 32C28 25 22 20 15 20C15 27 21 32 28 32Z" fill="#6FC79B"/>' +
+      "</svg>"
   };
 
   const TASK_QUEST_META = {
@@ -203,7 +361,7 @@
    * أدوات الأرقام الشرقية والتوقيت والألوان والهويات الآمنة
    * ============================================================================ */
   function toAr(val) {
-    return String(val ?? "");
+    return String(val == null ? "" : val);
   }
 
   function escapeHtml(str) {
@@ -375,7 +533,7 @@
   }
 
   function formatClock12Ar(hour24, minute) {
-    const period = hour24 >= 12 ? "م" : "ص";
+    const period = hour24 >= 12 ? "مساءً" : "صباحاً";
     const h12 = hour24 % 12 || 12;
     const mm = String(minute).padStart(2, "0");
     return toAr(h12) + ":" + toAr(mm) + " " + period;
@@ -824,17 +982,20 @@
   }
 
   function handleUnpairedReset() {
-    stopAllOverlays();
     stopPairingPoll();
     state.token = "";
     state.isPreview = false;
     state.config = null;
     state.activeTab = null;
+    state.videoPendingSec = 0;
+    state.gameOpenedAtMs = 0;
     applyChildAccent("#FF9A3C");
     try {
       localStorage.removeItem(LS_TOKEN);
       localStorage.removeItem(LS_CONFIG);
+      localStorage.removeItem(LS_OUTBOX);
     } catch (_e) {}
+    stopAllOverlays();
     showPairingScreen();
   }
 
@@ -975,12 +1136,15 @@
     if (tabKey === "settings") {
       return true;
     }
+    if (tabKey === "home") {
+      return getEnabledRooms().length > 0;
+    }
     return isRoomEnabled(tabKey);
   }
 
   function getInitialLandingTab() {
     const rooms = getEnabledRooms();
-    return rooms.length > 0 ? rooms[0] : "settings";
+    return rooms.length > 0 ? "home" : null;
   }
 
   // الطبقة الأولى (UI): شريط التنقل يرسم فقط الأركان المسموحة، وتختفي المعطّلة تماماً دون أقفال
@@ -1032,6 +1196,10 @@
     state.activeTab = tabKey;
     renderNav();
     renderActiveTabView();
+    const stage = document.getElementById("main-stage");
+    if (stage) {
+      stage.scrollTop = 0;
+    }
     return true;
   }
 
@@ -1039,13 +1207,15 @@
     applyKidAppearance(getKidPrefs());
     const shell = document.getElementById("app-shell");
     if (shell) {
-      shell.setAttribute("data-room", state.activeTab || "watch");
+      shell.setAttribute("data-room", state.activeTab || "home");
     }
     if (!state.activeTab || !isPlaceEnabled(state.activeTab)) {
       renderAllDisabledRest();
       return;
     }
-    if (state.activeTab === "watch") {
+    if (state.activeTab === "home") {
+      renderHomeTab();
+    } else if (state.activeTab === "watch") {
       renderWatchTab();
     } else if (state.activeTab === "stories") {
       renderStoriesTab();
@@ -1058,6 +1228,249 @@
     }
   }
 
+  function getTodayTaskSummary() {
+    const cfg = state.config || {};
+    const childId = cfg.id || "default";
+    const nowParts = getRiyadhTimeParts();
+    const tasks = getTodaysTasks();
+    const doneKey = "hadaiq_kid_done_" + childId + "_" + nowParts.dateStr;
+    const doneMap = readJsonLS(doneKey, {});
+    const confirmedToday =
+      cfg.confirmed && Array.isArray(cfg.confirmed[nowParts.dateStr])
+        ? cfg.confirmed[nowParts.dateStr]
+        : [];
+    let completedCount = 0;
+    tasks.forEach(function (t) {
+      if (doneMap[t.id] || confirmedToday.indexOf(t.id) !== -1) {
+        completedCount++;
+      }
+    });
+    const pct = tasks.length > 0 ? Math.round((completedCount / tasks.length) * 100) : 0;
+    const stage = computeBotanicalStage(completedCount, tasks.length);
+    return {
+      tasks: tasks,
+      doneMap: doneMap,
+      confirmedToday: confirmedToday,
+      completedCount: completedCount,
+      totalCount: tasks.length,
+      pct: pct,
+      stage: stage,
+      weekdayAr: WEEKDAY_NAMES_AR[nowParts.weekday] || "اليوم",
+      nowParts: nowParts
+    };
+  }
+
+  function renderHomeTab() {
+    const stage = document.getElementById("main-stage");
+    const cfg = state.config || {};
+    const childName = String(cfg.name || (cfg.child && cfg.child.name) || "صديقنا").trim();
+    const summary = getTodayTaskSummary();
+    const greetingPrefix = summary.nowParts.hour24 >= 12 ? "مساء الخير" : "صباح الخير";
+    const perm = checkWatchPermissionStatus();
+    const catalog = cfg.catalog || {};
+    const allVideos = Array.isArray(catalog.videos) ? catalog.videos : [];
+    const allStories = getInstalledStories();
+    const allGames = Array.isArray(catalog.games) ? catalog.games : [];
+    const seedsEnabled = isRoomEnabled("seeds");
+
+    // Find best quick-resume video (only if watch is enabled, allowed & not in quiet mode)
+    let resumeVideo = null;
+    let resumeSec = 0;
+    if (isRoomEnabled("watch") && perm.allowed && !isQuietMode() && allVideos.length > 0) {
+      const posMap = readJsonLS(LS_VIDEO_POS, {});
+      for (let i = 0; i < allVideos.length; i++) {
+        const v = allVideos[i];
+        const savedPos = Number(posMap[v.id] || 0);
+        if (savedPos > 10 && (!v.durationSec || savedPos < v.durationSec - 15)) {
+          resumeVideo = v;
+          resumeSec = savedPos;
+          break;
+        }
+      }
+      if (!resumeVideo) {
+        resumeVideo = allVideos[0];
+      }
+    }
+
+    const enabledRooms = getEnabledRooms();
+    const portalsMeta = {
+      watch: {
+        title: "المسرح",
+        well: "terra",
+        sub: allVideos.length > 0 ? toAr(allVideos.length) + " مقاطع متاحة" : "المشاهدة الهادئة"
+      },
+      stories: {
+        title: "المكتبة",
+        well: "teal",
+        sub: allStories.length > 0 ? toAr(allStories.length) + " قصص وكتب" : "قصص وحكايات"
+      },
+      games: {
+        title: "الألعاب",
+        well: "plum",
+        sub: allGames.length > 0 ? toAr(allGames.length) + " ألعاب هادئة" : "ألعاب ذكية"
+      },
+      seeds: {
+        title: "المهام",
+        well: "sage",
+        sub: summary.totalCount > 0 ? toAr(summary.completedCount) + "/" + toAr(summary.totalCount) + " مكتملة" : "مهام اليوم"
+      }
+    };
+
+    const primaryCtaTab = isRoomEnabled("seeds")
+      ? "seeds"
+      : enabledRooms[0] || "settings";
+    const primaryCtaLabel = isRoomEnabled("seeds")
+      ? (summary.totalCount > 0 && summary.completedCount === summary.totalCount ? "استعرض إنجازاتك" : "افتح مهام اليوم")
+      : "استكشف حديقتك";
+
+    let portalsHtml = "";
+    enabledRooms.forEach(function (roomKey) {
+      const pm = portalsMeta[roomKey];
+      if (!pm) return;
+      portalsHtml +=
+        '<button type="button" class="portal-card" data-jump-tab="' + roomKey + '">' +
+        '<div class="portal-well ' + pm.well + '">' + (PORTAL_MEDALLIONS[roomKey] || "") + "</div>" +
+        '<span class="portal-title">' + pm.title + "</span>" +
+        '<span class="portal-sub">' + pm.sub + "</span>" +
+        "</button>";
+    });
+
+    let resumeHtml = "";
+    if (resumeVideo && isRoomEnabled("watch") && perm.allowed && !isQuietMode()) {
+      const thumbUrl = safeAssetUrl(resumeVideo.coverUrl, "/assets/art/nature.jpg");
+      const hasPos = resumeSec > 10;
+      const resumeMeta = hasPos
+        ? "توقفت عند " + formatDurationAr(resumeSec) + (resumeVideo.durationSec ? " من " + formatDurationAr(resumeVideo.durationSec) : "")
+        : (resumeVideo.durationSec ? "المدة " + formatDurationAr(resumeVideo.durationSec) : "مقطع مختار لك");
+      resumeHtml =
+        '<section class="quick-resume-card" aria-label="متابعة سريعة">' +
+        '<div class="quick-resume-thumb-wrap">' +
+        '<img class="quick-resume-thumb" src="' + escapeHtml(thumbUrl) + '" alt="' + escapeHtml(resumeVideo.title) + '">' +
+        "</div>" +
+        '<div class="quick-resume-copy">' +
+        '<span class="quick-resume-kicker">' + (hasPos ? "أكمل من حيث توقفت" : "مقترح للمشاهدة") + "</span>" +
+        '<h2 class="quick-resume-title">' + escapeHtml(resumeVideo.title) + "</h2>" +
+        '<p class="quick-resume-meta">' + resumeMeta + "</p>" +
+        "</div>" +
+        '<button type="button" class="kid-btn kid-btn-brand quick-resume-btn" id="btn-home-resume-video">' +
+        ICONS.play +
+        "<span>" + (hasPos ? "متابعة" : "مشاهدة") + "</span>" +
+        "</button>" +
+        "</section>";
+    } else if (allStories.length > 0 && isRoomEnabled("stories")) {
+      const st = allStories[0];
+      resumeHtml =
+        '<section class="quick-resume-card" aria-label="قصة مقترحة">' +
+        '<div class="quick-resume-thumb-wrap">' +
+        '<img class="quick-resume-thumb" src="' + escapeHtml(safeAssetUrl(st.coverUrl, "/assets/art/stories.jpg")) + '" alt="' + escapeHtml(st.title) + '">' +
+        "</div>" +
+        '<div class="quick-resume-copy">' +
+        '<span class="quick-resume-kicker">قصة هادئة للقراءة</span>' +
+        '<h2 class="quick-resume-title">' + escapeHtml(st.title) + "</h2>" +
+        '<p class="quick-resume-meta">' + (st.category ? escapeHtml(st.category) : "مكتبة حدائق") + "</p>" +
+        "</div>" +
+        '<button type="button" class="kid-btn kid-btn-brand quick-resume-btn" id="btn-home-resume-story">' +
+        ICONS.bookSm +
+        "<span>اقرأ الآن</span>" +
+        "</button>" +
+        "</section>";
+    }
+
+    let quotaLabel = "";
+    if (isRoomEnabled("watch")) {
+      if (isQuietMode() || perm.reason === "quiet_mode") {
+        quotaLabel = "وقت سكينة هادئ";
+      } else if (perm.allowed) {
+        quotaLabel = "المشاهدة المتبقية: " + toAr(perm.remainingMin || 0) + " د";
+      } else if (perm.reason === "outside_window") {
+        quotaLabel = "خارج وقت المشاهدة";
+      } else {
+        quotaLabel = "انتهت حصة اليوم";
+      }
+    }
+    const quotaChip = quotaLabel
+      ? '<span class="home-status-pill">' + ICONS.clock + "<span>" + quotaLabel + "</span></span>"
+      : "";
+
+    const heroStage = seedsEnabled ? summary.stage : 3;
+    const heroKicker = seedsEnabled ? "نبتة حديقتك اليوم" : "واحتك الهادئة";
+    const heroTitle = seedsEnabled
+      ? (summary.totalCount > 0 && summary.completedCount === summary.totalCount
+          ? "أزهرت واحتك بالكامل اليوم"
+          : summary.totalCount > 0
+            ? "أنجزت " + toAr(summary.completedCount) + " من " + toAr(summary.totalCount) + " مهام"
+            : "واحتك هادئة ومستعدة ليومك")
+      : "مرحباً بك في حديقتك الآمنة";
+    const heroSub = seedsEnabled
+      ? BOTANICAL_STAGES[summary.stage]
+      : "اختر ركنك المفضل أدناه للاستمتاع بوقت هادئ ومفيد.";
+    const heroProgressHtml = seedsEnabled
+      ? '<div class="terrarium-progress-well" role="progressbar" aria-valuenow="' + summary.pct + '" aria-valuemin="0" aria-valuemax="100">' +
+        '<div class="terrarium-progress-fill" style="width:' + summary.pct + '%"></div>' +
+        "</div>"
+      : "";
+    const heroPctHtml = seedsEnabled
+      ? '<span class="terrarium-pct-badge">' + toAr(summary.pct) + "%</span>"
+      : "";
+
+    const html =
+      '<div class="room-container oasis-home">' +
+      '<header class="home-header">' +
+      '<div class="home-greeting-block">' +
+      '<span class="home-date-kicker">' + summary.weekdayAr + " · " + greetingPrefix + "</span>" +
+      '<h1 class="home-greeting-title">أهلاً يا ' + escapeHtml(childName) + "</h1>" +
+      "</div>" +
+      '<div class="home-header-pills">' + quotaChip + "</div>" +
+      "</header>" +
+
+      '<section class="terrarium-hero" aria-label="واحتك اليوم">' +
+      '<div class="terrarium-copy">' +
+      '<span class="terrarium-kicker">' + heroKicker + "</span>" +
+      '<h2 class="terrarium-title">' + heroTitle + "</h2>" +
+      '<p class="terrarium-sub">' + heroSub + "</p>" +
+      heroProgressHtml +
+      '<div class="terrarium-actions">' +
+      '<button type="button" class="terrarium-cta-btn" data-jump-tab="' + primaryCtaTab + '">' +
+      "<span>" + primaryCtaLabel + "</span>" +
+      "</button>" +
+      heroPctHtml +
+      "</div>" +
+      "</div>" +
+      '<div class="terrarium-arch" aria-hidden="true">' +
+      renderTerrariumPlant(heroStage, "home", 112) +
+      "</div>" +
+      "</section>" +
+
+      resumeHtml +
+
+      '<div class="home-section-head">' +
+      '<h2 class="home-section-title">أركان حديقتك</h2>' +
+      "</div>" +
+      '<div class="portal-grid">' + portalsHtml + "</div>" +
+      "</div>";
+
+    stage.innerHTML = html;
+    bindJumpTabHandlers(stage);
+
+    const resumeVidBtn = document.getElementById("btn-home-resume-video");
+    if (resumeVidBtn && resumeVideo) {
+      resumeVidBtn.addEventListener("click", function () {
+        const curPerm = checkWatchPermissionStatus();
+        if (!curPerm.allowed) {
+          openTab("watch");
+          return;
+        }
+        openVideoModal(resumeVideo);
+      });
+    }
+    const resumeStoryBtn = document.getElementById("btn-home-resume-story");
+    if (resumeStoryBtn && allStories.length > 0) {
+      resumeStoryBtn.addEventListener("click", function () {
+        openStoryModal(allStories[0]);
+      });
+    }
+  }
+
   function renderSettingsTab() {
     const stage = document.getElementById("main-stage");
     const prefs = getKidPrefs();
@@ -1067,8 +1480,14 @@
     const cachedCount = Object.keys(state.cachedMediaMap || {}).length;
 
     const modeOptions = [
-      { id: "light", title: "الوضع الفاتح", sub: "إضاءة نهارية مريحة للقراءة والاستخدام اليومي" },
-      { id: "dark", title: "الوضع الداكن", sub: "خلفية داكنة هادئة مناسبة للمساء والمشاهدة" }
+      { id: "light", title: "نهار الواحة", sub: "خزف رملي دافئ ومريح للقراءة والاستخدام النهاري" },
+      { id: "dark", title: "سهرة دافئة", sub: "إضاءة مسائية هادئة ومريحة للعين قبل النوم" }
+    ];
+
+    const fontOptions = [
+      { id: "normal", title: "عادي" },
+      { id: "medium", title: "متوسط" },
+      { id: "large", title: "كبير" }
     ];
 
     const accentOptions = [
@@ -1125,6 +1544,20 @@
       }).join("") +
       "</div>" +
       "</div>" +
+
+      '<div class="settings-field">' +
+      '<span class="settings-label">حجم الخط</span>' +
+      '<div class="settings-text-choices cols-3">' +
+      fontOptions.map(function (f) {
+        const act = (prefs.fontSize || "normal") === f.id;
+        return (
+          '<button type="button" class="settings-choice-btn is-compact' + (act ? " is-selected" : "") + '" data-pref-font="' + f.id + '" aria-pressed="' + (act ? "true" : "false") + '">' +
+          '<span class="choice-main">' + f.title + "</span>" +
+          "</button>"
+        );
+      }).join("") +
+      "</div>" +
+      "</div>" +
       "</section>" +
 
       // Card 2: Audio & Reading Preferences
@@ -1151,6 +1584,9 @@
       }).join("") +
       "</div>" +
       "</div>" +
+      '<div class="settings-actions-row">' +
+      '<button type="button" class="kid-btn kid-btn-surface" id="btn-test-speech">' + ICONS.speaker + "<span>تجربة صوت القراءة</span></button>" +
+      "</div>" +
       "</section>" +
 
       // Card 3: Account, Quota & Offline Storage
@@ -1158,7 +1594,17 @@
       '<h2 class="settings-card-title">الحساب والتخزين بلا إنترنت</h2>' +
       '<div class="settings-info-strip">' +
       '<div class="settings-stat-item"><span class="stat-lbl">الملف الشخصي</span><strong class="stat-val">' + escapeHtml(childName) + "</strong></div>" +
-      '<div class="settings-stat-item"><span class="stat-lbl">حصة المشاهدة المتبقية اليوم</span><strong class="stat-val">' + toAr(perm.remainingMin || 0) + " دقيقة</strong></div>" +
+      (isRoomEnabled("watch")
+        ? '<div class="settings-stat-item"><span class="stat-lbl">حصة المشاهدة اليوم</span><strong class="stat-val">' +
+          (perm.allowed
+            ? toAr(perm.remainingMin || 0) + " دقيقة متبقية"
+            : perm.reason === "outside_window"
+              ? "خارج وقت المشاهدة"
+              : perm.reason === "quiet_mode"
+                ? "وقت سكينة هادئ"
+                : "انتهت حصة اليوم") +
+          "</strong></div>"
+        : "") +
       '<div class="settings-stat-item"><span class="stat-lbl">المقاطع المحفوظة على الجهاز</span><strong class="stat-val">' + toAr(cachedCount) + " مقاطع</strong></div>" +
       "</div>" +
       '<div class="settings-actions-row">' +
@@ -1194,11 +1640,24 @@
         renderSettingsTab();
       });
     }
+    const fontBtns = stage.querySelectorAll("[data-pref-font]");
+    for (let i = 0; i < fontBtns.length; i++) {
+      fontBtns[i].addEventListener("click", function () {
+        saveKidPrefs({ fontSize: this.getAttribute("data-pref-font") });
+        renderSettingsTab();
+      });
+    }
     const rateBtns = stage.querySelectorAll("[data-pref-rate]");
     for (let i = 0; i < rateBtns.length; i++) {
       rateBtns[i].addEventListener("click", function () {
         saveKidPrefs({ speechRate: this.getAttribute("data-pref-rate") });
         renderSettingsTab();
+      });
+    }
+    const testSpeechBtn = document.getElementById("btn-test-speech");
+    if (testSpeechBtn) {
+      testSpeechBtn.addEventListener("click", function () {
+        speakArabicNote("أهلاً بك في واحة حدائق الهادئة. هذه تجربة لسرعة القراءة الصوتية.");
       });
     }
     const syncBtn = document.getElementById("btn-settings-sync");
@@ -1292,7 +1751,7 @@
       offlinePill.classList.toggle("is-ready", !isOffline && hasLocalCopy);
       const pillText = document.getElementById("offline-indicator-text");
       if (pillText) {
-        pillText.textContent = "جاهز بلا إنترنت";
+        pillText.textContent = isOffline ? "وضع عدم الاتصال" : "جاهز بلا إنترنت";
       }
     }
 
@@ -2210,7 +2669,7 @@
     const perm = checkWatchPermissionStatus();
     if (!perm.allowed) {
       closeVideoModal();
-      renderWatchTab();
+      openTab("watch");
     }
   }
 
@@ -2248,6 +2707,8 @@
     document.getElementById("video-modal").hidden = true;
     if (state.activeTab === "watch") {
       renderWatchTab();
+    } else if (state.activeTab === "home") {
+      renderHomeTab();
     }
   }
 
@@ -2846,43 +3307,30 @@
 
   function renderSeedsTab() {
     const stage = document.getElementById("main-stage");
-    const cfg = state.config;
-    const childId = (cfg && cfg.id) || "default";
-    const nowParts = getRiyadhTimeParts();
-    const weekdayAr = WEEKDAY_NAMES_AR[nowParts.weekday] || "اليوم";
-    const tasks = getTodaysTasks();
-
-    const doneKey = "hadaiq_kid_done_" + childId + "_" + nowParts.dateStr;
-    const doneMap = readJsonLS(doneKey, {});
-    const confirmedToday =
-      cfg && cfg.confirmed && Array.isArray(cfg.confirmed[nowParts.dateStr])
-        ? cfg.confirmed[nowParts.dateStr]
-        : [];
-
-    let completedCount = 0;
-    tasks.forEach(function (t) {
-      if (doneMap[t.id] || confirmedToday.indexOf(t.id) !== -1) {
-        completedCount++;
-      }
-    });
-
-    const totalPts = tasks.length * 10;
-    const earnedPts = completedCount * 10;
-    const pct = tasks.length > 0 ? Math.round((completedCount / tasks.length) * 100) : 0;
+    const summary = getTodayTaskSummary();
+    const tasks = summary.tasks;
+    const doneMap = summary.doneMap;
+    const confirmedToday = summary.confirmedToday;
+    const completedCount = summary.completedCount;
+    const pct = summary.pct;
+    const weekdayAr = summary.weekdayAr;
     const allDone = tasks.length > 0 && completedCount === tasks.length;
-    const rankLabel = allDone
-      ? "إنجاز اليوم الكامل"
+
+    const statusBadgeText = allDone
+      ? "أزهرت واحتك اليوم"
       : pct >= 60
-        ? "قريب من القمة"
+        ? "نبتتك تكبر بانتظام"
         : completedCount > 0
-          ? "انطلاقة رائعة"
-          : "بداية الرحلة";
+          ? "بداية هادئة وجميلة"
+          : "بذرة مستعدة للنمو";
 
     let nodesHtml = "";
+    let nextMarked = false;
     tasks.forEach(function (task, idx) {
       const isConfirmed = confirmedToday.indexOf(task.id) !== -1;
       const isDone = Boolean(doneMap[task.id]) || isConfirmed;
-      const isNext = !isDone && idx === completedCount;
+      const isNext = !isDone && !nextMarked;
+      if (isNext) nextMarked = true;
       nodesHtml +=
         '<div class="quest-step ' +
         (isDone ? "is-done" : isNext ? "is-next" : "") +
@@ -2892,10 +3340,12 @@
         "</span>" +
         "</div>";
     });
-    nodesHtml +=
-      '<div class="quest-step quest-step-trophy ' + (allDone ? "is-done" : "") + '">' +
-      '<span class="quest-step-node">' + phIcon("trophy", 22) + "</span>" +
-      "</div>";
+    if (tasks.length > 0) {
+      nodesHtml +=
+        '<div class="quest-step quest-step-bloom ' + (allDone ? "is-done" : "") + '" title="ازدهار الواحة">' +
+        '<span class="quest-step-node">' + ICONS.garden + "</span>" +
+        "</div>";
+    }
 
     let html =
       '<div class="room-container">' +
@@ -2903,22 +3353,22 @@
       '<div class="quest-hero-top">' +
       '<div class="quest-hero-copy">' +
       '<div class="quest-rank-row">' +
-      '<span class="quest-rank-badge">' + phIcon("star-four", 18) + "<span>" + rankLabel + "</span></span>" +
-      '<span class="quest-pts-chip">' + phIcon("flame", 18) + "<span>" + toAr(earnedPts) + " / " + toAr(totalPts) + " نقطة</span></span>" +
+      '<span class="quest-rank-badge">' + ICONS.garden + "<span>" + statusBadgeText + "</span></span>" +
+      '<span class="quest-progress-chip"><span>' + toAr(completedCount) + " / " + toAr(tasks.length) + " مهام</span></span>" +
       "</div>" +
-      '<h1 class="room-hero-title">رحلة مهام اليوم · ' + weekdayAr + "</h1>" +
+      '<h1 class="room-hero-title">مهام اليوم · ' + weekdayAr + "</h1>" +
       '<p class="room-hero-sub">' +
       (allDone
-        ? "أتممت جميع مهامك اليوم بنجاح! وقتك الآن حر وممتع."
-        : "كل مهمة تنجزها تضيء محطة جديدة على مسار اليوم وتضيف 10 نقاط إلى رصيدك.") +
+        ? "أتممت جميع مهامك اليوم بهدوء وإتقان. استمتع بوقتك في الواحة."
+        : BOTANICAL_STAGES[summary.stage] + " · كل مهمة تنجزها تساعد نبتتك على النمو دون استعجال.") +
       "</p>" +
       "</div>" +
-      '<div class="quest-trophy-orb ' + (allDone ? "is-lit" : "") + '" aria-hidden="true">' +
-      phIcon("trophy", 42) +
-      '<span class="quest-orb-pct">' + toAr(pct) + "٪</span>" +
+      '<div class="quest-terrarium-orb ' + (allDone ? "is-lit" : "") + '" aria-hidden="true">' +
+      renderTerrariumPlant(summary.stage, "seeds", 92) +
+      '<span class="quest-orb-pct">' + toAr(pct) + "%</span>" +
       "</div>" +
       "</div>" +
-      (tasks.length > 0 ? '<div class="quest-trail" aria-label="مسار إنجاز اليوم">' + nodesHtml + "</div>" : "") +
+      (tasks.length > 0 ? '<div class="quest-trail" aria-label="مسار نمو اليوم">' + nodesHtml + "</div>" : "") +
       "</section>";
 
     if (tasks.length === 0) {
@@ -2969,7 +3419,7 @@
           '<span class="quest-reward-pill ' +
           (isDone ? "is-earned" : "") +
           '">' +
-          (isDone ? phIcon("check-circle", 20) + "<span>+10</span>" : "+10 نقاط") +
+          (isDone ? phIcon("check-circle", 20) + "<span>مكتملة</span>" : "<span>إنجاز</span>") +
           "</span>" +
           "</button>";
       });
@@ -2999,10 +3449,29 @@
   }
 
   function bindGlobalUiControls() {
-    const backHomeBtn = document.getElementById("btn-back-home");
-    if (backHomeBtn) {
-      backHomeBtn.addEventListener("click", function () {
-        openTab("home");
+    const monogramBtn = document.getElementById("child-monogram");
+    if (monogramBtn) {
+      monogramBtn.addEventListener("click", function () {
+        if (!state.config) return;
+        if (isPlaceEnabled("home")) {
+          openTab("home");
+        } else {
+          state.activeTab = null;
+          renderNav();
+          renderAllDisabledRest();
+        }
+      });
+    }
+    const railThemeBtn = document.getElementById("btn-rail-theme");
+    if (railThemeBtn) {
+      railThemeBtn.addEventListener("click", function () {
+        const cur = getKidPrefs();
+        const nextMode = cur.mode === "dark" ? "light" : "dark";
+        saveKidPrefs({ mode: nextMode });
+        showToast(nextMode === "dark" ? "تم التبديل إلى سهرة دافئة" : "تم التبديل إلى نهار الواحة");
+        if (state.activeTab === "settings") {
+          renderSettingsTab();
+        }
       });
     }
     document.getElementById("btn-refresh-pair").addEventListener("click", function () {
@@ -3054,9 +3523,11 @@
     document.getElementById("btn-video-rw").addEventListener("click", function () {
       const videoEl = document.getElementById("kid-video-el");
       if (videoEl.dataset.simMode === "1") {
+        const tot = Number(videoEl.dataset.simTotal || 180);
         const cur = Math.max(0, Number(videoEl.dataset.simCurrent || 0) - 10);
         videoEl.dataset.simCurrent = String(cur);
         document.getElementById("video-time-current").textContent = formatDurationAr(cur);
+        document.getElementById("video-seek-slider").value = String(Math.round((cur / Math.max(1, tot)) * 1000));
         return;
       }
       videoEl.currentTime = Math.max(0, (videoEl.currentTime || 0) - 10);
@@ -3068,6 +3539,7 @@
         const cur = Math.min(tot, Number(videoEl.dataset.simCurrent || 0) + 10);
         videoEl.dataset.simCurrent = String(cur);
         document.getElementById("video-time-current").textContent = formatDurationAr(cur);
+        document.getElementById("video-seek-slider").value = String(Math.round((cur / Math.max(1, tot)) * 1000));
         return;
       }
       const dur = Number.isFinite(videoEl.duration) ? videoEl.duration : (state.activeVideo && state.activeVideo.durationSec) || 0;
@@ -3168,6 +3640,15 @@
     bindGlobalUiControls();
     await refreshCachedMediaIndex();
 
+    try {
+      const params = new URLSearchParams(window.location.search || "");
+      if (params.get("preview") === "1") {
+        state.clockTimer = setInterval(updateClockPill, 15000);
+        enterPreviewMode();
+        return;
+      }
+    } catch (_e) {}
+
     state.clockTimer = setInterval(updateClockPill, 15000);
     state.syncTimer = setInterval(async function () {
       if (state.token && !state.isPreview) {
@@ -3190,6 +3671,31 @@
       const ok = await syncChildConfig();
       if (ok && state.config) {
         enterAppShell();
+        return;
+      }
+      if (state.token) {
+        document.getElementById("pairing-screen").hidden = true;
+        document.getElementById("app-shell").hidden = false;
+        const stage = document.getElementById("main-stage");
+        if (stage) {
+          stage.innerHTML =
+            '<div class="room-container"><div class="empty-garden-box">' +
+            "<h3>بانتظار الاتصال الأول بالحديقة</h3>" +
+            "<p>جهازك مرتبط بالفعل، وسيتم تحميل محتوى حديقتك تلقائياً فور توفر الإنترنت.</p>" +
+            '<button type="button" class="kid-btn kid-btn-brand" id="btn-retry-initial-sync"><span>إعادة المحاولة الآن</span></button>' +
+            "</div></div>";
+          const retryBtn = document.getElementById("btn-retry-initial-sync");
+          if (retryBtn) {
+            retryBtn.addEventListener("click", async function () {
+              const synced = await syncChildConfig();
+              if (synced && state.config) {
+                enterAppShell();
+              } else {
+                showToast("لا يزال الاتصال غير متوفر حالياً.");
+              }
+            });
+          }
+        }
         return;
       }
     }
