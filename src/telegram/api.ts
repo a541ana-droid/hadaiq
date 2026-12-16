@@ -92,11 +92,53 @@ export interface TelegramCallbackQuery {
   data?: string;
 }
 
+export interface TelegramWidgetQuery {
+  id: string;
+  from: TelegramUser;
+  chat?: TelegramChat;
+  message_id?: number;
+  inline_message_id?: string;
+  chat_instance?: string;
+  chat_type?: "private" | "group" | "supergroup" | "channel";
+  widget_id?: string;
+  data: string;
+}
+
 export interface TelegramUpdate {
   update_id: number;
   message?: TelegramMessage;
   edited_message?: TelegramMessage;
   callback_query?: TelegramCallbackQuery;
+  widget_query?: TelegramWidgetQuery;
+}
+
+export interface SendWidgetOptions {
+  width?: number;
+  height?: number;
+  allow_queries?: boolean;
+  is_shared?: boolean;
+  chat_data?: string;
+  public_data?: string;
+  caption?: string;
+  parse_mode?: "HTML" | "MarkdownV2";
+  show_caption_above_media?: boolean;
+  reply_markup?: TelegramInlineKeyboardMarkup;
+  disable_notification?: boolean;
+  protect_content?: boolean;
+  message_thread_id?: number;
+}
+
+export interface EditMessageWidgetDataParams {
+  chat_id?: number | string;
+  message_id?: number;
+  inline_message_id?: string;
+  chat_data?: string;
+  public_data?: string;
+}
+
+export interface AnswerWidgetQueryParams {
+  widget_query_id: string;
+  data?: string;
 }
 
 export interface TelegramFile {
@@ -392,6 +434,127 @@ export async function answerCallbackQuery(
   return tgCall<boolean>(tokenOrEnv, "answerCallbackQuery", payload, { maxRetries: 1 });
 }
 
+const WIDGET_UTF8 = new TextEncoder();
+const MAX_WIDGET_HTML_BYTES = 32_768;
+const MAX_WIDGET_DATA_BYTES = 1_024;
+
+function assertValidWidgetString(value: string, maxBytes: number, field: string): void {
+  if (value.includes("\u0000")) {
+    throw new Error(`WIDGET_${field.toUpperCase()}_CONTAINS_NUL`);
+  }
+  const len = WIDGET_UTF8.encode(value).byteLength;
+  if (len > maxBytes) {
+    throw new Error(`WIDGET_${field.toUpperCase()}_TOO_LARGE_${len}`);
+  }
+}
+
+/**
+ * Telegram Bot API 10.4 interactive HTML Widget sender (private chats).
+ */
+export async function sendWidget(
+  tokenOrEnv: TokenOrEnv,
+  chatId: number | string,
+  html: string,
+  options: SendWidgetOptions = {},
+): Promise<TelegramApiResponse<TelegramMessage>> {
+  assertValidWidgetString(html, MAX_WIDGET_HTML_BYTES, "html");
+  if (options.chat_data !== undefined) {
+    assertValidWidgetString(options.chat_data, MAX_WIDGET_DATA_BYTES, "chat_data");
+  }
+  if (options.public_data !== undefined) {
+    assertValidWidgetString(options.public_data, MAX_WIDGET_DATA_BYTES, "public_data");
+  }
+
+  const payload: Record<string, unknown> = {
+    chat_id: chatId,
+    html,
+    width: options.width ?? 0,
+    height: options.height ?? 0,
+    ...(options.allow_queries !== undefined ? { allow_queries: options.allow_queries } : {}),
+    ...(options.is_shared !== undefined ? { is_shared: options.is_shared } : {}),
+    ...(options.chat_data !== undefined ? { chat_data: options.chat_data } : {}),
+    ...(options.public_data !== undefined ? { public_data: options.public_data } : {}),
+    ...(options.caption !== undefined ? { caption: options.caption } : {}),
+    ...(options.parse_mode !== undefined ? { parse_mode: options.parse_mode } : { parse_mode: "HTML" }),
+    ...(options.show_caption_above_media !== undefined ? { show_caption_above_media: options.show_caption_above_media } : {}),
+    ...(options.reply_markup ? { reply_markup: options.reply_markup } : {}),
+    ...(options.disable_notification !== undefined ? { disable_notification: options.disable_notification } : {}),
+    ...(options.protect_content !== undefined ? { protect_content: options.protect_content } : {}),
+    ...(options.message_thread_id !== undefined ? { message_thread_id: options.message_thread_id } : {}),
+  };
+
+  return tgCall<TelegramMessage>(tokenOrEnv, "sendWidget", payload, { maxRetries: 1 });
+}
+
+/**
+ * Sends a Telegram Bot API 10.4 interactive HTML Widget with automatic safe fallback
+ * to a standard colored-button `sendMessage` if Telegram rejects `sendWidget`.
+ */
+export async function sendWidgetWithFallback(
+  tokenOrEnv: TokenOrEnv,
+  chatId: number | string,
+  html: string,
+  options: SendWidgetOptions = {},
+  fallbackText?: string,
+): Promise<{
+  via: "widget" | "message";
+  response: TelegramApiResponse<TelegramMessage>;
+  widgetError?: string;
+}> {
+  let widgetError: string | undefined;
+  try {
+    const res = await sendWidget(tokenOrEnv, chatId, html, options);
+    if (res.ok) {
+      return { via: "widget", response: res };
+    }
+    widgetError = `${res.error_code ?? "ERR"}: ${res.description ?? "sendWidget rejected"}`;
+  } catch (err) {
+    widgetError = err instanceof Error ? err.message : String(err);
+  }
+
+  const text = fallbackText ?? options.caption ?? "<b>حدائق</b>";
+  const msgRes = await sendMessage(tokenOrEnv, chatId, text, {
+    parse_mode: options.parse_mode ?? "HTML",
+    ...(options.reply_markup ? { reply_markup: options.reply_markup } : {}),
+    ...(options.disable_notification !== undefined ? { disable_notification: options.disable_notification } : {}),
+    ...(options.protect_content !== undefined ? { protect_content: options.protect_content } : {}),
+  });
+  return { via: "message", response: msgRes, widgetError };
+}
+
+/**
+ * Silently updates a sent HTML Widget's `chat_data` / `public_data` without resending HTML.
+ */
+export async function editMessageWidgetData(
+  tokenOrEnv: TokenOrEnv,
+  params: EditMessageWidgetDataParams,
+): Promise<TelegramApiResponse<boolean>> {
+  if (params.chat_data !== undefined) {
+    assertValidWidgetString(params.chat_data, MAX_WIDGET_DATA_BYTES, "chat_data");
+  }
+  if (params.public_data !== undefined) {
+    assertValidWidgetString(params.public_data, MAX_WIDGET_DATA_BYTES, "public_data");
+  }
+  const res = await tgCall<boolean>(tokenOrEnv, "editMessageWidgetData", { ...params }, { maxRetries: 1 });
+  if (!res.ok && res.description?.toLowerCase().includes("message is not modified")) {
+    return { ok: true, result: true };
+  }
+  return res;
+}
+
+/**
+ * Answers an interactive `widget_query` from inside a Telegram HTML Widget (must reply within 15s).
+ */
+export async function answerWidgetQuery(
+  tokenOrEnv: TokenOrEnv,
+  params: AnswerWidgetQueryParams,
+): Promise<TelegramApiResponse<boolean>> {
+  if (params.data !== undefined) {
+    assertValidWidgetString(params.data, MAX_WIDGET_DATA_BYTES, "data");
+  }
+  return tgCall<boolean>(tokenOrEnv, "answerWidgetQuery", { ...params }, { maxRetries: 1 });
+}
+
 /**
  * Resolves a Telegram `file_id` via `getFile` and streams/downloads the binary file
  * with optional HTTP `Range` support for video/PDF streaming.
@@ -539,7 +702,7 @@ export async function configureHadaiqBotProfile(
     const wh = await tgCall<boolean>(tokenOrEnv, "setWebhook", {
       url: options.webhookUrl,
       ...(options.webhookSecret ? { secret_token: options.webhookSecret } : {}),
-      allowed_updates: ["message", "callback_query"],
+      allowed_updates: ["message", "callback_query", "widget_query"],
       drop_pending_updates: false,
     });
     webhookOk = wh.ok;

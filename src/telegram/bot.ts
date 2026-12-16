@@ -65,9 +65,12 @@ import {
 } from "../types";
 import {
   answerCallbackQuery,
+  answerWidgetQuery,
   downloadTelegramFile,
   editMessageText,
+  editMessageWidgetData,
   sendMessage,
+  sendWidgetWithFallback,
   type TelegramButtonStyle,
   type TelegramCallbackQuery,
   type TelegramInlineKeyboardButton,
@@ -75,7 +78,12 @@ import {
   type TelegramMessage,
   type TelegramUpdate,
   type TelegramUser,
+  type TelegramWidgetQuery,
 } from "./api";
+import {
+  HADAIQ_HOME_WIDGET_HTML,
+  buildHadaiqWidgetState,
+} from "./widget";
 
 type PendingDetectedKind =
   | "VIDEO"
@@ -729,68 +737,41 @@ function formatChildDeviceBadgeAr(count: number): string {
 
 function buildWelcomeHomeMarkup(
   appOrigin: string,
-  githubRepo?: string,
+  _githubRepo?: string,
   childrenCount?: number
 ): TelegramInlineKeyboardMarkup {
-  const rows: TelegramInlineKeyboardButton[][] = [];
   const kidsLabel =
     typeof childrenCount === "number"
       ? `أطفالي (${toArabicDigits(childrenCount)})`
       : "أطفالي";
 
-  rows.push([
-    {
-      text: kidsLabel,
-      callback_data: fitCallbackData("child:list"),
-      style: "primary",
-    },
-    {
-      text: "اليوم والبستان",
+  const portalBtn: TelegramInlineKeyboardButton =
+    safeWebAppButton("لوحة الأسرة", appOrigin, "/parent/", "primary") ?? {
+      text: "لوحة الأسرة",
       callback_data: fitCallbackData("menu:garden"),
-    },
-  ]);
+      style: "primary",
+    };
 
-  rows.push([
-    {
-      text: "المكتبة والمتجر",
-      callback_data: fitCallbackData("menu:store"),
-    },
-    {
-      text: "مشاركة بكود",
-      callback_data: fitCallbackData("menu:share"),
-    },
-  ]);
-
-  rows.push([
-    {
-      text: "ربط جهاز الطفل",
-      callback_data: fitCallbackData("kidlink"),
-    },
-    {
-      text: "جوجل درايف",
-      callback_data: fitCallbackData("menu:drive"),
-    },
-  ]);
-
-  const bottomRow: TelegramInlineKeyboardButton[] = [];
-  const cleanBase = cleanOriginUrl(appOrigin);
-  const apkUrl = cleanBase && buildAndroidApkReleaseUrl(githubRepo) ? `${cleanBase}/download/hadaiq-kid.apk` : null;
-  const apkBtn = apkUrl ? safeUrlButton("تطبيق أندرويد", apkUrl) : null;
-  if (apkBtn) {
-    bottomRow.push(apkBtn);
-  }
-  const portalBtn = safeWebAppButton(
-    "لوحة الأسرة",
-    appOrigin,
-    "/parent/",
-    "primary"
-  );
-  if (portalBtn) {
-    bottomRow.push(portalBtn);
-  }
-  if (bottomRow.length > 0) {
-    rows.push(bottomRow);
-  }
+  const rows: TelegramInlineKeyboardButton[][] = [
+    [
+      portalBtn,
+      {
+        text: "ربط جهاز الطفل",
+        callback_data: fitCallbackData("kidlink"),
+        style: "success",
+      },
+    ],
+    [
+      {
+        text: kidsLabel,
+        callback_data: fitCallbackData("child:list"),
+      },
+      {
+        text: "المحتوى والدرايف",
+        callback_data: fitCallbackData("menu:store"),
+      },
+    ],
+  ];
 
   return { inline_keyboard: rows };
 }
@@ -804,11 +785,9 @@ function buildHomeDashboardView(
   const childCount = children.length;
   const deviceCount = children.reduce((sum, ch) => sum + ch.devices.length, 0);
   const text =
-    `<b>أهلاً بك في «حدائق»</b>\n` +
-    `<b>${escapeHtml(familyTitle)}</b>\n\n` +
-    `مساحة أطفالك الآمنة للمشاهدة والقصص والألعاب والمهام اليومية، مجاناً وبلا إعلانات.\n` +
-    `أرسل هنا أي مقطع أو كتاب أو صورة أو رابط جوجل درايف، أو رمز ربط من 6 أرقام.\n\n` +
-    `لديك الآن: <b>${formatChildrenCountAr(childCount)}</b> · <b>${formatDevicesCountAr(deviceCount)}</b>`;
+    `<b>حدائق · ${escapeHtml(familyTitle)}</b>\n` +
+    `مساحة أطفالك الهادئة بدون إعلانات — لديك <b>${formatChildrenCountAr(childCount)}</b> و<b>${formatDevicesCountAr(deviceCount)}</b>.\n` +
+    `أرسل هنا رمز الربط (6 أرقام) أو أي مقطع أو كتاب لإضافته فوراً.`;
   return {
     text,
     reply_markup: buildWelcomeHomeMarkup(appOrigin, githubRepo, childCount),
@@ -877,9 +856,8 @@ function buildOnboardingStep1View(
 ): { text: string; reply_markup: TelegramInlineKeyboardMarkup } {
   return {
     text:
-      `<b>أهلاً بك في «حدائق»</b>\n\n` +
-      `أصبحت <b>${escapeHtml(familyTitle)}</b> جاهزة لأطفالك مجاناً وبلا إعلانات.\n` +
-      `مساحة هادئة للمقاطع المختارة والقصص والألعاب والمهام اليومية بإشرافك الكامل.\n\n` +
+      `<b>أهلاً بك في «حدائق»</b>\n` +
+      `مساحة هادئة لأطفالك بلا إعلانات، جاهزة الآن لـ <b>${escapeHtml(familyTitle)}</b>.\n\n` +
       `اختر صفتك في الأسرة للبدء:`,
     reply_markup: {
       inline_keyboard: [
@@ -902,9 +880,8 @@ function buildOnboardingStep2View(
   return {
     text:
       `تم اعتماد صفتك: <b>${escapeHtml(relationLabel)}</b>\n\n` +
-      `<b>ربط جوجل درايف (15 جيجابايت مجانية)</b>\n` +
-      `اربط حساب جوجل درايف بضغطة واحدة ليُحفظ كل مقطع أو كتاب أو صورة ترسلها هنا تلقائياً في مجلد عائلتك وتعمل المقاطع الكبيرة بسلاسة.\n` +
-      `ويمكنك أيضاً لاحقاً لصق أي رابط مجلد عام من جوجل درايف مباشرة دون تسجيل دخول.`,
+      `<b>ربط جوجل درايف (اختياري)</b>\n` +
+      `اربط درايف بضغطة واحدة لتُحفظ ملفات أطفالك تلقائياً بمساحة 15 جيجابايت مجانية، أو أكمل مباشرة الآن.`,
     reply_markup: {
       inline_keyboard: [
         [
@@ -943,9 +920,8 @@ function buildOnboardingWhyDriveView(): {
   return {
     text:
       `<b>لماذا نرشّح ربط جوجل درايف؟</b>\n\n` +
-      `• <b>الخصوصية التامة:</b> نصل فقط إلى مجلد «حدائق» الذي ننشئه لعائلتك، ولا نطّلع على أي ملفات شخصية أخرى.\n` +
-      `• <b>المقاطع الكبيرة:</b> يعمل بسلاسة مع المقاطع الكبيرة حتى 500 ميجابايت بمساحة 15 جيجابايت مجانية.\n` +
-      `• <b>طريقتان مرنتان:</b> اربط حسابك بضغطة واحدة للحفظ التلقائي من المحادثة، أو الصق رابط أي مجلد عام مباشرة دون تسجيل دخول.`,
+      `• <b>الخصوصية التامة:</b> نصل فقط لمجلد «حدائق» الخاص بعائلتك.\n` +
+      `• <b>مقاطع كبيرة بسلاسة:</b> مساحة 15 جيجابايت مجانية لحفظ المقاطع والكتب تلقائياً.`,
     reply_markup: {
       inline_keyboard: [
         [
@@ -1717,26 +1693,26 @@ function renderKidLinkScreen(
   const apkUrl = cleanBase && buildAndroidApkReleaseUrl(githubRepo) ? `${cleanBase}/download/hadaiq-kid.apk` : null;
 
   const apkLine = apkUrl
-    ? `\n• <b>تطبيق أندرويد:</b> يمكنك تحميله مباشرة من زر «تطبيق أندرويد» بالأسفل وتثبيته على جهاز طفلك.`
+    ? `\nأو حمّل <b>تطبيق أندرويد</b> مباشرة من الزر بالأسفل.`
     : "";
 
   const text =
-    `<b>ربط جهاز الطفل وتثبيت شاشته</b>\n\n` +
-    `1. افتح شاشة الطفل على التابلت أو الهاتف عبر الزر بالأسفل.\n` +
-    `2. اختر من قائمة المتصفح <b>«إضافة إلى الشاشة الرئيسية»</b> لتعمل الشاشة بملء الجهاز.\n` +
-    `3. سيظهر لك <b>رمز ربط من 6 أرقام</b> · أرسله هنا في المحادثة ليرتبط الجهاز فوراً.${apkLine}`;
+    `<b>ربط جهاز الطفل في 3 خطوات</b>\n\n` +
+    `1. افتح شاشة الطفل على جواله أو جهازه اللوحي.\n` +
+    `2. سيظهر رمز من 6 أرقام على الشاشة.\n` +
+    `3. أرسل الرمز هنا في المحادثة ليرتبط الجهاز فوراً.${apkLine}`;
 
   const rows: TelegramInlineKeyboardButton[][] = [];
   const openKidBtn = installUrl
-    ? safeUrlButton("فتح شاشة الطفل", installUrl, "primary")
+    ? safeUrlButton("فتح شاشة الطفل", installUrl, "success")
     : kidUrl
-    ? safeUrlButton("فتح شاشة الطفل", kidUrl, "primary")
+    ? safeUrlButton("فتح شاشة الطفل", kidUrl, "success")
     : null;
   if (openKidBtn) {
     rows.push([openKidBtn]);
   }
   if (apkUrl) {
-    const apkBtn = safeUrlButton("تطبيق أندرويد", apkUrl);
+    const apkBtn = safeUrlButton("تطبيق أندرويد", apkUrl, "primary");
     if (apkBtn) {
       rows.push([apkBtn]);
     }
@@ -2159,9 +2135,21 @@ async function handleIncomingMessage(
         appOrigin,
         env.GITHUB_REPO
       );
-      await sendMessage(env, chatId, home.text, {
-        reply_markup: home.reply_markup,
-      });
+      const widgetState = buildHadaiqWidgetState(
+        familyInfo.familyTitle,
+        children
+      );
+      await sendWidgetWithFallback(
+        env,
+        chatId,
+        HADAIQ_HOME_WIDGET_HTML,
+        {
+          chat_data: JSON.stringify(widgetState),
+          allow_queries: true,
+          reply_markup: home.reply_markup,
+        },
+        home.text
+      );
       return;
     }
 
@@ -5455,6 +5443,77 @@ export async function notifyParentsOfTaskDone(
   return sentCount;
 }
 
+async function handleWidgetQuery(
+  env: Env,
+  wq: TelegramWidgetQuery
+): Promise<void> {
+  const from = wq.from;
+  const chatId = wq.chat?.id ?? from?.id;
+  if (!from || !chatId) {
+    await answerWidgetQuery(env, {
+      widget_query_id: wq.id,
+      data: JSON.stringify({ ok: false }),
+    });
+    return;
+  }
+
+  try {
+    const familyInfo = await ensureFamilyForParent(env.DB, env, {
+      id: from.id,
+      first_name: from.first_name ?? "ولي الأمر",
+    });
+    const familyId = familyInfo.familyId;
+    const currentMember = await getCurrentFamilyMember(env.DB, familyId, from.id);
+    let children = await listFamilyChildren(env.DB, familyId);
+
+    if (
+      wq.data === "hadaiq:quiet_toggle" &&
+      memberHasPermission(currentMember, ["OWNER", "FULL"]) &&
+      children.length > 0
+    ) {
+      const anyQuiet = children.some((ch) => Boolean(ch.rules.quiet_mode));
+      const nextQuiet = !anyQuiet;
+      for (const child of children) {
+        await updateChildProfile(env.DB, familyId, child.id, {
+          rules: {
+            quota_min: child.rules.quota_min,
+            windows: child.rules.windows,
+            quiet_mode: nextQuiet,
+          },
+        });
+      }
+      children = await listFamilyChildren(env.DB, familyId);
+    }
+
+    const nextState = buildHadaiqWidgetState(familyInfo.familyTitle, children);
+    const payload = JSON.stringify(nextState);
+
+    if (wq.chat?.id && wq.message_id) {
+      await editMessageWidgetData(env, {
+        chat_id: wq.chat.id,
+        message_id: wq.message_id,
+        chat_data: payload,
+      }).catch(() => undefined);
+    } else if (wq.inline_message_id) {
+      await editMessageWidgetData(env, {
+        inline_message_id: wq.inline_message_id,
+        chat_data: payload,
+      }).catch(() => undefined);
+    }
+
+    await answerWidgetQuery(env, {
+      widget_query_id: wq.id,
+      data: payload,
+    });
+  } catch (err) {
+    console.error("[hadaiq:widget_query] error:", err);
+    await answerWidgetQuery(env, {
+      widget_query_id: wq.id,
+      data: JSON.stringify({ ok: false }),
+    }).catch(() => undefined);
+  }
+}
+
 /**
  * Processes a parsed Telegram Update with idempotent D1 `processed_webhooks` deduplication.
  */
@@ -5481,6 +5540,11 @@ export async function handleTelegramUpdate(
 
   if (update.callback_query) {
     await handleCallbackQuery(env, update.callback_query, appOrigin);
+    return { ok: true };
+  }
+
+  if (update.widget_query) {
+    await handleWidgetQuery(env, update.widget_query);
     return { ok: true };
   }
 
