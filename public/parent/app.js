@@ -522,8 +522,10 @@
       try {
         tg.ready();
         tg.expand();
-        if (typeof tg.setHeaderColor === "function") tg.setHeaderColor("#F5F6F8");
-        if (typeof tg.setBackgroundColor === "function") tg.setBackgroundColor("#F5F6F8");
+        const isDarkTheme = tg.colorScheme === "dark";
+        const oasisBg = isDarkTheme ? "#181310" : "#F5EFE5";
+        if (typeof tg.setHeaderColor === "function") tg.setHeaderColor(oasisBg);
+        if (typeof tg.setBackgroundColor === "function") tg.setBackgroundColor(oasisBg);
       } catch {
         // ignore WebApp UI setup issues
       }
@@ -886,17 +888,93 @@
 
   /* -------------------- Renderers -------------------- */
 
-  function renderKidInstallInfo() {
-    const cleanInstallUrl = safeUrl(state.installUrl, `${window.location.origin}/install`);
-    const urlDisplay = document.getElementById("installUrlDisplay");
-    if (urlDisplay) urlDisplay.textContent = cleanInstallUrl;
-    const openLink = document.getElementById("btnOpenInstallUrl");
-    if (openLink) openLink.setAttribute("href", cleanInstallUrl);
+  function getQrCatalog() {
+    const origin = window.location.origin;
+    const cleanInstallUrl = safeUrl(state.installUrl, `${origin}/install`);
+    const cleanApkUrl = `${origin}/download/hadaiq-kid.apk`;
+    const cleanBotUrl = "https://t.me/hadaiq_home_bot";
+    return {
+      apk: {
+        title: "تحميل تطبيق أندرويد مباشرة",
+        sub: "امسح الرمز بكاميرا جهاز الطفل الأندرويد ليبدأ تحميل التطبيق فوراً",
+        url: cleanApkUrl,
+      },
+      web: {
+        title: "فتح الموقع المباشر لشاشة الطفل",
+        sub: "امسح الرمز بكاميرا أي جهاز (آيفون أو أندرويد) لفتح الشاشة بدون واتساب",
+        url: cleanInstallUrl,
+      },
+      bot: {
+        title: "فتح بوت تليجرام «حدائق»",
+        sub: "امسح الرمز لفتح بوت العائلة وتشغيله مباشرة في تليجرام",
+        url: cleanBotUrl,
+      },
+    };
+  }
 
-    const qrWrap = document.getElementById("kidQrContainer");
-    if (qrWrap) {
-      qrWrap.innerHTML = buildQrSvg(cleanInstallUrl);
+  let qrHubWired = false;
+  function wireQrHubActions() {
+    if (qrHubWired) return;
+    qrHubWired = true;
+    const overlay = document.getElementById("qrZoomOverlay");
+    const closeBtn = document.getElementById("btnCloseQrZoom");
+    const closeOverlay = () => {
+      if (overlay) overlay.hidden = true;
+    };
+    if (closeBtn) closeBtn.addEventListener("click", closeOverlay);
+    if (overlay) {
+      overlay.addEventListener("click", (e) => {
+        if (e.target === overlay) closeOverlay();
+      });
     }
+    document.querySelectorAll("[data-qr-zoom]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const key = btn.getAttribute("data-qr-zoom");
+        const entry = getQrCatalog()[key];
+        if (!entry || !overlay) return;
+        const t = document.getElementById("qrZoomTitle");
+        const s = document.getElementById("qrZoomSub");
+        const c = document.getElementById("qrZoomCanvas");
+        const u = document.getElementById("qrZoomUrl");
+        if (t) t.textContent = entry.title;
+        if (s) s.textContent = entry.sub;
+        if (c) c.innerHTML = buildQrSvg(entry.url);
+        if (u) u.textContent = entry.url;
+        overlay.hidden = false;
+      });
+    });
+    document.querySelectorAll("[data-qr-copy]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const key = btn.getAttribute("data-qr-copy");
+        const entry = getQrCatalog()[key];
+        if (!entry) return;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(entry.url);
+          }
+          const prev = btn.textContent;
+          btn.textContent = "تم النسخ";
+          setTimeout(() => { btn.textContent = prev; }, 1600);
+        } catch (_) {}
+      });
+    });
+  }
+
+  function renderKidInstallInfo() {
+    const catalog = getQrCatalog();
+    const urlDisplay = document.getElementById("installUrlDisplay");
+    if (urlDisplay) urlDisplay.textContent = catalog.web.url;
+    const openLink = document.getElementById("btnOpenInstallUrl");
+    if (openLink) openLink.setAttribute("href", catalog.web.url);
+
+    const qrWeb = document.getElementById("kidQrContainer");
+    if (qrWeb) qrWeb.innerHTML = buildQrSvg(catalog.web.url);
+    const qrApk = document.getElementById("kidQrApkContainer");
+    if (qrApk) qrApk.innerHTML = buildQrSvg(catalog.apk.url);
+    const qrBot = document.getElementById("kidQrBotContainer");
+    if (qrBot) qrBot.innerHTML = buildQrSvg(catalog.bot.url);
+
+    wireQrHubActions();
   }
 
   function renderChildPills() {

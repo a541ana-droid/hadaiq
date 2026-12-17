@@ -1718,9 +1718,10 @@ function renderKidLinkScreen(
     }
   }
   const pairPortalBtn = safeWebAppButton(
-    "ربط الأجهزة في لوحة الأسرة",
+    "عرض الباركود (مسح بالكاميرا)",
     appOrigin,
-    "/parent/?tab=pair"
+    "/parent/?tab=pair",
+    "success"
   );
   if (pairPortalBtn) {
     rows.push([pairPortalBtn]);
